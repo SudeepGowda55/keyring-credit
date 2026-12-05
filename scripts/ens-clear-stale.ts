@@ -21,3 +21,4 @@ for (const arg of process.argv.slice(2)) {
   const r = await fleet.setTexts(fleet.agents, name, stale);
   console.log(`${name}: cleared ${Object.keys(stale).length} stale ENSIP-25 records (current agent ${current}): https://sepolia.etherscan.io/tx/${r.hash}`);
 }
+process.exit(0); // the Hedera and viem clients keep sockets open
