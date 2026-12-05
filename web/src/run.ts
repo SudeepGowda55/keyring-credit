@@ -56,7 +56,7 @@ function loanView(l: Loan) {
   const [outcome, col] = OUTCOME[l.id];
   const t = l.terms!, f = l.fixed!;
   const shocks = (l.shocks ?? []).map((s) => `
-    <div class="card shock rv"><span class="label">SHOCK · ${s.kind.toUpperCase()} · LTV at median ${s.ltvMedian} vs line ${s.liqLtv}</span>
+    <div class="card shock rv"><span class="label">${(s as any).injected === false ? `LIVE MARKET · ${esc(String((s as any).source))}` : `INJECTED SHOCK · ${s.kind.toUpperCase()} · scripted scenario`} · LTV at median ${s.ltvMedian} vs line ${s.liqLtv}</span>
       <div class="venues">${Object.entries(s.venues).map(([k, p]) => `<span>${k} $${p}</span>`).join("")}</div>
       <div class="votes">${s.votes.map((v) => `<div class="vote"><span class="who">${v.oracle}</span><span class="v ${v.vote}">${v.vote.toUpperCase()} ${v.confidence}</span><p>${esc(v.reason)}</p></div>`).join("")}</div>
       <div class="decision"><span>Committee <b>${s.decision}</b> · signers ${s.signers.join(", ")} · fixed median rule would <b>${s.fixedRule}</b></span>

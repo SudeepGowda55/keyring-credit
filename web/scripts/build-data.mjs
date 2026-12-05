@@ -19,8 +19,10 @@ for (const raw of lines) {
     if (/^===== sweep/.test(raw)) { loan = null; continue; } // the sweep and cost table are not part of any loan
     const s = raw.match(/^===== (loan-\d): borrower (\S+) asks ([\d.]+) USDC against ([\d.]+) HBAR/);
     if (s) { loan = { id: s[1], borrower: s[2], askUsdc: +s[3], collateralHbar: +s[4], events: [], shocks: [] }; loans.push(loan); shock = null; }
-    const k = raw.match(/^--- (loan-\d) shock "(\w+)"(?: \(SCRIPTED\))?: venues (\{.*?\})\s+LTV@median=([\d.]+) liqLtv=([\d.]+)/);
-    if (k) { shock = { kind: k[2], venues: JSON.parse(k[3]), ltvMedian: +k[4], liqLtv: +k[5], votes: [] }; loan.shocks.push(shock); }
+    // "--- loan-1 LIVE market data (<source>): venues {...}" or "--- loan-1 INJECTED SHOCK "wick" (scripted ...): venues {...}"
+    const k = raw.match(/^--- (loan-\d) (?:LIVE market data \((.*?)\)|INJECTED SHOCK "(\w+)" \(.*?\)|shock "(\w+)"(?: \(SCRIPTED\))?): venues (\{.*?\})\s+LTV@median=([\d.]+) liqLtv=([\d.]+)/);
+    if (k) { shock = { kind: k[3] ?? k[4] ?? "live", injected: !k[2], source: k[2] ?? "scripted scenario, not market data", venues: JSON.parse(k[5]),
+      ltvMedian: +k[6], liqLtv: +k[7], votes: [] }; loan.shocks.push(shock); }
     continue;
   }
   const [, t, text] = m;

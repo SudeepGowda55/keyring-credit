@@ -5,6 +5,14 @@ import type { Phase } from "./world";
 const L1 = run.loans[0];
 const wick = L1.shocks.find((s) => s.kind === "wick")!, crash = L1.shocks.find((s) => s.kind === "crash")!;
 const fmt = (n: number, d = 2) => n.toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d });
+// proof lines are read from the recorded run's own assertions, never typed in
+const said = (l: (typeof run.loans)[number], re: RegExp) => l.events.map((e) => e.text.match(re)).find(Boolean) ?? null;
+const L3 = run.loans[run.loans.length - 1];
+const got = said(L1, /^borrower received ([\d.]+) USDC/), seized = said(L1, /^keeper received ([\d.]+) HBAR/),
+  back = said(L1, /^borrower got the unseized ([\d.]+) HBAR/), paid = said(L1, /^keeper paid ([\d.]+) USDC/);
+const exitAt = said(L3, /^exit ran at (\S+) \(expiry (\S+)\)/), home = said(L3, /^safety exit returned exactly ([\d.]+) HBAR/);
+const late = exitAt ? Date.parse(exitAt[1]) - Date.parse(exitAt[2]) : null;
+const holds = wick.votes.filter((v) => v.vote === "hold").length;
 
 type Chapter = { phase: Phase; side: "left" | "right"; who: [string, string][]; title: string; body: string; proof: string };
 const CH: Chapter[] = [
@@ -13,24 +21,24 @@ const CH: Chapter[] = [
     proof: "L1 300 · L2 200 · L3 500 USDC approved, 0 USDC moved" },
   { phase: "open", side: "right", who: [["borrower", KEYS.borrower], ["lender agent", KEYS.lender]], title: "One atomic open.",
     body: "One transfer moves the borrower's HBAR into a fresh escrow account keyed 2-of-3 and pulls USDC from three allowances to the borrower. If any leg fails, nothing moves. Before signing, the borrower's guardian checks the escrow key and the immutable exit on-chain.",
-    proof: `${L1.collateralHbar} HBAR in · ${L1.askUsdc} USDC out · 30 / 20 / 50 from three lenders` },
+    proof: `${L1.collateralHbar} HBAR in · ${got ? fmt(+got[1]) : L1.askUsdc} USDC out · split 30 / 20 / 50 across three allowances` },
   { phase: "wick", side: "left", who: [["oracle committee", KEYS.oracle]], title: "A wick. The committee holds.",
-    body: `Two thin venues print a crash price. A median-of-venues rule would liquidate (LTV ${wick.ltvMedian} > ${wick.liqLtv}). Three LLM oracles with different data views vote; two see no money behind the print and hold.`,
+    body: `An injected wick: three thin venues print a crash price while the two deep ones do not move. A median-of-venues rule would liquidate (LTV ${wick.ltvMedian} > ${wick.liqLtv}). Three LLM oracles with different data views vote; ${holds === 3 ? "all three" : holds === 2 ? "two" : `${holds}`} see no money behind the print and hold.`,
     proof: wick.votes.map((v) => `${v.oracle} ${v.vote.toUpperCase()}`).join(" · ") },
-  { phase: "crash", side: "right", who: [["lender agent", KEYS.lender], ["oracle committee", KEYS.oracle]], title: "A real crash. Two keys turn.",
-    body: "Every deep venue confirms the drop on 4x volume: 3 of 3 vote liquidate. The lender agent and the committee co-sign one transfer: just enough HBAR to the keeper, the keeper's USDC to the lenders, the rest of the HBAR straight back to the borrower.",
-    proof: "3398.97 HBAR seized · 1601.03 HBAR returned · lenders paid in full · 2.54 USDC surplus to borrower" },
+  { phase: "crash", side: "right", who: [["lender agent", KEYS.lender], ["oracle committee", KEYS.oracle]], title: "A crash. Two keys turn.",
+    body: "An injected crash: every venue, deep ones included, falls on 4x volume and 3 of 3 vote liquidate. The lender agent and the committee co-sign one transfer: just enough HBAR to the keeper, the keeper's USDC to the lenders, the rest of the HBAR straight back to the borrower.",
+    proof: `${seized ? fmt(+seized[1]) : "?"} HBAR to the keeper · ${paid ? fmt(+paid[1]) : "?"} USDC to the lenders · ${back ? fmt(+back[1]) : "?"} HBAR back to the borrower` },
   { phase: "exit", side: "left", who: [["borrower", KEYS.borrower]], title: "Agents gone. The exit still fires.",
     body: "At origination a schedule returning the collateral was signed with waitForExpiry and no admin key: nobody can delete it or run it early. In loan three the agents went offline; the borrower repaid the lenders directly and the exit fired on time.",
-    proof: "exit ran 46 ms after expiry · 3999.95 HBAR home · no agent online" },
+    proof: `exit ran ${late ?? "?"} ms after expiry · ${home ? fmt(+home[1]) : "?"} HBAR home · no agent online` },
 ];
 const HUD: Record<Phase, [string, string]> = {
   approve: ["Lenders approve", "Three lenders grant allowances to the lender agent. Their USDC never leaves their accounts."],
-  open: ["One atomic open", `${L1.collateralHbar} HBAR into the escrow and ${L1.askUsdc} USDC from three allowances, in one transfer.`],
-  wick: ["Flash wick · committee holds 2–1", "Thin venues print a crash. venue-watcher and risk-officer hold; trend-reader votes liquidate."],
-  crash: ["Real crash · 3 of 3 liquidate", "Lender agent + committee sign: 3398.97 HBAR to the liquidator, 1601.03 HBAR back to the borrower."],
-  settle: ["Lenders repaid", "The sale pays lenders exactly what they are owed; 2.54 USDC surplus goes to the borrower."],
-  exit: ["Agents offline · the exit fires", "The borrower repays directly; the immutable schedule returns 3999.95 HBAR at expiry."],
+  open: ["One atomic open", `${L1.collateralHbar} HBAR into the escrow and ${got ? fmt(+got[1]) : L1.askUsdc} USDC from three allowances, in one transfer.`],
+  wick: [`Injected wick · committee holds ${holds}–${wick.votes.length - holds}`, `Thin venues print a crash. ${wick.votes.map((v) => `${v.oracle} ${v.vote}s`).join(", ")}.`],
+  crash: ["Injected crash · 3 of 3 liquidate", `Lender agent + committee + keeper sign: ${seized ? fmt(+seized[1]) : "?"} HBAR to the keeper, ${back ? fmt(+back[1]) : "?"} HBAR back to the borrower.`],
+  settle: ["Lenders repaid", `In the same transfer the keeper pays the lenders exactly what they are owed: ${paid ? fmt(+paid[1]) : "?"} USDC from its own float.`],
+  exit: ["Agents offline · the exit fires", `The borrower repays directly; the immutable schedule returns ${home ? fmt(+home[1]) : "?"} HBAR at expiry.`],
 };
 const SIGN: Record<Phase, number[]> = { approve: [], open: [0, 1], wick: [2], crash: [1, 2], settle: [1, 2], exit: [] };
 const GEMS: Record<Phase, number[]> = { approve: [0, 0, 0], open: [0, 0, 0], wick: [1, -1, 1], crash: [-1, -1, -1], settle: [-1, -1, -1], exit: [0, 0, 0] };

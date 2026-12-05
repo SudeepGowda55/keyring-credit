@@ -71,7 +71,7 @@ chrome("how", `
     <div class="rv"><b>payer = the escrow</b><span>Fires with nobody online. Leaves a 0.05 HBAR reserve for its own fee.</span></div>
     <div class="rv"><b>amount fixed at creation</b><span>Collateral minus the reserve; liquidation returns the remainder in the same transfer, so nothing is stranded.</span></div>
     <div class="rv"><b>≤ 62 days</b><span>A schedule cannot be further out, so a term is at most 60 days plus one day of grace.</span></div>
-    <div class="rv"><b>recorded</b><span>Loan 3's exit ran 46 ms after its expiry with no agent online and no other traffic.</span></div>
+    <div class="rv"><b>recorded</b><span>On Hedera testnet a probe's exit ran 89 ms after its expiry with no agent online and no other traffic.</span></div>
   </div>
 </div></section>
 

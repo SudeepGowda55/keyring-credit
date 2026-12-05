@@ -220,7 +220,7 @@ export function createWorld(canvas: HTMLCanvasElement, labelRoot: HTMLElement) {
   function place(state: State, i: number): [THREE.Vector3, THREE.Color, number] {
     const isH = i < NH, s = seed[i * 4];
     if (isH) {
-      const seized = s < 0.68; // 3398.97 of 5000 HBAR were seized in the recorded run
+      const seized = s < 0.58; // 2883.96 of 5000 HBAR were seized in the recorded run
       if (state === "start" || state === "exit") return [pile(A.borrower, i, 0.75, 0.9), C.hbar, 0];
       if (state === "open") return [inEscrow(i), C.hbar, 1];
       if (state === "seized") return seized ? [pile(A.liquidator, i, 0.6, 0.8), C.hbar, 0] : [pile(A.borrower, i, 0.75, 0.6), C.hbar, 0];
