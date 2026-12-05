@@ -1,0 +1,23 @@
+{
+  "name": "keyring-credit",
+  "version": "1.0.0",
+  "description": "HBAR-backed USDC loans on Hedera with no lending contract: 2-of-3 keyed escrow, native allowances, AI agents",
+  "scripts": {
+    "test": "node --import tsx --test test/*.test.ts",
+    "typecheck": "tsc -p .",
+    "e2e": "tsx scripts/e2e.ts"
+  },
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@hashgraph/sdk": "2.81.0",
+    "dotenv": "16.4.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2"
+  },
+  "type": "module",
+  "private": true
+}
