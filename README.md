@@ -1,5 +1,7 @@
 # Keyring Credit
 
+**Live:** [keyring-credit.vercel.app](https://keyring-credit.vercel.app) · [the testnet run, with the live ENS directory check](https://keyring-credit.vercel.app/run.html)
+
 > "I want to borrow dollars against my HBAR without handing it to a pool contract that can be drained."
 
 USDC loans backed by HBAR on Hedera with **no lending contract and no pooled custody**. Each loan's collateral sits in its
