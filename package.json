@@ -7,7 +7,8 @@
     "typecheck": "tsc -p .",
     "e2e": "tsx scripts/e2e.ts",
     "sweep": "tsx scripts/sweep.ts",
-    "ens:fork-check": "tsx scripts/ens-fork-check.ts"
+    "ens:fork-check": "tsx scripts/ens-fork-check.ts",
+    "demo": "tsx scripts/demo.ts"
   },
   "author": "",
   "license": "MIT",
