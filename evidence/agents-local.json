@@ -1,0 +1,52 @@
+[
+ {
+  "ens": null,
+  "records": {
+   "description": "keyring-credit lender agent",
+   "hedera.network": "local",
+   "hedera.account": "0.0.1127",
+   "hedera.topic": "0.0.1139",
+   "hedera.publicKey": "302d300706052b8104000a032200036ab87687606cd74c154e8003e65c995c8293bf595d95620aead2bf97eff5e914"
+  }
+ },
+ {
+  "ens": null,
+  "records": {
+   "description": "keyring-credit liquidator agent",
+   "hedera.network": "local",
+   "hedera.account": "0.0.1131",
+   "hedera.topic": "0.0.1140",
+   "hedera.publicKey": "302d300706052b8104000a03220003d1ef70e1468920d1928ab9fa7a55d21a5874dd849ea427d3bb7e71a4ffe4d7e2"
+  }
+ },
+ {
+  "ens": null,
+  "records": {
+   "description": "keyring-credit venue-watcher agent",
+   "hedera.network": "local",
+   "hedera.account": "0.0.1128",
+   "hedera.topic": "0.0.1141",
+   "hedera.publicKey": "302d300706052b8104000a03220002dad1591c3a7e6f3ce073036a83e5ebcf0f98e867a35e26471aee0419fa395b31"
+  }
+ },
+ {
+  "ens": null,
+  "records": {
+   "description": "keyring-credit trend-reader agent",
+   "hedera.network": "local",
+   "hedera.account": "0.0.1129",
+   "hedera.topic": "0.0.1142",
+   "hedera.publicKey": "302d300706052b8104000a03220002b1b4b83de413ac13a2d288ce65904b97a6ae7092a33e2eb153c6b09686658c06"
+  }
+ },
+ {
+  "ens": null,
+  "records": {
+   "description": "keyring-credit risk-officer agent",
+   "hedera.network": "local",
+   "hedera.account": "0.0.1130",
+   "hedera.topic": "0.0.1143",
+   "hedera.publicKey": "302d300706052b8104000a032200038a00db196d197b38ee2ba8f2607e9179a0e38087668599e3a388738e39ef33b2"
+  }
+ }
+]
