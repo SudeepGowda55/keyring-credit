@@ -36,7 +36,7 @@ and the safety exit returns the collateral with no agent online. Leftovers are s
 
 ## Why
 
-Hedera lending has been drained through its pool contracts: Bonzo (~$9M, 2026-07-11) and Sirio (~$2M, 2025-02-01).
+Hedera lending has been drained through its pool contracts: Bonzo (~$9M, 2026-07-11; [The Block](https://www.theblock.co/news/defi/2026-07-11-hedera-lending-protocol-bonzo-lend-hit-for-9-million-after-supra-verifier-accepts-manipulated-price-update), [Cointelegraph](https://cointelegraph.com/news/bonzo-lend-9m-oracle-exploit-hedera)) and Sirio (~$2M, 2025-02-01; [DefiLlama hacks record](https://defillama.com/protocol/sirio-finance)).
 A pool contract is one target holding everyone's money. Keyring Credit has nothing like that: each loan is a separate
 account, every movement is a native transfer, and there is no contract code to exploit.
 
@@ -310,7 +310,7 @@ Earlier spike results this design relies on:
 
 ## Run it
 
-Needs Node 22, a Hedera network and a Sepolia key with a little ETH (the ENS owner).
+Needs Node 22.15+ or 23.8+ (`.nvmrc`; older versions lack the zstd API the HCS-1 profile code uses), a Hedera network and a Sepolia key with a little ETH (the ENS owner).
 
 ```sh
 npm install
