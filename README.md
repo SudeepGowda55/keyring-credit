@@ -116,6 +116,10 @@ ERC-8004 has no deployment on Sepolia or Hedera testnet, so each agent gets a He
   lender agent runs it before keying an escrow and the borrower's guardian runs it again before signing.
 - In the run, one oracle's account memo is pointed at the lender's profile: the guardian refuses ("identity link broken")
   and nothing moves; restored, the loan opens. The site's live panel runs the same check in the browser.
+- On Hedera testnet (`scripts/identity-smoke.ts`, `evidence/identity-testnet.txt`): a profile published this way is read
+  back through the mirror node and hash-checked, the same UAID claimed by another ENS name is refused, and the Kiloscribe
+  CDN that the HOL standards SDK uses to read HCS-11 profiles returns the same profile JSON
+  ([profile topic 0.0.11743544](https://hashscan.io/testnet/topic/0.0.11743544)).
 
 ### What the Hedera track asks for, checked against the code
 

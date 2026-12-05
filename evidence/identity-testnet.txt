@@ -1,0 +1,16 @@
+# HCS-14 identity smoke test on Hedera testnet (scripts/identity-smoke.ts), 5 Dec 2026
+# A throwaway agent publishes an HCS-11 profile as an HCS-1 file; verifyIdentity reads it back through the mirror node;
+# the Kiloscribe CDN (what the HOL standards SDK uses to read HCS-11 profiles) returns the same profile JSON.
+10:01:22 create identity smoke agent (0.8 HBAR): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796464875.854782660)
+10:01:23 HCS-11 profile topic for identity-smoke.keyring-credit.eth (HCS-1 file, submit key = agent): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11743543@1796464877.611730840)
+10:01:25   profile chunk -> 0.0.11743544: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11743543@1796464880.875945028)
+10:01:26   0.0.11743543 memo = hcs-11:hcs://1/0.0.11743544: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11743543@1796464881.654615412)
+10:01:26 UAID uaid:aid:4HpdWaHHm8gZJctELH3KDCm7hs5WjnGpZo6B45RXqiQYJECS6bJQxzBoMxSD1Tq4fE;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:testnet:0.0.11743543;domain=identity-smoke.keyring-credit.eth
+10:01:26 profile topic https://hashscan.io/testnet/topic/0.0.11743544
+10:01:31 verifyIdentity: problems=[] profileReadFromMirror=true
+10:01:31 same UAID claimed by another ENS name: identity link broken for someone-else.keyring-credit.eth: UAID belongs to identity-smoke.keyring-credit.eth
+10:01:31 Kiloscribe CDN: HTTP 200 returned the profile JSON (HOL tooling can read it)
+10:01:32 mirror reassembly: 736 bytes, sha256 matches topic memo 3dd35d98f96287be…
+10:01:33 delete the smoke agent (balance to operator): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11743543@1796464888.903681526)
+10:01:36 operator 7.64285905 -> 5.96005707 HBAR
+10:01:36 IDENTITY SMOKE PASSED
