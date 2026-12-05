@@ -56,8 +56,11 @@ const pocket = micro(profile.loanUsdc * 0.5);
 const keeperFloat = micro(profile.loanUsdc * profile.keeperFloat);
 const usdcNeed = caps.reduce((a, b) => a + b, 0) + nBorrowers * pocket + keeperFloat; // lite: the operator-borrower pays interest from its own USDC
 const seed = profile.seedHbar;
-const hbarNeed = tiny(profile.lenderAgentHbar + 4 * profile.oracleHbar + seed * (profile.lenders + nBorrowers) + Math.max(1, nBorrowers) * profile.collateralHbar
-  + (profile.fullStory ? 30 : 9)); // + fees
+// operator-paid fees off-local: every account create (~1.2 HBAR incl. extras), the test-token create (~22.3), seeding and slack
+const creates = 1 + 3 + (profile.fullStory ? 2 : 0) + profile.lenders + nBorrowers; // agent, oracles, keeper + oracle-d, lenders, borrowers
+const operatorFees = network === "local" ? 5 : creates * 1.2 + (usdcFromEnv() ? 0 : 23) + 3;
+const hbarNeed = tiny(profile.lenderAgentHbar + 4 * profile.oracleHbar + seed * (profile.lenders + nBorrowers + (profile.fullStory ? 1 : 0))
+  + Math.max(1, nBorrowers) * profile.collateralHbar + operatorFees);
 let usdc: TokenId | null = usdcFromEnv();
 {
   const opH = await hbarOf(operator.id);
@@ -217,7 +220,7 @@ try {
     const open = await publish(topicOf.get("lender")!, lenderAgent, { type: "open", loan: label, escrow: escrow.toString(), exitSchedule: exit.scheduleId.toString(),
       openTx: r.txId, ens: { parent: lenderDir.parent, block: lenderDir.block, lender: lenderDir.lender.name, committee: lenderDir.committee.members.map((m) => m.name),
         threshold: lenderDir.committee.threshold } });
-    const loanName = await lenderEns.recordLoan(`loan-${loanNo}`, { "hedera.network": network, "hedera.escrow": escrow.toString(), "hedera.exitSchedule": exit.scheduleId.toString(),
+    const loanName = await lenderEns.recordLoan(loanNo, { "hedera.network": network, "hedera.escrow": escrow.toString(), "hedera.exitSchedule": exit.scheduleId.toString(),
       "terms.ltv": String(p.terms.ltv), "terms.liqLtv": String(p.terms.liqLtv), "terms.apr": String(p.terms.aprPct), "terms.termDays": String(p.terms.termDays),
       "hcs.topic": topicOf.get("lender")!.toString(), "hcs.sequence": String(open.seq) });
     log(`  ${loanName} recorded by the lender agent (escrow, exit schedule, terms, HCS ${topicOf.get("lender")} #${open.seq})`);

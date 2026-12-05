@@ -73,9 +73,17 @@ export class Fleet extends EnsAdmin {
     const fleet = this;
     return {
       address: acct.address,
-      async recordLoan(label: string, records: Record<string, string>) {
-        const name = `${label}.${fleet.parent}`;
+      /** Registers the first free loan-N at or after `from` (earlier runs on the same parent keep their names) and writes its records. */
+      async recordLoan(from: number, records: Record<string, string>) {
         const expiry = BigInt(Math.floor(Date.now() / 1000) + 90 * 86400);
+        const regArgs = (l: string) => [l, acct.address, "0x0000000000000000000000000000000000000000", fleet.loans, 0n, expiry];
+        let label = "";
+        for (let n = from; n < from + 50 && !label; n++) {
+          try { await fleet.pub.simulateContract({ address: fleet.sub, abi: userRegistryAbi.abi, functionName: "register", args: regArgs(`loan-${n}`), account: acct } as any); label = `loan-${n}`; }
+          catch { /* taken by an earlier run */ }
+        }
+        if (!label) throw new Error("no free loan-N name");
+        const name = `${label}.${fleet.parent}`;
         const send = async (address: Address, abi: any[], functionName: string, args: unknown[], what: string) => {
           const { request } = await fleet.pub.simulateContract({ address, abi, functionName, args, account: acct } as any);
           const h = await wal.writeContract(request as any);
@@ -83,7 +91,7 @@ export class Fleet extends EnsAdmin {
           if (r.status !== "success") throw new Error(`${what} reverted`);
           fleet.note(`${what} (lender agent): ${fleet.txLink(h)}`);
         };
-        await send(fleet.sub, userRegistryAbi.abi, "register", [label, acct.address, "0x0000000000000000000000000000000000000000", fleet.loans, 0n, expiry], `register ${name}`);
+        await send(fleet.sub, userRegistryAbi.abi, "register", regArgs(label), `register ${name}`);
         const calls = Object.entries(records).map(([k, v]) => encodeFunctionData({ abi: resolverAbi.abi, functionName: "setText", args: [dnsEncode(name), k, v] }));
         await send(fleet.loans, resolverAbi.abi, "multicall", [calls], `records for ${name}`);
         fleet.nameLine(name);
