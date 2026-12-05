@@ -3,13 +3,14 @@
 // account behind each one are read from ENSv2 on Sepolia at a pinned block. The escrow key a borrower signs into is
 // built from those records, lenders approve the account the lender agent's name points to, and the committee can be
 // re-seated by editing one record: the next loan's escrow key changes with no code change.
-import { concat, createPublicClient, createWalletClient, encodeAbiParameters, getContractAddress, encodeFunctionData, http, keccak256, labelhash, namehash,
-  stringToBytes, toHex, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
+import { concat, createPublicClient, createWalletClient, decodeFunctionResult, encodeAbiParameters, getContractAddress, encodeFunctionData, http, keccak256,
+  labelhash, namehash, parseAbi, stringToBytes, toHex, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 import { packetToBytes } from "viem/ens";
 import { readFileSync } from "node:fs";
 import { AGENT_REGISTRY, ensip25Key } from "./erc7930.ts";
+import { accountsKey, decodeAccounts, decodePayment, HEDERA_CHAIN, hederaCoinType, PAYMENT_KEY, proofKey, type PayEntry } from "./ensRecords.ts";
 
 const load = (n: string) => JSON.parse(readFileSync(new URL(`./ens-abi/${n}.json`, import.meta.url), "utf8")) as { address: Address; abi: any[] };
 const REG = load("ETHRegistrar"), ETHREG = load("ETHRegistry"), RES = load("PermissionedResolverImpl"), USER = load("UserRegistryImpl"),
@@ -44,7 +45,19 @@ export const ensParent = () => {
 export const ensPublic = (rpc = ensRpc()) => createPublicClient({ chain: sepolia, transport: http(rpc) }) as PublicClient;
 const dns = (name: string) => toHex(packetToBytes(name));
 
-export type AgentCard = { name: string; account: string; publicKey: string; topic: string; network: string; uaid: string; erc8004?: string };
+// ENSIP-24 data records (ENSIP-28 accounts, ENSIP-31 payment preference) through the Universal Resolver; "0x" when unset
+const UR_ABI = parseAbi(["function resolve(bytes name, bytes data) view returns (bytes, address)"]);
+const DATA_ABI = parseAbi(["function data(bytes32 node, string key) view returns (bytes)"]);
+export async function ensData(pub: PublicClient, name: string, key: string, blockNumber?: bigint): Promise<Hex> {
+  const call = encodeFunctionData({ abi: DATA_ABI, functionName: "data", args: [namehash(name), key] });
+  const [res] = (await pub.readContract({ address: UNIVERSAL_RESOLVER, abi: UR_ABI, functionName: "resolve", args: [dns(name), call], blockNumber })) as [Hex, Address];
+  return decodeFunctionResult({ abi: DATA_ABI, functionName: "data", data: res }) as Hex;
+}
+
+/** ENSIP-28 listing on the agent's Hedera chain: each listed account with its raw proof record ("0x" if none). */
+export type Owned = { chainId: number; accounts: { address: Address; proof: Hex }[] };
+export type AgentCard = { name: string; account: string; publicKey: string; topic: string; network: string; uaid: string; erc8004?: string;
+  owned?: Owned; payment?: PayEntry[] | null; payTo?: Address | null };
 export type Directory = { parent: string; block: string; lender: AgentCard; liquidator: AgentCard; committee: { threshold: number; members: AgentCard[] } };
 
 /** Reads the whole agent directory from ENS at one block. Throws if any record is missing or names another network. */
@@ -65,16 +78,34 @@ export async function resolveDirectory(o: { parent?: string; network: string; pu
       }
     }
   };
+  const data = async (name: string, key: string) => {
+    for (let tries = 1; ; tries++) {
+      try { return await ensData(pub, name, key, blockNumber); } catch (e) {
+        if (tries >= 3) throw new Error(`ENS: cannot read data "${key}" on ${name}: ${(e as Error).message.split("\n")[0]}`);
+        await new Promise((r) => setTimeout(r, 1000 * tries));
+      }
+    }
+  };
+  // absent ENSIP-28 / ENSIP-31 records are not a resolution error: identityProblems() decides whether consent is required
+  const extras = async (name: string, network: string) => {
+    const chainId = HEDERA_CHAIN[network];
+    const [list, pay, payTo] = await Promise.all([data(name, accountsKey(chainId)), data(name, PAYMENT_KEY),
+      pub.getEnsAddress({ name, coinType: BigInt(hederaCoinType(network)), blockNumber, universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => null)]);
+    const listed = decodeAccounts(list);
+    const accounts = await Promise.all(listed.map(async (address) => ({ address, proof: await data(name, proofKey(chainId, address)) })));
+    return { owned: { chainId, accounts }, payment: pay === "0x" ? [] : decodePayment(pay), payTo: (payTo?.toLowerCase() ?? null) as Address | null };
+  };
   const card = async (label: string): Promise<AgentCard> => {
     const name = `${label}.${parent}`;
     const [account, publicKey, topic, network, uaid] = await Promise.all([text(name, KEY.account), text(name, KEY.publicKey), text(name, KEY.topic),
       text(name, KEY.network), text(name, KEY.uaid)]);
     if (network !== o.network) throw new Error(`ENS: ${name} is an agent on ${network}, not ${o.network}`);
-    if (o.network !== "testnet") return { name, account, publicKey, topic, network, uaid };
+    const ex = await extras(name, network);
+    if (o.network !== "testnet") return { name, account, publicKey, topic, network, uaid, ...ex };
     // testnet agents also hold an ERC-8004 identity, and the ENS owner attests it with the ENSIP-25 record
     const erc8004 = await text(name, KEY.erc8004);
     await text(name, ensip25Key(erc8004));
-    return { name, account, publicKey, topic, network, uaid, erc8004 };
+    return { name, account, publicKey, topic, network, uaid, erc8004, ...ex };
   };
   const members = (await text(`committee.${parent}`, KEY.members)).split(",").map((s) => s.trim()).filter(Boolean);
   const threshold = Number(await text(`committee.${parent}`, KEY.threshold));
@@ -171,9 +202,11 @@ export class EnsAdmin {
     await this.send(sub, USER.abi, "register", [label, this.me.address, zeroAddress, resolver, 0n, expiry], `register ${label}`);
   }
 
-  /** Writes several text records on one name in a single transaction. */
-  setTexts(resolver: Address, name: string, records: Record<string, string>) {
-    const calls = Object.entries(records).map(([k, v]) => encodeFunctionData({ abi: RES.abi, functionName: "setText", args: [dns(name), k, v] }));
+  /** Writes several text records (and ENSIP-24 data records) on one name in a single transaction. */
+  setTexts(resolver: Address, name: string, records: Record<string, string>, data: Record<string, Hex> = {}, addrs: Record<number, Hex> = {}) {
+    const calls = [...Object.entries(records).map(([k, v]) => encodeFunctionData({ abi: RES.abi, functionName: "setText", args: [dns(name), k, v] })),
+      ...Object.entries(data).map(([k, v]) => encodeFunctionData({ abi: RES.abi, functionName: "setData", args: [dns(name), k, v] })),
+      ...Object.entries(addrs).map(([k, v]) => encodeFunctionData({ abi: RES.abi, functionName: "setAddress", args: [dns(name), BigInt(k), v] }))];
     return this.send(resolver, RES.abi, "multicall", [calls], `records for ${name}`);
   }
 

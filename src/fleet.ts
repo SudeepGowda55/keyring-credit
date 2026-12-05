@@ -1,14 +1,19 @@
 // The agent fleet in ENS: publish the directory, re-seat the committee, let the lender agent record loans, and keep a
 // log of every Sepolia transaction for the evidence file. Reads go through resolveDirectory (src/ens.ts) only.
 import { appendFileSync } from "node:fs";
+import type { PrivateKey } from "@hashgraph/sdk";
 import { createWalletClient, encodeFunctionData, http, parseEther, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
-import { agentRecords, dnsEncode, EnsAdmin, KEY, resolverAbi, userRegistryAbi } from "./ens.ts";
+import { agentRecords, dnsEncode, EnsAdmin, KEY, resolverAbi, UNIVERSAL_RESOLVER, userRegistryAbi } from "./ens.ts";
+import { ensip25Key } from "./erc7930.ts";
+import { agentContext, encodePayment, hederaCoinType, PAYMENT_KEY } from "./ensRecords.ts";
 import { log } from "./hedera.ts";
+import { accountEvm, consentRecords } from "./identity.ts";
 
 export const SITE = process.env.SITE_URL ?? "https://keyring-credit.vercel.app";
-const appLink = (name: string) => `https://app.ens.domains/${name}`;
+// the Sepolia ENS app renders ENSv2 names and their records (app.ens.domains is mainnet, where these names do not exist)
+export const appLink = (name: string) => `https://sepolia.app.ens.domains/${name}`;
 
 export class Fleet extends EnsAdmin {
   file: string;
@@ -29,7 +34,7 @@ export class Fleet extends EnsAdmin {
     this.note(`${what}: ${this.txLink(r.hash)}`);
     return r;
   }
-  nameLine(name: string) { this.note(`name ${name}: ${appLink(name)}`); }
+  nameLine(name: string) { this.note(`name ${name}: ${this.onFork ? `fork:${name}` : appLink(name)}`); }
 
   /** parent + subregistry + the two resolvers (agents, loans): idempotent */
   async setup() {
@@ -41,14 +46,29 @@ export class Fleet extends EnsAdmin {
     this.nameLine(this.parent);
   }
 
-  async publishAgent(label: string, a: { role: string; account: string; topic: string; publicKey: string; network: string; uaid: string; erc8004?: string }) {
+  /** `key` (the agent's own Hedera key) signs its ENSIP-28 consent here and is not kept; `pay` is its ENSIP-31 entries (ERC-7930). */
+  async publishAgent(label: string, a: { role: string; account: string; topic: string; publicKey: string; network: string; uaid: string; erc8004?: string;
+    key?: PrivateKey; pay?: { entries: string[]; label: string }; description?: string }) {
     const name = `${label}.${this.parent}`;
     await this.subname(this.sub, label, this.agents);
-    await this.setTexts(this.agents, name, agentRecords({ ...a, context: `keyring-credit ${a.role} agent: decisions on HCS topic ${a.topic}`,
-      web: `${SITE}/run.html#agent-${label}` }));
+    const web = `${SITE}/run.html#agent-${label}`;
+    const text: Record<string, string> = agentRecords({ ...a, web, context: agentContext({ ...a, name, web, pays: a.pay?.label, consent: !!a.key }) });
+    if (a.description) text.description = a.description; // ENSIP-5
+    // a re-published name drops the ENSIP-25 attestation of the agent id it used to point at
+    const prev = await this.pub.getEnsText({ name, key: KEY.erc8004, universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => null);
+    if (prev && prev !== a.erc8004) text[ensip25Key(prev)] = "";
+    const data: Record<string, Hex> = { ...(a.key ? await consentRecords(name, { account: a.account, key: a.key }) : {}),
+      ...(a.pay ? { [PAYMENT_KEY]: encodePayment(a.pay.entries) } : {}) };
+    // ENSIP-11: the name resolves, on the agent's Hedera chain, to the agent's own account, so paying the name pays the agent
+    const { evm } = await accountEvm(a.account);
+    await this.setTexts(this.agents, name, text, data, { [hederaCoinType(a.network)]: evm });
     this.nameLine(name);
-    log(`ENS: ${name} -> ${a.account} (topic ${a.topic}${a.erc8004 ? `, ERC-8004 agent ${a.erc8004} attested by ENSIP-25` : ""})`);
+    log(`ENS: ${name} -> ${a.account} (topic ${a.topic}${a.erc8004 ? `, ERC-8004 agent ${a.erc8004} attested by ENSIP-25` : ""}` +
+      `${a.key ? ", account consent signed by its own key (ENSIP-28)" : ""}${a.pay ? `, paid in ${a.pay.label} (ENSIP-31)` : ""}; addr(${hederaCoinType(a.network)}) = ${evm})`);
   }
+
+  /** ENSIP-31 payment preference on its own (the lender's token exists only after the directory is published). */
+  setPayment(label: string, entries: string[]) { return this.setTexts(this.agents, `${label}.${this.parent}`, {}, { [PAYMENT_KEY]: encodePayment(entries) }); }
 
   async publishCommittee(members: string[], threshold: number) {
     await this.subname(this.sub, "committee", this.agents);

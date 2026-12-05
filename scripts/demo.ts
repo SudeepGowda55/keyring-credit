@@ -50,7 +50,7 @@ console.log(`  Sepolia ${ensAddr}: ${bold(eth.toFixed(4) + " ETH")}  ${dim(`http
 // never .env's ENS_PARENT: that is the recorded full-story directory, and a demo would overwrite it with a one-loan cast
 let parent = process.env.DEMO_ENS_PARENT || "";
 if (!parent) parent = (await ask(`ENS parent name for this demo (enter for a fresh one): `)) || `kc${Date.now().toString(36)}.eth`;
-console.log(`  ENS parent: ${bold(parent)}  ${dim(`https://app.ens.domains/${parent}`)}`);
+console.log(`  ENS parent: ${bold(parent)}  ${dim(`https://sepolia.app.ens.domains/${parent}`)}`);
 
 // 3. Model
 const llm: Record<string, string> = {};
