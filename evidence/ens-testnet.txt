@@ -1,0 +1,34 @@
+# ENS on Sepolia; parent keyring-credit.eth; owner 0x5298057429611Bf5606dda6FbF07Cc7B73e602Bc
+name keyring-credit.eth: https://app.ens.domains/keyring-credit.eth
+records for lender.keyring-credit.eth: https://sepolia.etherscan.io/tx/0x8ff59d7a98d12df827bdd9cd69bd43bb55ba011eb40df125c671e991885932ab
+name lender.keyring-credit.eth: https://app.ens.domains/lender.keyring-credit.eth
+records for liquidator.keyring-credit.eth: https://sepolia.etherscan.io/tx/0x835f0e4f04e1d2bb1fcda949604de9529da4bd141b4527ea8f955a674f8aad1b
+name liquidator.keyring-credit.eth: https://app.ens.domains/liquidator.keyring-credit.eth
+records for oracle-a.keyring-credit.eth: https://sepolia.etherscan.io/tx/0x34acbfc6a99839aed6bb893bfad5744abfee318eb170da74bddb65809ac62e76
+name oracle-a.keyring-credit.eth: https://app.ens.domains/oracle-a.keyring-credit.eth
+records for oracle-b.keyring-credit.eth: https://sepolia.etherscan.io/tx/0x8d8e8e735dc5eec9f2e716c564897e0f98742345fcdbb0676caa644e930ba77b
+name oracle-b.keyring-credit.eth: https://app.ens.domains/oracle-b.keyring-credit.eth
+records for oracle-c.keyring-credit.eth: https://sepolia.etherscan.io/tx/0x6576ccc847e1fab1878256031c0857bb047d62aeb79c6718d9cfde5199a978e6
+name oracle-c.keyring-credit.eth: https://app.ens.domains/oracle-c.keyring-credit.eth
+records for committee.keyring-credit.eth: https://sepolia.etherscan.io/tx/0x957f32662dfb84858d5610a3ec431c25f51d5e1ee36dc0a61bc0cdbca7fc9fd3
+name committee.keyring-credit.eth: https://app.ens.domains/committee.keyring-credit.eth
+fund lender agent 0x207B90A71F37749ec2E2599E0deE5E1BebA3Cd4c with 0.002 ETH: https://sepolia.etherscan.io/tx/0x405106c3d4f5f3608b67248c5babec34ecb958cd20bd21b392d450e48b28c467
+grant registrar: https://sepolia.etherscan.io/tx/0xeda8f96bf33b63f400fd506f081342ff0e8210dcc0fcf63576806d3e7aa4a708
+grant text: https://sepolia.etherscan.io/tx/0x367f8c6bd8d5d08a82b222bf71c1eb94d06d38cc12697a8a16c781157aeb4647
+register loan-10.keyring-credit.eth (lender agent): https://sepolia.etherscan.io/tx/0xdee10ecef136675b573e7907fb60ed0006f60d067efa9a2d947daf4e9301e48f
+records for loan-10.keyring-credit.eth (lender agent): https://sepolia.etherscan.io/tx/0x05f9dfb486a5edf5e3c6e7a63fa3683b1fa965df7a19a6516964307405d2055c
+name loan-10.keyring-credit.eth: https://app.ens.domains/loan-10.keyring-credit.eth
+records for oracle-d.keyring-credit.eth: https://sepolia.etherscan.io/tx/0xc413429970f562dce4527c25b8da322c5c331e1eee28d0a848deb7e576b23e99
+name oracle-d.keyring-credit.eth: https://app.ens.domains/oracle-d.keyring-credit.eth
+records for committee.keyring-credit.eth: https://sepolia.etherscan.io/tx/0x72744eafd74dc636a2e3349700d23235a182e8452e37844e9cca89e3cd81c097
+name committee.keyring-credit.eth: https://app.ens.domains/committee.keyring-credit.eth
+records for oracle-d.keyring-credit.eth: https://sepolia.etherscan.io/tx/0xf37ce18ad35ac9145166d504a767d578a8e0036acba362b3396c9044dd2cae93
+records for oracle-d.keyring-credit.eth: https://sepolia.etherscan.io/tx/0x7e570926c986d4024d02a744e8ed4b02ea9ae6da6f1a19775c4ae4a56c93a003
+records for committee.keyring-credit.eth: https://sepolia.etherscan.io/tx/0xb4f38d3017e9b26e982159cb3569a8fa8e80c82d9a252bbe47232993c52b4fd5
+records for committee.keyring-credit.eth: https://sepolia.etherscan.io/tx/0xb0567738a915f1c07a064c6a2f1eb9ee4c4a311d1c54a45aa755b2aa0a55d505
+register loan-11.keyring-credit.eth (lender agent): https://sepolia.etherscan.io/tx/0x481c15e97c6dbffe2fd72a6177d09be02cdbc067aea61cf7da40b9bacdb40b9d
+records for loan-11.keyring-credit.eth (lender agent): https://sepolia.etherscan.io/tx/0x95355a6b0daeafeaf04327692bdf7ddd922f32b37b027dd4b80c647cf2f35115
+name loan-11.keyring-credit.eth: https://app.ens.domains/loan-11.keyring-credit.eth
+register loan-12.keyring-credit.eth (lender agent): https://sepolia.etherscan.io/tx/0x0eb6d8948c896f9793223d321da1136b9d710a04f866f41f38f3783a0e57a483
+records for loan-12.keyring-credit.eth (lender agent): https://sepolia.etherscan.io/tx/0x5ae246a85b69436e4fd03c88fcca50aa904c11bf9fe162b20f366213f027c444
+name loan-12.keyring-credit.eth: https://app.ens.domains/loan-12.keyring-credit.eth
