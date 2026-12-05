@@ -302,7 +302,8 @@ Profiles (`src/config.ts`, every value overridable from env):
 Without `ENS_PARENT` the run registers a fresh random parent. Every account and key the run creates is written to
 `runs/<time>/registry.json` before it is funded; the sweep deletes escrows and helper accounts and returns USDC and HBAR to
 the operator, and drains the ENS-named agents down to 0.2 HBAR without deleting them.
-LLM: `LLM_PROVIDER=groq` (default, `openai/gpt-oss-120b`) or `custom` with `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`.
+LLM: OpenAI `gpt-5.4` when `OPENAI_API_KEY` is set (and for `LLM_OFFLINE=1` replay of the committed answers), else Groq
+`openai/gpt-oss-120b` with `GROQ_API_KEY`, or `LLM_PROVIDER=custom` with `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`.
 
 ## Layout
 
@@ -317,10 +318,15 @@ src/llm.ts             OpenAI-compatible JSON call with disk cache
 src/market.ts          market inputs, scripted shocks (wick, crash)
 src/ens.ts             ENSv2: register parent, subnames, resolvers, records, resolveDirectory
 src/fleet.ts           publishing the agent directory, the lender agent's scoped ENS key
+src/hcs14.ts           HCS-14 UAIDs (AID hash as the HOL reference) and HCS-1 files: pure, unit-tested
+src/identity.ts        publishing an agent's HCS-11 profile, verifying ENS <-> HCS-14 both ways
 src/config.ts          local / testnet / mainnet profiles
 src/sweep.ts           registry of everything created, sweep back to the operator
 src/costs.ts           fee table from the mirror node
 scripts/e2e.ts         three loans end to end, every balance asserted
+scripts/demo.ts        npm run demo: guided one-loan run on testnet
+scripts/identity-smoke.ts  HCS-14 loop on testnet with one throwaway agent (~1.7 HBAR)
+scripts/committee-sample.ts  re-asks the committee live N times on the injected wick and crash
 scripts/sweep.ts       sweep a past run
 scripts/testnet-probe.ts  one escrow + safety exit on testnet, with costs
 web/                   the site; its run page resolves the ENS directory live
