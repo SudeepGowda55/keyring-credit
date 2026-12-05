@@ -1,7 +1,7 @@
 // Market inputs for the agents: live CoinGecko data (testnet/mainnet) or a dated snapshot (local, reproducible), a live
 // multi-venue snapshot for the committee, and the two INJECTED price shocks (scripted scenarios) for the local/testnet demo.
 import { readFileSync } from "node:fs";
-import { realizedVol } from "./math.ts";
+import { PRICE_TOLERANCE, realizedVol } from "./math.ts";
 
 export type Market = { source: string; spot: number; change7dPct: number; change30dPct: number; vol30d: number; dailyCloses: number[] };
 const pct = (a: number, b: number) => Math.round(((b - a) / a) * 1000) / 10;
@@ -74,6 +74,31 @@ export async function liveSnapshot(): Promise<Snapshot> {
     source: `CoinGecko tickers + market_chart, ${new Date().toISOString().slice(0, 16)}Z` };
 }
 export type ShockKind = "wick" | "wash" | "crash";
+export const SHOCK_KINDS: readonly string[] = ["wick", "wash", "crash"];
+
+// What an oracle does with a snapshot the lender agent sends. Every snapshot is labelled "live" or an injected scenario.
+//   live:     cross-checked against the oracle's OWN market data (ownMedian); more than PRICE_TOLERANCE apart is refused.
+//   injected: accepted only by an oracle started in demo mode (DEMO_SCENARIOS=1); refused otherwise.
+// Anything else (no label, unknown label, fewer than 3 venues, a non-positive price) is refused. Refused = vote hold.
+export type Admission = { ok: true; demo: boolean; theirs: number; mine?: number }
+  | { ok: false; refused: "snapshot-mismatch" | "own-data-unavailable" | "injected-without-demo-flag" | "bad-snapshot"; reason: string };
+export function admitSnapshot(snap: { kind?: unknown; venues?: Record<string, unknown> } | null | undefined,
+  o: { demo: boolean; ownMedian?: number | null; ownSource?: string }, tol = PRICE_TOLERANCE): Admission {
+  const prices = Object.values(snap?.venues ?? {}).map(Number);
+  if (prices.length < 3 || !prices.every((p) => Number.isFinite(p) && p > 0)) return { ok: false, refused: "bad-snapshot", reason: "snapshot has fewer than 3 venues or a non-positive price" };
+  const theirs = median(prices), kind = snap?.kind;
+  if (kind === "live") {
+    const mine = o.ownMedian;
+    if (!(typeof mine === "number" && Number.isFinite(mine) && mine > 0)) return { ok: false, refused: "own-data-unavailable", reason: "snapshot labelled live, but I could not read my own market data to check it" };
+    const diff = Math.abs(theirs - mine) / mine;
+    if (!(diff <= tol)) return { ok: false, refused: "snapshot-mismatch",
+      reason: `snapshot labelled live has median ${theirs}, my own data (${o.ownSource ?? "own read"}) says ${mine}: ${(diff * 100).toFixed(1)}% apart, limit ${tol * 100}%` };
+    return { ok: true, demo: false, theirs, mine };
+  }
+  if (typeof kind === "string" && SHOCK_KINDS.includes(kind))
+    return o.demo ? { ok: true, demo: true, theirs } : { ok: false, refused: "injected-without-demo-flag", reason: `injected scenario "${kind}" refused: this oracle was not started in demo mode` };
+  return { ok: false, refused: "bad-snapshot", reason: `snapshot label ${JSON.stringify(kind ?? null)} is neither live nor a known injected scenario` };
+}
 export function scriptedShock(kind: ShockKind, spot: number, crash: number): Snapshot {
   const hours = Array.from({ length: 12 }, (_, i) => i / 11);
   if (kind === "wick") return { kind,

@@ -6,13 +6,23 @@ import { runDir } from "./hcs.ts";
 import { readTopic, lastSeq } from "./bus.ts";
 import { scheduleSignatures } from "./protocol.ts";
 import { PublicKey } from "@hashgraph/sdk";
+import { provider } from "./llm.ts";
 
-// keys the oracle process must not inherit: it gets its own account and key, nothing else
-const STRIP = ["ENS_PK", "TEST_PK", "OPERATOR_KEY", "OPERATOR_EVM", "TESTNET_OPERATOR_ID", "MAINNET_OPERATOR_KEY", "MAINNET_OPERATOR_ID", "LOCAL_OPERATOR_KEY", "LOCAL_OPERATOR_ID"];
+// What the oracle process must not inherit: every signing key and secret in this process's env (the ENS owner key, the operator
+// keys, any *_KEY / *_PK), and the operator ids. It gets back only its own account and key, and the one LLM key its model needs.
+const STRIP = ["OPERATOR_EVM", "TESTNET_OPERATOR_ID", "MAINNET_OPERATOR_ID", "LOCAL_OPERATOR_ID", "OPERATOR_ID", "HEDERA_OPERATOR_ID"];
+export const isSecretEnv = (k: string) => /(_PK|_KEY|PRIVATE_KEY|SECRET|MNEMONIC|PASSWORD|TOKEN)$/i.test(k) && k !== "USDC_TOKEN_ID";
+export const LLM_KEY_ENV = ({ openai: "OPENAI_API_KEY", groq: "GROQ_API_KEY", custom: "LLM_API_KEY" } as Record<string, string>)[provider];
+export const OWN_KEY_ENV = { local: "LOCAL_OPERATOR_KEY", testnet: "OPERATOR_KEY", mainnet: "MAINNET_OPERATOR_KEY" }[network];
 
-export async function startOracle(label: string, persona: string, p: Party, index: number): Promise<ChildProcess> {
-  const env: NodeJS.ProcessEnv = { ...process.env, RUN_DIR: runDir, ORACLE_INDEX: String(index), NETWORK: network };
-  for (const k of STRIP) delete env[k];
+/** `demoScenarios`: the oracle accepts injected price scenarios (the scripted wick/wash/crash), and says so on its topic.
+ *  Without it, it refuses them; a snapshot labelled live is always checked against the oracle's own market data. */
+export async function startOracle(label: string, persona: string, p: Party, index: number, o: { demoScenarios: boolean }): Promise<ChildProcess> {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(process.env)) if (!STRIP.includes(k) && (!isSecretEnv(k) || k === LLM_KEY_ENV)) env[k] = v;
+  Object.assign(env, { RUN_DIR: runDir, ORACLE_INDEX: String(index), NETWORK: network, LLM_PROVIDER: provider, NO_DOTENV: "1" });
+  delete env.DEMO_SCENARIOS;
+  if (o.demoScenarios) env.DEMO_SCENARIOS = "1";
   if (network === "local") { env.LOCAL_OPERATOR_ID = p.id.toString(); env.LOCAL_OPERATOR_KEY = p.key.toStringDer(); }
   else if (network === "mainnet") { env.MAINNET_OPERATOR_ID = p.id.toString(); env.MAINNET_OPERATOR_KEY = p.key.toStringRaw(); }
   else { env.TESTNET_OPERATOR_ID = p.id.toString(); env.OPERATOR_KEY = p.key.toStringRaw(); }
@@ -35,6 +45,17 @@ export async function startOracle(label: string, persona: string, p: Party, inde
   try { await up; isUp = true; } finally { clearTimeout(timer); }
   log(`  ${label} (${persona}) runs as process ${child.pid} with only its own key (${p.id})`);
   return child;
+}
+
+/** Stops every oracle process and waits until each has exited; returns the ones still running after the wait (none, normally). */
+export async function stopOracles(procs: ChildProcess[], timeoutMs = 15_000) {
+  const gone = (c: ChildProcess) => c.exitCode !== null || c.signalCode !== null;
+  await Promise.all(procs.map((c) => gone(c) ? null : new Promise<void>((res) => {
+    const t = setTimeout(res, timeoutMs);
+    c.once("exit", () => { clearTimeout(t); res(); });
+    c.kill();
+  })));
+  return procs.filter((c) => !gone(c));
 }
 
 export type Member = { label: string; topic: string };

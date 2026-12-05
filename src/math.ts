@@ -95,3 +95,65 @@ export function realizedVol(closes: number[]) {
   const m = r.reduce((a, b) => a + b, 0) / r.length;
   return Math.sqrt(r.reduce((a, b) => a + (b - m) ** 2, 0) / (r.length - 1)) * Math.sqrt(365);
 }
+
+// ---- what an oracle checks for itself (pure, so it can be tested without a network) ----
+
+// A "live" snapshot whose median is further than this from the oracle's own is refused; the same bound limits how far a
+// live liquidation's seizure may sit from the oracle's own plan (a price 3% off moves the seizure by at most 3/97).
+export const PRICE_TOLERANCE = 0.03;
+
+// Days left on the loan, from the loan.maturity record (unix seconds). Whole days, never negative.
+export const daysToMaturity = (maturitySec: number, nowSec: number) => Math.max(0, Math.ceil((maturitySec - nowSec) / 86_400));
+
+// ENS loan.owed: "0.0.1001:300000,0.0.1002:200000" (lender account : micro-USDC owed at maturity).
+export type Owed = { acct: string; amount: number }[];
+export const formatOwed = (legs: { lender: { toString(): string }; amount: number }[]) => legs.map((l) => `${l.lender}:${l.amount}`).join(",");
+export function parseOwed(s: string | null | undefined): Owed | null {
+  if (!s) return null;
+  const out: Owed = [];
+  for (const part of s.split(",")) {
+    const m = part.trim().match(/^(\d+\.\d+\.\d+):(\d+)$/);
+    if (!m || !(Number(m[2]) > 0)) return null;
+    out.push({ acct: m[1], amount: Number(m[2]) });
+  }
+  return new Set(out.map((o) => o.acct)).size === out.length ? out : null;
+}
+
+// A liquidate vote authorises one loan's liquidation in one round, for a limited time.
+export const VOTE_TTL_SECONDS = 900;
+export const voteKey = (round: string, loan: string) => `${round}|${loan}`;
+export type CastVote = { vote: string; price: number; demo: boolean; at: number };
+export function liquidateVoteProblem(votes: Map<string, CastVote>, round: string, loan: string, nowMs: number) {
+  const v = votes.get(voteKey(round, loan));
+  if (v?.vote !== "liquidate") return `I did not vote liquidate on ${loan} in ${round}`;
+  if (nowMs - v.at > VOTE_TTL_SECONDS * 1000) return `my liquidate vote on ${loan} in ${round} is ${Math.round((nowMs - v.at) / 1000)} s old (limit ${VOTE_TTL_SECONDS} s)`;
+  return null;
+}
+
+// The scheduled liquidation, as legs, against the loan ENS records and the oracle's own plan. Every HBAR and token leg is
+// accounted for: the escrow is emptied, the keeper gets the seizure, the borrower the rest; the keeper pays exactly the
+// owed legs in exactly the recorded token. `exact`: an injected scenario (the oracle priced the same numbers as the lender), so
+// the seizure must equal the oracle's own plan. A live round: the lender's price and the oracle's own differ a little, so the
+// seizure may be up to PRICE_TOLERANCE's worth SMALLER than the oracle's own plan, never larger (the borrower never loses more).
+export function liquidationProblems(o: { hbar: Owed; tokens: { token: string; transfers: Owed; nfts: number }[]; escrow: string; escrowBal: number;
+  keeper: string; borrower: string; seize: number; exact: boolean; usdcToken: string; owed: Owed; debtUsdc: number }) {
+  const why: string[] = [];
+  const get = (legs: Owed, a: string) => legs.filter((l) => l.acct === a).reduce((s, l) => s + l.amount, 0);
+  if (new Set(o.hbar.map((l) => l.acct)).size !== o.hbar.length) why.push("an account appears twice in the HBAR legs");
+  if (get(o.hbar, o.escrow) !== -o.escrowBal) why.push(`does not empty the escrow (${get(o.hbar, o.escrow)} of ${o.escrowBal})`);
+  const k = get(o.hbar, o.keeper), slack = Math.ceil(o.seize * (PRICE_TOLERANCE / (1 - PRICE_TOLERANCE)));
+  if (o.exact ? k !== o.seize : k > o.seize || k < o.seize - slack)
+    why.push(`keeper ${o.keeper} gets ${k}, my plan says ${o.exact ? o.seize : `${o.seize - slack}..${o.seize}`}`);
+  if (get(o.hbar, o.borrower) !== o.escrowBal - k) why.push(`borrower ${o.borrower} gets ${get(o.hbar, o.borrower)}, the rest of the escrow is ${o.escrowBal - k}`);
+  if (o.hbar.some((l) => ![o.escrow, o.keeper, o.borrower].includes(l.acct))) why.push("HBAR goes to an account that is not the escrow, the keeper or the borrower");
+  const owedSum = o.owed.reduce((s, l) => s + l.amount, 0);
+  if (owedSum !== o.debtUsdc) why.push(`ENS owed legs add up to ${owedSum}, not the recorded debt ${o.debtUsdc}`);
+  if (o.tokens.length !== 1 || o.tokens[0].token !== o.usdcToken || o.tokens[0].nfts)
+    why.push(`moves tokens [${o.tokens.map((t) => t.token).join(", ")}], ENS records only ${o.usdcToken}`);
+  const t = o.tokens[0]?.transfers ?? [];
+  const neg = t.filter((x) => x.amount < 0), pos = t.filter((x) => x.amount > 0);
+  if (neg.length !== 1 || neg[0].acct !== o.keeper || neg[0].amount !== -o.debtUsdc) why.push(`USDC is not paid by the keeper alone (${o.debtUsdc} owed)`);
+  const key = (x: Owed) => x.map((l) => `${l.acct}:${l.amount}`).sort().join(",");
+  if (key(pos) !== key(o.owed)) why.push(`USDC goes to ${key(pos) || "nobody"}, ENS records the owed legs as ${key(o.owed)}`);
+  return why;
+}

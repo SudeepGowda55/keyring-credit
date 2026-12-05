@@ -1,7 +1,10 @@
 // Network switch (local | testnet | mainnet), the operator client, mirror-node reads, and small transaction helpers.
-import "dotenv/config";
+import { config as loadDotenv } from "dotenv";
 import { Client, PrivateKey, AccountId, AccountCreateTransaction, AccountBalanceQuery, ContractCallQuery, ContractFunctionParameters,
   ContractId, Hbar, PrecheckStatusError, Transaction, TransactionReceipt, TokenId } from "@hashgraph/sdk";
+
+// An oracle process gets a clean env from the coordinator (NO_DOTENV=1): reading .env would hand it every other key back.
+if (process.env.NO_DOTENV !== "1") loadDotenv();
 
 export type Party = { id: AccountId; key: PrivateKey };
 export const network = (process.env.NETWORK ?? process.env.HEDERA_NETWORK ?? "local") as "local" | "testnet" | "mainnet";
