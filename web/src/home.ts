@@ -156,6 +156,7 @@ worldP.then((world) => {
       head.forEach((h) => { h.style.opacity = String(1 - intro); h.style.pointerEvents = intro > 0.5 ? "none" : ""; });
       inStory = store.p > 0.04;
       document.body.classList.toggle("in-story", inStory);
+      world.lift(inStory);
       if (!inStory) { chaps.forEach((c) => (c.style.opacity = "0")); return; }
       const x = Math.min(0.9999, (store.p - 0.06) / 0.94) * CH.length, ci = Math.max(0, Math.floor(x)), f = Math.max(0, x - ci);
       chaps.forEach((c, i) => { const on = i === ci; c.style.opacity = on ? "1" : "0"; c.style.transform = `translateY(${on ? "0" : "14px"})`; });

@@ -286,7 +286,7 @@ export function createWorld(canvas: HTMLCanvasElement, labelRoot: HTMLElement) {
   addEventListener("resize", resize);
 
   let clock = 0, last = performance.now(), slow = 0, running = true, firstFrame = true, ext = { t: -1, jitter: 0, timer: 0, gems: [0, 0, 0] as number[] };
-  let px = 0, py = 0;
+  let px = 0, py = 0, lift = 0, liftTo = 0; // lift: on portrait screens, slide the scene up above the bottom story card
   addEventListener("pointermove", (e) => { px = e.clientX / innerWidth - 0.5; py = e.clientY / innerHeight - 0.5; });
   const v = new THREE.Vector3();
   function frame(now: number) {
@@ -317,6 +317,11 @@ export function createWorld(canvas: HTMLCanvasElement, labelRoot: HTMLElement) {
     ring.rotation.y = Math.sin(clock * 0.3) * 0.25 + px * 0.25;
     camera.position.x += (px * 0.8 - camera.position.x) * 0.03;
     camera.lookAt(0, LOOK_Y() - py * 0.2, 0);
+    const lt = w / h < 0.9 ? liftTo : 0;
+    if (Math.abs(lt - lift) > 0.001) {
+      lift += (lt - lift) * 0.08;
+      if (lift < 0.002) { lift = 0; camera.clearViewOffset(); } else camera.setViewOffset(w, h, 0, lift * 0.27 * h, w, h);
+    }
     composer.render();
     for (const l of labels) {
       v.copy(l.at).setY(l.at.y + (l.at === A.liquidator || l.at === A.borrower || l.at === A.lenders[1] ? 1.45 : 0)).project(camera);
@@ -332,6 +337,7 @@ export function createWorld(canvas: HTMLCanvasElement, labelRoot: HTMLElement) {
     /** scroll control: t in 0..1 drives the particle flow; -1 hands control back to time */
     drive(o: Partial<typeof ext>) { Object.assign(ext, o); },
     get phase() { return phase; },
+    lift(on: boolean) { liftTo = on ? 1 : 0; },
     pause(p: boolean) { if (p) running = false; else if (!running) { running = true; last = performance.now(); requestAnimationFrame(frame); } },
   };
 }
