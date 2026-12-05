@@ -1,31 +1,23 @@
-// Clears the ENS records of an agent that has left the directory (a pruned oracle whose Hedera account the sweep
-// deleted), so its name no longer points at a dead account, key or HCS-14 identity.
-// Refuses the lender, the liquidator and every current committee member. ENS_PK (the parent's owner) from the environment.
-//   npx tsx scripts/ens-retire.ts oracle-b [keyring-credit.eth]
-import { EnsAdmin, KEY, UNIVERSAL_RESOLVER } from "../src/ens.ts";
+// Retires an agent that has left the directory (a pruned oracle whose Hedera account the sweep deleted): one multicall clears
+// every record that still names its account, key, HCS topic, HCS-14 and ERC-8004 identity (with the ENSIP-25 attestation),
+// ENSIP-28 accounts and proofs, ENSIP-31 payment preference, endpoints and addr records, sets agent-context to a retired note
+// and adds the label to committee.retired (the live panel shows it as RETIRED). Logic: EnsAdmin.retire (src/ens.ts).
+// Refuses the lender, the liquidator, every current committee member, and an agent whose Hedera account is not deleted.
+// ENS_PK (the parent's owner) from the environment.
+//   npx tsx scripts/ens-retire.ts oracle-c [--replaced-by oracle-d] [--reason "..."] [--parent keyring-credit.eth] [--force]
+import type { Hex } from "viem";
+import { EnsAdmin, ensRpc } from "../src/ens.ts";
 
-const [label, parent = process.env.ENS_PARENT ?? "keyring-credit.eth"] = process.argv.slice(2);
-if (!label) throw new Error("usage: ens-retire.ts <label> [parent]");
-const pk = process.env.ENS_PK as `0x${string}` | undefined;
+const args = process.argv.slice(2);
+const opt = (k: string) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
+const label = args[0];
+if (!label || label.startsWith("--")) throw new Error("usage: ens-retire.ts <label> [--replaced-by <label>] [--reason <text>] [--parent <name>] [--force]");
+const parent = opt("--parent") ?? process.env.ENS_PARENT ?? "keyring-credit.eth";
+const pk = process.env.ENS_PK as Hex | undefined;
 if (!pk) throw new Error("ENS_PK is not set");
-const admin = new EnsAdmin(pk, parent);
+const admin = new EnsAdmin(pk, parent, ensRpc());
 if (!(await admin.ownsParent())) throw new Error(`${admin.me.address} does not own ${parent}`);
 
-const text = (name: string, key: string) => admin.pub.getEnsText({ name, key, universalResolverAddress: UNIVERSAL_RESOLVER });
-const members = ((await text(`committee.${parent}`, KEY.members)) ?? "").split(",").map((s) => s.trim());
-if (["lender", "liquidator", ...members].includes(label)) throw new Error(`${label} is still in the directory (committee: ${members.join(", ")})`);
-
-const name = `${label}.${parent}`;
-const resolver = await admin.resolver("agents");
-const onName = await admin.pub.getEnsResolver({ name, universalResolverAddress: UNIVERSAL_RESOLVER });
-if (onName.toLowerCase() !== resolver.toLowerCase()) throw new Error(`${name} uses resolver ${onName}, not the agents resolver ${resolver}`);
-
-const keys = [KEY.network, KEY.account, KEY.publicKey, KEY.topic, KEY.uaid, KEY.context, KEY.web];
-const before = Object.fromEntries(await Promise.all(keys.map(async (k) => [k, await text(name, k)])));
-if (Object.values(before).every((v) => !v)) { console.log(`${name}: no records left, nothing to do`); process.exit(0); }
-console.log(`${name} before: ${JSON.stringify(before)}`);
-const { hash } = await admin.setTexts(resolver, name, Object.fromEntries(keys.map((k) => [k, ""])));
-console.log(`records cleared for ${name}: https://sepolia.etherscan.io/tx/${hash}`);
-const after = await Promise.all(keys.map((k) => text(name, k)));
-if (after.some(Boolean)) throw new Error(`${name} still has records: ${JSON.stringify(after)}`);
-console.log(`${name}: every agent record now reads empty`);
+const r = await admin.retire(label, { reason: opt("--reason") ?? "pruned from the oracle committee", replacedBy: opt("--replaced-by"), force: args.includes("--force") });
+if (!r.hash) console.log(`${r.name}: already retired, nothing to do`);
+else console.log(`${r.name} retired (${r.cleared.length} records cleared: ${r.cleared.join(", ")}): ${admin.local ? `fork:${r.hash}` : `https://sepolia.etherscan.io/tx/${r.hash}`}`);

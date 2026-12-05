@@ -10,6 +10,7 @@ import { decodeFunctionResult, encodeFunctionData, type Hex } from "viem";
 import { client, exec, mirror, waitMirror, type Party } from "./hedera.ts";
 
 import { AGENT_REGISTRY, REGISTRATION_TYPE, REGISTRY, REGISTRY_CONTRACT } from "./erc7930.ts";
+import { a2aUrl } from "./ensRecords.ts";
 export * from "./erc7930.ts";
 
 const abi = [
@@ -19,9 +20,12 @@ const abi = [
   { type: "function", name: "tokenURI", stateMutability: "view", inputs: [{ type: "uint256", name: "tokenId" }], outputs: [{ type: "string" }] },
 ] as const;
 
-export function registrationFile(o: { agentId: string; ensName: string; description: string; profileTopic: string; web: string }) {
+export function registrationFile(o: { agentId: string; ensName: string; description: string; profileTopic: string; web: string; a2a?: string }) {
+  // the static A2A agent card the agent's ENS name also points at (agent-endpoint[a2a]); derived from the site the web link is on
+  const a2a = o.a2a ?? (/^https:\/\//.test(o.web) ? a2aUrl(new URL(o.web).origin, o.ensName.split(".")[0]) : undefined);
   return { type: REGISTRATION_TYPE, name: o.ensName, description: o.description,
-    services: [{ name: "ENS", endpoint: o.ensName, version: "v1" }, { name: "HCS-11", endpoint: `hcs://1/${o.profileTopic}` }, { name: "web", endpoint: o.web }],
+    services: [{ name: "ENS", endpoint: o.ensName, version: "v1" }, { name: "HCS-11", endpoint: `hcs://1/${o.profileTopic}` }, { name: "web", endpoint: o.web },
+      ...(a2a ? [{ name: "A2A", endpoint: a2a, version: "1.0" }] : [])],
     registrations: [{ agentId: Number(o.agentId), agentRegistry: AGENT_REGISTRY }], active: true, x402Support: false };
 }
 const dataUri = (j: unknown) => `data:application/json;base64,${Buffer.from(JSON.stringify(j)).toString("base64")}`;

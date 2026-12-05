@@ -2,12 +2,12 @@
 // log of every Sepolia transaction for the evidence file. Reads go through resolveDirectory (src/ens.ts) only.
 import { appendFileSync } from "node:fs";
 import type { PrivateKey } from "@hashgraph/sdk";
-import { createWalletClient, encodeFunctionData, http, parseEther, type Address, type Hex } from "viem";
+import { createWalletClient, encodeFunctionData, http, labelhash, parseEther, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 import { agentRecords, dnsEncode, EnsAdmin, KEY, resolverAbi, UNIVERSAL_RESOLVER, userRegistryAbi } from "./ens.ts";
 import { ensip25Key } from "./erc7930.ts";
-import { agentContext, encodePayment, hederaCoinType, PAYMENT_KEY } from "./ensRecords.ts";
+import { a2aUrl, agentContext, encodePayment, hederaCoinType, PAYMENT_KEY } from "./ensRecords.ts";
 import { log } from "./hedera.ts";
 import { accountEvm, consentRecords } from "./identity.ts";
 
@@ -52,7 +52,8 @@ export class Fleet extends EnsAdmin {
     const name = `${label}.${this.parent}`;
     await this.subname(this.sub, label, this.agents);
     const web = `${SITE}/run.html#agent-${label}`;
-    const text: Record<string, string> = agentRecords({ ...a, web, context: agentContext({ ...a, name, web, pays: a.pay?.label, consent: !!a.key }) });
+    const a2a = a2aUrl(SITE, label); // static A2A agent card, generated from ENS by scripts/ens-agent-cards.ts
+    const text: Record<string, string> = agentRecords({ ...a, web, a2a, context: agentContext({ ...a, name, web, a2a, pays: a.pay?.label, consent: !!a.key }) });
     if (a.description) text.description = a.description; // ENSIP-5
     // a re-published name drops the ENSIP-25 attestation of the agent id it used to point at
     const prev = await this.pub.getEnsText({ name, key: KEY.erc8004, universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => null);
@@ -61,10 +62,15 @@ export class Fleet extends EnsAdmin {
       ...(a.pay ? { [PAYMENT_KEY]: encodePayment(a.pay.entries) } : {}) };
     // ENSIP-11: the name resolves, on the agent's Hedera chain, to the agent's own account, so paying the name pays the agent
     const { evm } = await accountEvm(a.account);
-    await this.setTexts(this.agents, name, text, data, { [hederaCoinType(a.network)]: evm });
+    // an account created with its ECDSA key's EVM alias has the address that key controls on every EVM chain, so it is also the
+    // name's Ethereum addr (coin type 60); a long-zero address (no alias) exists only on Hedera and is not written there
+    const aliased = !/^0x0{24}/.test(evm);
+    const addrs: Record<number, Hex> = { [hederaCoinType(a.network)]: evm };
+    if (aliased) addrs[60] = evm;
+    await this.setTexts(this.agents, name, text, data, addrs);
     this.nameLine(name);
     log(`ENS: ${name} -> ${a.account} (topic ${a.topic}${a.erc8004 ? `, ERC-8004 agent ${a.erc8004} attested by ENSIP-25` : ""}` +
-      `${a.key ? ", account consent signed by its own key (ENSIP-28)" : ""}${a.pay ? `, paid in ${a.pay.label} (ENSIP-31)` : ""}; addr(${hederaCoinType(a.network)}) = ${evm})`);
+      `${a.key ? `, account consent signed by its own key (ENSIP-28${aliased ? ", EVM alias: ecrecover" : ""})` : ""}${a.pay ? `, paid in ${a.pay.label} (ENSIP-31)` : ""}; addr(${hederaCoinType(a.network)})${aliased ? " = addr(60)" : ""} = ${evm}; A2A card ${a2a})`);
   }
 
   /** ENSIP-31 payment preference on its own (the lender's token exists only after the directory is published). */
@@ -72,15 +78,21 @@ export class Fleet extends EnsAdmin {
 
   async publishCommittee(members: string[], threshold: number) {
     await this.subname(this.sub, "committee", this.agents);
+    // a label seated again (a new run re-publishes oracle-c) is no longer retired
+    const retired = ((await this.pub.getEnsText({ name: `committee.${this.parent}`, key: KEY.retired, universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => null)) ?? "")
+      .split(",").map((s) => s.trim()).filter(Boolean);
+    const still = retired.filter((l) => !members.includes(l) && !["lender", "liquidator"].includes(l));
     await this.setTexts(this.agents, `committee.${this.parent}`, { [KEY.members]: members.join(","), [KEY.threshold]: String(threshold),
-      [KEY.context]: "keyring-credit oracle committee: any threshold of these members can co-sign a liquidation with the lender agent" });
+      [KEY.context]: "keyring-credit oracle committee: any threshold of these members can co-sign a liquidation with the lender agent",
+      ...(still.length !== retired.length ? { [KEY.retired]: still.join(",") } : {}) });
     this.nameLine(`committee.${this.parent}`);
     log(`ENS: committee.${this.parent} = ${threshold} of [${members.join(", ")}]`);
   }
 
   setRecord(label: string, key: string, value: string) { return this.setTexts(this.agents, `${label}.${this.parent}`, { [key]: value }); }
 
-  /** The lender agent's own EVM identity: may register loan-N names and write on the loans resolver, nothing else. */
+  /** The lender agent's own EVM identity: may register loan-N names (with no roles on them, so it cannot repoint their resolver),
+   *  and write the records of each loan only on that loan's own resolver, only until they are written (EAC per loan). */
   async lenderWallet(fundEth = "0.002") {
     const acct = privateKeyToAccount(generatePrivateKey()); // per run, never logged
     const wal = createWalletClient({ chain: sepolia, transport: http(this.rpcUrl), account: acct });
@@ -88,9 +100,9 @@ export class Fleet extends EnsAdmin {
     await this.pub.waitForTransactionReceipt({ hash });
     this.note(`fund lender agent ${acct.address} with ${fundEth} ETH: ${this.txLink(hash)}`);
     await this.grantRegistrar(this.sub, acct.address);
-    await this.grantText(this.loans, acct.address);
-    log(`ENS: lender agent EVM ${acct.address} may register loan names and write on the loans resolver`);
+    log(`ENS: lender agent EVM ${acct.address} may register loan names; it gets text rights on one loan's own resolver at a time`);
     const fleet = this;
+    const resolverOf = new Map<string, Address>();
     return {
       address: acct.address,
       /** Registers the first free loan-N at or after `from` (earlier runs on the same parent keep their names) and writes its records. */
@@ -104,6 +116,8 @@ export class Fleet extends EnsAdmin {
         }
         if (!label) throw new Error("no free loan-N name");
         const name = `${label}.${fleet.parent}`;
+        const resolver = await fleet.loanResolver(label, acct.address); // serves only this loan; the lender may write it once
+        const regArgsOn = (l: string) => [l, acct.address, "0x0000000000000000000000000000000000000000", resolver, 0n, expiry];
         const send = async (address: Address, abi: any[], functionName: string, args: unknown[], what: string) => {
           const { request } = await fleet.pub.simulateContract({ address, abi, functionName, args, account: acct } as any);
           const h = await wal.writeContract(request as any);
@@ -111,11 +125,23 @@ export class Fleet extends EnsAdmin {
           if (r.status !== "success") throw new Error(`${what} reverted`);
           fleet.note(`${what} (lender agent): ${fleet.txLink(h)}`);
         };
-        await send(fleet.sub, userRegistryAbi.abi, "register", regArgs(label), `register ${name}`);
+        await send(fleet.sub, userRegistryAbi.abi, "register", regArgsOn(label), `register ${name}`);
         const calls = Object.entries(records).map(([k, v]) => encodeFunctionData({ abi: resolverAbi.abi, functionName: "setText", args: [dnsEncode(name), k, v] }));
-        await send(fleet.loans, resolverAbi.abi, "multicall", [calls], `records for ${name}`);
+        await send(resolver, resolverAbi.abi, "multicall", [calls], `records for ${name}`);
+        await fleet.revokeText(resolver, acct.address, `revoke the lender agent's text role on ${name}'s resolver (record final)`);
+        resolverOf.set(name, resolver);
         fleet.nameLine(name);
         return name;
+      },
+      /** true if the lender agent is refused when it tries to rewrite a recorded loan (its role was revoked) or repoint its resolver */
+      async refusedOnLoan(name: string) {
+        const resolver = resolverOf.get(name) ?? await fleet.pub.getEnsResolver({ name, universalResolverAddress: UNIVERSAL_RESOLVER });
+        const tries = [
+          fleet.pub.simulateContract({ address: resolver, abi: resolverAbi.abi, functionName: "setText", args: [dnsEncode(name), "loan.debtUsdc", "1"], account: acct } as any),
+          fleet.pub.simulateContract({ address: fleet.sub, abi: userRegistryAbi.abi, functionName: "setResolver",
+            args: [BigInt(labelhash(name.split(".")[0])), acct.address], account: acct } as any),
+        ];
+        return (await Promise.allSettled(tries)).every((r) => r.status === "rejected");
       },
       /** true if the lender agent is refused when it tries to write an agent's record */
       async refusedOnAgents(label: string) {

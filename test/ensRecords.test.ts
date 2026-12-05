@@ -4,8 +4,8 @@ import { PrivateKey } from "@hashgraph/sdk";
 import { concat, encodeAbiParameters, keccak256, namehash, toHex, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { erc7930 } from "../src/erc7930.ts";
-import { accountsKey, agentContext, checkConsent, consentDigest, decodeAccounts, decodePayment, encodeAccounts, encodePayment, encodeProof, erc7930Chain,
-  htsAddress, proofKey, signConsent } from "../src/ensRecords.ts";
+import { a2aCard, a2aPath, a2aUrl, accountsKey, agentContext, checkConsent, consentDigest, decodeAccounts, decodePayment, encodeAccounts, encodePayment, encodeProof, erc7930Chain,
+  htsAddress, proofKey, retiredContext, signConsent } from "../src/ensRecords.ts";
 
 const NOW = 1_800_000_000;
 const name = "lender.keyring-credit.eth";
@@ -106,4 +106,38 @@ test("agent-context says how to reach the agent and does not claim an MCP or A2A
   assert.match(c, /accounts\[296\]/);
   assert.match(c, /ERC-8004 agent 381/);
   assert.doesNotMatch(agentContext({ name, role: "oracle", account: "0.0.1", network: "testnet", topic: "0.0.2" }), /accounts\[|Payment|ERC-8004/);
+});
+
+test("agent-context names the A2A card when one is published, and says none is otherwise", () => {
+  const base = { name, role: "lender", account: "0.0.1", network: "testnet", topic: "0.0.2", web: "https://x" };
+  assert.match(agentContext({ ...base, a2a: a2aUrl("https://keyring-credit.vercel.app/", "lender") }), /A2A agent card at agent-endpoint\[a2a\].*no A2A message server/);
+  assert.doesNotMatch(agentContext({ ...base, a2a: "https://y" }), /No MCP or A2A endpoint is published/);
+  assert.match(agentContext(base), /No MCP or A2A endpoint is published/);
+});
+
+test("A2A card: the well-known path under the agent's prefix, and every field A2A v1.0 marks REQUIRED", () => {
+  assert.equal(a2aPath("oracle-a"), "/agents/oracle-a/.well-known/agent-card.json");
+  assert.equal(a2aUrl("https://s.example/", "oracle-a"), "https://s.example/agents/oracle-a/.well-known/agent-card.json");
+  const card = a2aCard({ name: "oracle-a.keyring-credit.eth", label: "oracle-a", role: "oracle venue-watcher", account: "0.0.7", network: "testnet", topic: "0.0.8",
+    publicKey: "302d", uaid: "uaid:aid:x", erc8004: "395", erc8004Registry: "eip155:296:0x8004", payment: "0x0001000002012800", payIn: ["eip155:296 native"],
+    ensBlock: "123", site: "https://s.example", mirror: "https://testnet.mirrornode.hedera.com" });
+  for (const k of ["name", "description", "supportedInterfaces", "version", "capabilities", "defaultInputModes", "defaultOutputModes", "skills"]) assert.ok((card as any)[k], k);
+  assert.equal(card.supportedInterfaces[0].url, "https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.8/messages");
+  assert.ok(card.supportedInterfaces.every((i) => i.protocolBinding && i.protocolVersion));
+  assert.ok(card.skills.length && card.skills.every((k) => k.id && k.name && k.description && k.tags.length));
+  assert.deepEqual(card.skills.map((k) => k.id), ["vote-liquidation", "co-sign"]);
+  assert.match(card.description, /no A2A message server/);
+  assert.equal(card.capabilities.extensions[0].params.erc8004AgentId, "395");
+  const lender = a2aCard({ name, label: "lender", role: "lender", account: "0.0.1", network: "testnet", topic: "0.0.2", publicKey: "302d", ensBlock: "1", site: "https://s", mirror: "https://m" });
+  assert.ok(lender.skills.some((k) => k.id === "price-loan"));
+  assert.equal("erc8004AgentId" in lender.capabilities.extensions[0].params, false);
+});
+
+test("a retired name's agent-context says so, names the deleted account and the replacement", () => {
+  const c = retiredContext({ name: "oracle-c.keyring-credit.eth", account: "0.0.11750349", network: "testnet", reason: "pruned from the oracle committee",
+    replacedBy: "oracle-d.keyring-credit.eth", at: new Date("2026-12-06T00:00:00Z") });
+  assert.match(c, /^# oracle-c\.keyring-credit\.eth\n\nRETIRED 2026-12-06: pruned from the oracle committee\./);
+  assert.match(c, /account 0\.0\.11750349 was deleted/);
+  assert.match(c, /Replaced on the committee by oracle-d\.keyring-credit\.eth/);
+  assert.doesNotMatch(retiredContext({ name: "x.eth", network: "testnet", reason: "r" }), /Replaced|was deleted/);
 });

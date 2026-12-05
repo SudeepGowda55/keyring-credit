@@ -1,0 +1,33 @@
+{
+  "parent": "keyring-credit.eth",
+  "ensBlock": "12278104",
+  "network": "testnet",
+  "note": "Generated from ENS by scripts/ens-agent-cards.ts. Each agent-card.json is an A2A v1.0 AgentCard for discovery; there is no A2A message server, the agents speak on HCS.",
+  "agents": [
+    {
+      "label": "lender",
+      "name": "lender.keyring-credit.eth",
+      "url": "https://keyring-credit.vercel.app/agents/lender/.well-known/agent-card.json"
+    },
+    {
+      "label": "liquidator",
+      "name": "liquidator.keyring-credit.eth",
+      "url": "https://keyring-credit.vercel.app/agents/liquidator/.well-known/agent-card.json"
+    },
+    {
+      "label": "oracle-a",
+      "name": "oracle-a.keyring-credit.eth",
+      "url": "https://keyring-credit.vercel.app/agents/oracle-a/.well-known/agent-card.json"
+    },
+    {
+      "label": "oracle-b",
+      "name": "oracle-b.keyring-credit.eth",
+      "url": "https://keyring-credit.vercel.app/agents/oracle-b/.well-known/agent-card.json"
+    },
+    {
+      "label": "oracle-d",
+      "name": "oracle-d.keyring-credit.eth",
+      "url": "https://keyring-credit.vercel.app/agents/oracle-d/.well-known/agent-card.json"
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+{
+  "name": "liquidator.keyring-credit.eth",
+  "description": "keyring-credit liquidator agent on Hedera testnet (account 0.0.11750350). Static discovery card generated from ENS liquidator.keyring-credit.eth at Sepolia block 12278104. There is no A2A message server: the agent publishes every decision on HCS topic 0.0.11750359; read it through the mirror node URL below.",
+  "supportedInterfaces": [
+    {
+      "url": "https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11750359/messages",
+      "protocolBinding": "HEDERA-HCS",
+      "protocolVersion": "1.0"
+    }
+  ],
+  "provider": {
+    "organization": "keyring-credit",
+    "url": "https://keyring-credit.vercel.app"
+  },
+  "version": "ens-block-12278104",
+  "documentationUrl": "https://keyring-credit.vercel.app/run.html#agent-liquidator",
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false,
+    "extensions": [
+      {
+        "uri": "https://docs.ens.domains/ensip/26",
+        "description": "Identity as published on the agent's ENS name (ENSIP-26/25/28/31, HCS-14)",
+        "required": false,
+        "params": {
+          "ens": "liquidator.keyring-credit.eth",
+          "hederaNetwork": "testnet",
+          "hederaAccount": "0.0.11750350",
+          "hederaTopic": "0.0.11750359",
+          "hederaPublicKey": "302d300706052b8104000a03220002df0c0706159663b701b5432e14ab08865dd91a14f271514c70470463265d9507",
+          "hcs14Uaid": "uaid:aid:5XiGHB9THRPX8KGEZbwSueJtpzVRosrijSaA6xSZ7aMKcfRtg6wgiSnfqXXmwVTRzB;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:testnet:0.0.11750350;domain=liquidator.keyring-credit.eth",
+          "erc8004AgentId": "394",
+          "erc8004Registry": "eip155:296:0x8004A818BFB912233c491871b3d84c89A494BD9e",
+          "paymentPreference": "0x0001000002012800",
+          "payIn": [
+            "eip155:296 native"
+          ]
+        }
+      }
+    ]
+  },
+  "defaultInputModes": [
+    "application/json"
+  ],
+  "defaultOutputModes": [
+    "application/json"
+  ],
+  "skills": [
+    {
+      "id": "liquidate",
+      "name": "Execute a committee-approved liquidation",
+      "description": "Pays the lenders from its own USDC float in the same scheduled transfer that seizes the collateral the oracle committee priced.",
+      "tags": [
+        "defi",
+        "liquidation",
+        "hedera"
+      ]
+    }
+  ]
+}

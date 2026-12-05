@@ -1,0 +1,80 @@
+{
+  "name": "lender.keyring-credit.eth",
+  "description": "keyring-credit lender agent on Hedera testnet (account 0.0.11750344). Static discovery card generated from ENS lender.keyring-credit.eth at Sepolia block 12278104. There is no A2A message server: the agent publishes every decision on HCS topic 0.0.11750358; read it through the mirror node URL below.",
+  "supportedInterfaces": [
+    {
+      "url": "https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11750358/messages",
+      "protocolBinding": "HEDERA-HCS",
+      "protocolVersion": "1.0"
+    }
+  ],
+  "provider": {
+    "organization": "keyring-credit",
+    "url": "https://keyring-credit.vercel.app"
+  },
+  "version": "ens-block-12278104",
+  "documentationUrl": "https://keyring-credit.vercel.app/run.html#agent-lender",
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false,
+    "extensions": [
+      {
+        "uri": "https://docs.ens.domains/ensip/26",
+        "description": "Identity as published on the agent's ENS name (ENSIP-26/25/28/31, HCS-14)",
+        "required": false,
+        "params": {
+          "ens": "lender.keyring-credit.eth",
+          "hederaNetwork": "testnet",
+          "hederaAccount": "0.0.11750344",
+          "hederaTopic": "0.0.11750358",
+          "hederaPublicKey": "302d300706052b8104000a032200029f3402fdb7c1edc9b792e3dde9cccacd06b4a68ca2e4d5955a45bfa2697a1137",
+          "hcs14Uaid": "uaid:aid:6ALZtpCzT2VUnJ1a2sH8imJ9Y7u3gK28gvCE3arWq8fxTYJu9tp87bgc5Yex4MfwEY;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:testnet:0.0.11750344;domain=lender.keyring-credit.eth",
+          "erc8004AgentId": "393",
+          "erc8004Registry": "eip155:296:0x8004A818BFB912233c491871b3d84c89A494BD9e",
+          "paymentPreference": "0x00010000020128140000000000000000000000000000000000b333db",
+          "payIn": [
+            "eip155:296:0x0000000000000000000000000000000000b333db"
+          ]
+        }
+      }
+    ]
+  },
+  "defaultInputModes": [
+    "application/json"
+  ],
+  "defaultOutputModes": [
+    "application/json"
+  ],
+  "skills": [
+    {
+      "id": "price-loan",
+      "name": "Price an HBAR-backed USDC loan",
+      "description": "Reads the market and sets LTV, liquidation LTV, APR and term inside hard code limits; posts the terms on its HCS topic.",
+      "tags": [
+        "defi",
+        "lending",
+        "hedera",
+        "llm"
+      ]
+    },
+    {
+      "id": "open-loan",
+      "name": "Open a loan atomically",
+      "description": "Builds the 2-of-3 escrow from the ENS directory, schedules the immutable safety exit and opens the loan in one atomic transfer (lenders' allowances -> borrower, collateral -> escrow).",
+      "tags": [
+        "hedera",
+        "escrow",
+        "scheduled-transactions"
+      ]
+    },
+    {
+      "id": "record-loan",
+      "name": "Record the loan in ENS",
+      "description": "Registers loan-N under the parent name with escrow, exit schedule, terms, debt and the HCS open message.",
+      "tags": [
+        "ens",
+        "ensv2"
+      ]
+    }
+  ]
+}

@@ -10,7 +10,7 @@ import { sepolia } from "viem/chains";
 import { packetToBytes } from "viem/ens";
 import { readFileSync } from "node:fs";
 import { AGENT_REGISTRY, ensip25Key } from "./erc7930.ts";
-import { accountsKey, decodeAccounts, decodePayment, HEDERA_CHAIN, hederaCoinType, PAYMENT_KEY, proofKey, type PayEntry } from "./ensRecords.ts";
+import { accountsKey, decodeAccounts, decodePayment, HEDERA_CHAIN, hederaCoinType, PAYMENT_KEY, proofKey, retiredContext, type PayEntry } from "./ensRecords.ts";
 
 const load = (n: string) => JSON.parse(readFileSync(new URL(`./ens-abi/${n}.json`, import.meta.url), "utf8")) as { address: Address; abi: any[] };
 const REG = load("ETHRegistrar"), ETHREG = load("ETHRegistry"), RES = load("PermissionedResolverImpl"), USER = load("UserRegistryImpl"),
@@ -34,7 +34,10 @@ export const KEY = {
   threshold: "committee.threshold", // how many of them must sign
   context: "agent-context", // ENSIP-26
   web: "agent-endpoint[web]", // ENSIP-26
+  a2a: "agent-endpoint[a2a]", // ENSIP-26: the agent's A2A agent card
+  retired: "committee.retired", // on committee.<parent>: comma-separated labels of agents retired from the directory
 } as const;
+const MIRRORS: Record<string, string> = { testnet: "https://testnet.mirrornode.hedera.com", mainnet: "https://mainnet-public.mirrornode.hedera.com" };
 
 export const ensRpc = () => process.env.ENS_RPC ?? "https://ethereum-sepolia-rpc.publicnode.com";
 export const ensParent = () => {
@@ -120,6 +123,8 @@ export class EnsAdmin {
   readonly pub: PublicClient;
   readonly wal;
   readonly local: boolean;
+  /** whether the last proxy()/resolver() call deployed it (its init grants are then in place; no read of a just-made proxy needed) */
+  freshProxy = false;
   constructor(pk: Hex, readonly parent: string, rpc = ensRpc()) {
     this.me = privateKeyToAccount(pk);
     this.pub = ensPublic(rpc);
@@ -137,22 +142,41 @@ export class EnsAdmin {
   }
 
   /** CREATE2 proxy through ENS's VerifiableFactory; returns the existing one if it is already deployed. */
-  private async proxy(impl: Address, salt: bigint, init: Hex) {
+  private async proxy(impl: Address, salt: bigint, init: Hex, what = "deployProxy") {
     // same address rule as ENS's VerifiableFactory (and ens-cli): CREATE2 of a minimal proxy keyed by (deployer, salt)
     const logic = (await this.pub.readContract({ address: FAC.address, abi: FAC.abi, functionName: "proxyLogic" })) as Address;
     const outer = keccak256(encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [this.me.address, salt]));
     const bytecode = concat(["0x3d604d80600a3d3981f3363d3d373d3d3d363d73", logic, "0x5af43d82803e903d91602b57fd5bf3", outer]);
     const addr = getContractAddress({ bytecode, from: FAC.address, opcode: "CREATE2", salt: outer });
+    this.freshProxy = false;
     if (((await this.pub.getCode({ address: addr }))?.length ?? 0) > 2) return addr;
-    const { result } = await this.send(FAC.address, FAC.abi, "deployProxy", [impl, salt, init]);
+    this.freshProxy = true;
+    const { result } = await this.send(FAC.address, FAC.abi, "deployProxy", [impl, salt, init], what);
     if ((result as string).toLowerCase() !== addr.toLowerCase()) throw new Error(`ENS: proxy landed at ${result}, expected ${addr}`);
     return addr;
   }
 
-  /** A PermissionedResolver owned by us. `purpose` separates instances: rights granted on one never reach the other. */
-  resolver(purpose: string) {
+  /** A PermissionedResolver owned by us. `purpose` separates instances: rights granted on one never reach the other.
+   *  `grants` are extra root roles given at deployment (the proxy address depends only on us and `purpose`). */
+  resolver(purpose: string, grants: { account: Address; roleBitmap: bigint }[] = []) {
     const salt = BigInt(keccak256(encodeAbiParameters([{ type: "bytes32" }, { type: "address" }, { type: "string" }], [keccak256(stringToBytes("OwnedResolver")), this.me.address, purpose])));
-    return this.proxy(RES.address, salt, encodeFunctionData({ abi: RES.abi, functionName: "initialize", args: [[{ account: this.me.address, roleBitmap: ALL_ROLES }], []] }));
+    return this.proxy(RES.address, salt, encodeFunctionData({ abi: RES.abi, functionName: "initialize", args: [[{ account: this.me.address, roleBitmap: ALL_ROLES }, ...grants], []] }),
+      `deploy resolver "${purpose}"${grants.length ? ` (text role for ${grants.map((g) => g.account).join(", ")})` : ""}`);
+  }
+
+  /** EAC per loan: a resolver instance that serves only `loan-N` (ENSv2 resolver roles are per key, never per name, so a name of
+   *  its own is the only way to scope a writer to one name). `writer` may set its text records until revokeText(). */
+  async loanResolver(label: string, writer: Address) {
+    const r = await this.resolver(`loan:${label}`, [{ account: writer, roleBitmap: ROLE_SET_TEXT }]);
+    if (this.freshProxy) return r; // initialize() granted the writer's role
+    const has = await this.pub.readContract({ address: r, abi: RES.abi, functionName: "hasRootRoles", args: [ROLE_SET_TEXT, writer] });
+    if (!has) await this.send(r, RES.abi, "grantRootRoles", [ROLE_SET_TEXT, writer], `grant text on ${label}'s resolver`); // proxy already existed
+    return r;
+  }
+
+  /** EAC: take back `account`'s text role on `resolver` (the loan record is final). */
+  revokeText(resolver: Address, account: Address, what = "revoke text") {
+    return this.send(resolver, RES.abi, "revokeRootRoles", [ROLE_SET_TEXT, account], what);
   }
 
   async ownsParent() {
@@ -204,10 +228,59 @@ export class EnsAdmin {
 
   /** Writes several text records (and ENSIP-24 data records) on one name in a single transaction. */
   setTexts(resolver: Address, name: string, records: Record<string, string>, data: Record<string, Hex> = {}, addrs: Record<number, Hex> = {}) {
-    const calls = [...Object.entries(records).map(([k, v]) => encodeFunctionData({ abi: RES.abi, functionName: "setText", args: [dns(name), k, v] })),
-      ...Object.entries(data).map(([k, v]) => encodeFunctionData({ abi: RES.abi, functionName: "setData", args: [dns(name), k, v] })),
-      ...Object.entries(addrs).map(([k, v]) => encodeFunctionData({ abi: RES.abi, functionName: "setAddress", args: [dns(name), BigInt(k), v] }))];
-    return this.send(resolver, RES.abi, "multicall", [calls], `records for ${name}`);
+    return this.send(resolver, RES.abi, "multicall", [recordCalls(name, records, data, addrs)], `records for ${name}`);
+  }
+
+  /**
+   * Retires an agent that left the directory (a pruned oracle whose Hedera account was deleted): every record that still
+   * points at its account, key, topic, HCS-14 / ERC-8004 identity (and the ENSIP-25 attestation), ENSIP-28 accounts and
+   * proofs, ENSIP-31 payment preference, endpoints and addr records is cleared, agent-context becomes a retired note, and the
+   * label is added to committee.retired, all in one multicall. Refuses a name still in the directory, and (unless `force`)
+   * one whose Hedera account is not deleted on the mirror node.
+   */
+  async retire(label: string, o: { reason: string; replacedBy?: string; force?: boolean }) {
+    const parent = this.parent, name = `${label}.${parent}`, committee = `committee.${parent}`;
+    const text = (n: string, key: string) => this.pub.getEnsText({ name: n, key, universalResolverAddress: UNIVERSAL_RESOLVER }).then((v) => v || "").catch(() => "");
+    const members = (await text(committee, KEY.members)).split(",").map((s) => s.trim()).filter(Boolean);
+    if (["lender", "liquidator", "committee", ...members].includes(label)) throw new Error(`${label} is still in the directory (committee: ${members.join(", ")})`);
+    const resolver = await this.resolver("agents");
+    const onName = await this.pub.getEnsResolver({ name, universalResolverAddress: UNIVERSAL_RESOLVER });
+    if (onName.toLowerCase() !== resolver.toLowerCase()) throw new Error(`${name} uses resolver ${onName}, not the agents resolver ${resolver}`);
+
+    const keys = [KEY.network, KEY.account, KEY.publicKey, KEY.topic, KEY.uaid, KEY.web, KEY.a2a, KEY.erc8004, KEY.erc8004Registry, "description"];
+    const before: Record<string, string> = Object.fromEntries(await Promise.all(keys.map(async (k) => [k, await text(name, k)])));
+    const network = before[KEY.network] || "testnet", account = before[KEY.account], chainId = HEDERA_CHAIN[network];
+    if (account && !o.force) {
+      const base = MIRRORS[network];
+      const a = base ? await fetch(`${base}/api/v1/accounts/${account}`).then((r) => (r.ok ? r.json() : null)).catch(() => null) as { deleted?: boolean } | null : null;
+      if (!a?.deleted) throw new Error(`${name}: Hedera account ${account} is not deleted on ${network} (retire after the sweep, or pass force)`);
+    }
+    const texts: Record<string, string> = {};
+    for (const k of keys) if (before[k]) texts[k] = "";
+    if (before[KEY.erc8004]) texts[ensip25Key(before[KEY.erc8004])] = "";
+    const data: Record<string, Hex> = {};
+    const listed = decodeAccounts(await ensData(this.pub, name, accountsKey(chainId)).catch(() => "0x" as Hex));
+    if (listed.length) data[accountsKey(chainId)] = "0x";
+    for (const a of listed) data[proofKey(chainId, a)] = "0x";
+    if ((await ensData(this.pub, name, PAYMENT_KEY).catch(() => "0x")) !== "0x") data[PAYMENT_KEY] = "0x";
+    const addrs: Record<number, Hex> = {};
+    for (const coinType of [hederaCoinType(network), 60])
+      if (await this.pub.getEnsAddress({ name, coinType: BigInt(coinType), universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => null)) addrs[coinType] = "0x";
+    const note = retiredContext({ name, account, network, reason: o.reason, replacedBy: o.replacedBy ? `${o.replacedBy}.${parent}` : undefined });
+    const context = await text(name, KEY.context);
+    const retired = (await text(committee, KEY.retired)).split(",").map((s) => s.trim()).filter(Boolean);
+    const cleared = [...Object.keys(texts), ...Object.keys(data), ...Object.keys(addrs).map((c) => `addr(${c})`)];
+    if (!cleared.length && context.includes("RETIRED") && retired.includes(label)) return { hash: null, cleared, name };
+    const calls = [...recordCalls(name, { ...texts, [KEY.context]: note }, data, addrs),
+      ...(retired.includes(label) ? [] : recordCalls(committee, { [KEY.retired]: [...retired, label].join(",") }))];
+    const { hash } = await this.send(resolver, RES.abi, "multicall", [calls], `retire ${name}`);
+    // read back: nothing that names the old account, key or identity may resolve any more
+    const left = (await Promise.all(keys.map(async (k) => (await text(name, k)) ? k : null))).filter(Boolean) as string[];
+    if (before[KEY.erc8004] && (await text(name, ensip25Key(before[KEY.erc8004])))) left.push("ENSIP-25");
+    for (const k of Object.keys(data)) if ((await ensData(this.pub, name, k).catch(() => "0x")) !== "0x") left.push(k);
+    for (const c of Object.keys(addrs)) if (await this.pub.getEnsAddress({ name, coinType: BigInt(c), universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => null)) left.push(`addr(${c})`);
+    if (left.length) throw new Error(`${name} still resolves ${left.join(", ")} after the retire (${hash})`);
+    return { hash, cleared, name };
   }
 
   /** EAC: let `account` register names under the parent (the lender agent records each loan as a subname). */
@@ -221,7 +294,13 @@ export class EnsAdmin {
   }
 }
 
-export const agentRecords = (a: { role: string; account: string; topic: string; publicKey: string; network: string; context: string; web?: string; uaid?: string; erc8004?: string }) => ({
+/** Encoded resolver calls writing text, ENSIP-24 data and addr records on one name (an empty value clears the record). */
+export const recordCalls = (name: string, records: Record<string, string>, data: Record<string, Hex> = {}, addrs: Record<number, Hex> = {}): Hex[] => [
+  ...Object.entries(records).map(([k, v]) => encodeFunctionData({ abi: RES.abi, functionName: "setText", args: [dns(name), k, v] })),
+  ...Object.entries(data).map(([k, v]) => encodeFunctionData({ abi: RES.abi, functionName: "setData", args: [dns(name), k, v] })),
+  ...Object.entries(addrs).map(([k, v]) => encodeFunctionData({ abi: RES.abi, functionName: "setAddress", args: [dns(name), BigInt(k), v] }))];
+
+export const agentRecords = (a: { role: string; account: string; topic: string; publicKey: string; network: string; context: string; web?: string; a2a?: string; uaid?: string; erc8004?: string }) => ({
   [KEY.network]: a.network,
   [KEY.account]: a.account,
   [KEY.publicKey]: a.publicKey,
@@ -229,6 +308,7 @@ export const agentRecords = (a: { role: string; account: string; topic: string; 
   ...(a.uaid ? { [KEY.uaid]: a.uaid } : {}),
   [KEY.context]: a.context,
   ...(a.web ? { [KEY.web]: a.web } : {}),
+  ...(a.a2a ? { [KEY.a2a]: a.a2a } : {}),
   ...(a.erc8004 ? { [KEY.erc8004]: a.erc8004, [KEY.erc8004Registry]: AGENT_REGISTRY, [ensip25Key(a.erc8004)]: "1" } : {}),
 });
 

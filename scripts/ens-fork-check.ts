@@ -1,11 +1,12 @@
 // Proves the ENS directory against ENSv2 on a Sepolia fork (anvil --fork-url <sepolia> --port 8546 --chain-id 11155111):
-// publish, resolve, tamper, re-seat the committee, remove a record, and the scoped rights of the lender agent.
+// publish, resolve, tamper, re-seat the committee, remove a record, the per-loan rights of the lender agent (EAC), and retiring a name.
 import assert from "node:assert/strict";
 import { PrivateKey } from "@hashgraph/sdk";
-import { createWalletClient, http, type Address } from "viem";
+import { createWalletClient, encodeFunctionData, http, labelhash, type Address } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
-import { agentRecords, dnsEncode, EnsAdmin, KEY, resolveDirectory, resolverAbi, userRegistryAbi } from "../src/ens.ts";
+import { agentRecords, dnsEncode, EnsAdmin, KEY, resolveDirectory, resolverAbi, UNIVERSAL_RESOLVER, userRegistryAbi } from "../src/ens.ts";
+import { accountsKey, encodeAccounts, hederaCoinType, PAYMENT_KEY, proofKey } from "../src/ensRecords.ts";
 
 const rpc = process.env.ENS_RPC ?? "http://127.0.0.1:8546";
 const ok = (s: string) => console.log(`ok - ${s}`);
@@ -67,17 +68,69 @@ await assert.rejects(resolveDirectory({ parent, network: "local", pub: admin.pub
 await admin.setTexts(agents, `committee.${parent}`, { [KEY.threshold]: "2" });
 ok("a missing or impossible threshold stops resolution (no loan can open)");
 
-// EAC: the lender agent records loans under the parent on its own resolver, and cannot touch the agents' records
+// EAC per loan: the lender agent registers loan-N names (with no roles on them) and writes each loan's records on that loan's own
+// resolver; once a record is final its role there is revoked. ENSv2 resolver roles are per key, never per name, so a resolver of
+// its own is what scopes the lender to one name.
 const lenderEvm = privateKeyToAccount(generatePrivateKey());
 await fund(lenderEvm.address);
-const loans = await admin.resolver("loans");
 await admin.grantRegistrar(sub, lenderEvm.address);
-await admin.grantText(loans, lenderEvm.address);
 const lw = createWalletClient({ chain: sepolia, transport: http(rpc), account: lenderEvm });
 const expiry = BigInt(Math.floor(Date.now() / 1000) + 90 * 86400);
-await admin.pub.waitForTransactionReceipt({ hash: await lw.writeContract({ address: sub, abi: userRegistryAbi.abi, functionName: "register", args: ["loan-1", lenderEvm.address, "0x0000000000000000000000000000000000000000", loans, 0n, expiry] }) });
-await admin.pub.waitForTransactionReceipt({ hash: await lw.writeContract({ address: loans, abi: resolverAbi.abi, functionName: "setText", args: [dnsEncode(`loan-1.${parent}`), "hedera.escrow", "0.0.4242"] }) });
-assert.equal(await admin.pub.getEnsText({ name: `loan-1.${parent}`, key: "hedera.escrow" }), "0.0.4242");
-await assert.rejects(admin.pub.simulateContract({ address: agents, abi: resolverAbi.abi, functionName: "setText", args: [dnsEncode(`oracle-a.${parent}`), KEY.publicKey, evil], account: lenderEvm }));
-ok("lender agent registered loan-1 and wrote its record; it is refused on the agents' records");
+const asLender = async (address: Address, abi: any[], functionName: string, args: unknown[]) => {
+  const { request } = await admin.pub.simulateContract({ address, abi, functionName, args, account: lenderEvm } as any);
+  const r = await admin.pub.waitForTransactionReceipt({ hash: await lw.writeContract(request as any) });
+  assert.equal(r.status, "success");
+};
+const refused = (address: Address, abi: any[], functionName: string, args: unknown[]) =>
+  assert.rejects(admin.pub.simulateContract({ address, abi, functionName, args, account: lenderEvm } as any));
+const loanText = (label: string, key: string) => admin.pub.getEnsText({ name: `${label}.${parent}`, key, universalResolverAddress: UNIVERSAL_RESOLVER });
+const r1 = await admin.loanResolver("loan-1", lenderEvm.address), r2 = await admin.loanResolver("loan-2", lenderEvm.address);
+assert.notEqual(r1.toLowerCase(), r2.toLowerCase());
+for (const [label, r] of [["loan-1", r1], ["loan-2", r2]] as const) {
+  await asLender(sub, userRegistryAbi.abi, "register", [label, lenderEvm.address, "0x0000000000000000000000000000000000000000", r, 0n, expiry]);
+  await asLender(r, resolverAbi.abi, "setText", [dnsEncode(`${label}.${parent}`), "loan.debtUsdc", label === "loan-1" ? "1000000" : "2000000"]);
+}
+assert.equal(await loanText("loan-1", "loan.debtUsdc"), "1000000");
+assert.equal(await loanText("loan-2", "loan.debtUsdc"), "2000000");
+ok("lender agent registered loan-1 and loan-2, each on its own resolver, and wrote their records");
+
+await admin.revokeText(r1, lenderEvm.address);
+await refused(r1, resolverAbi.abi, "setText", [dnsEncode(`loan-1.${parent}`), "loan.debtUsdc", "1"]);
+await refused(r1, resolverAbi.abi, "multicall", [[encodeFunctionData({ abi: resolverAbi.abi, functionName: "setText", args: [dnsEncode(`loan-1.${parent}`), "loan.owed", "x"] })]]);
+ok("loan-1 final: its role on loan-1's resolver revoked, a rewrite of loan-1 reverts");
+
+// still holding the role on loan-2's resolver does not reach loan-1: a write there for loan-1 changes nothing loan-1 resolves to
+await asLender(r2, resolverAbi.abi, "setText", [dnsEncode(`loan-1.${parent}`), "loan.debtUsdc", "1"]);
+assert.equal(await loanText("loan-1", "loan.debtUsdc"), "1000000");
+// and it cannot point loan-1 at a resolver it controls: it holds no roles on the loan names it registers
+await refused(sub, userRegistryAbi.abi, "setResolver", [BigInt(labelhash("loan-1")), r2]);
+// positive control: the same call from the parent's owner (root roles on the subregistry) would go through
+await admin.pub.simulateContract({ address: sub, abi: userRegistryAbi.abi, functionName: "setResolver", args: [BigInt(labelhash("loan-1")), r2], account: admin.me } as any);
+await refused(sub, userRegistryAbi.abi, "setResolver", [BigInt(labelhash("loan-1")), lenderEvm.address]);
+ok("a write to another loan reverts or resolves to nothing: loan-2's role does not reach loan-1, and loan-1's resolver cannot be repointed");
+
+await refused(agents, resolverAbi.abi, "setText", [dnsEncode(`oracle-a.${parent}`), KEY.publicKey, evil]);
+await refused(agents, resolverAbi.abi, "setText", [dnsEncode(`oracle-a.${parent}`), KEY.context, "x"]);
+ok("lender agent is refused on the agents' records");
+
+await admin.revokeText(r2, lenderEvm.address);
+await refused(r2, resolverAbi.abi, "setText", [dnsEncode(`loan-2.${parent}`), "loan.debtUsdc", "1"]);
+assert.equal(await loanText("loan-2", "loan.debtUsdc"), "2000000");
+ok("loan-2 final: revoked too; both loan records are now fixed for the lender agent");
+
+// retire: a name that left the committee is cleared in one multicall and listed in committee.retired; first give it what an
+// aliased agent's name carries (ENSIP-28 accounts + proof, payment preference, addr on its Hedera chain and addr(60))
+const alias = privateKeyToAccount(generatePrivateKey()).address;
+await admin.setTexts(agents, `oracle-b.${parent}`, { [KEY.a2a]: "https://example.invalid/agent-card.json" },
+  { [accountsKey(298)]: encodeAccounts([alias]), [proofKey(298, alias)]: "0x1234", [PAYMENT_KEY]: "0x0001000002012a00" }, { [hederaCoinType("local")]: alias, 60: alias });
+assert.equal((await admin.pub.getEnsAddress({ name: `oracle-b.${parent}` }))?.toLowerCase(), alias.toLowerCase());
+const ret = await admin.retire("oracle-b", { reason: "fork check", replacedBy: "oracle-d", force: true });
+assert.ok(ret.hash && ["addr(60)", `addr(${hederaCoinType("local")})`, accountsKey(298), PAYMENT_KEY, KEY.a2a].every((k) => ret.cleared.includes(k)), ret.cleared.join(","));
+assert.equal(await admin.pub.getEnsAddress({ name: `oracle-b.${parent}` }), null);
+assert.equal((await admin.retire("oracle-b", { reason: "again", force: true })).hash, null);
+assert.equal(await admin.pub.getEnsText({ name: `oracle-b.${parent}`, key: KEY.account }), null);
+assert.match((await admin.pub.getEnsText({ name: `oracle-b.${parent}`, key: KEY.context })) ?? "", /RETIRED/);
+assert.equal(await admin.pub.getEnsText({ name: `committee.${parent}`, key: KEY.retired }), "oracle-b");
+await assert.rejects(admin.retire("oracle-a", { reason: "x", force: true }), /still in the directory/);
+ok(`retired oracle-b in one multicall (${ret.cleared.length} records cleared incl. addr(60), ENSIP-28, payment, a2a; agent-context says RETIRED; committee.retired lists it); a second retire is a no-op; a current member cannot be retired`);
 console.log("ENS FORK CHECK PASSED");

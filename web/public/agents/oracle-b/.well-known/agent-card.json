@@ -1,0 +1,70 @@
+{
+  "name": "oracle-b.keyring-credit.eth",
+  "description": "keyring-credit oracle trend-reader agent on Hedera testnet (account 0.0.11750347). Static discovery card generated from ENS oracle-b.keyring-credit.eth at Sepolia block 12278104. There is no A2A message server: the agent publishes every decision on HCS topic 0.0.11750361; read it through the mirror node URL below.",
+  "supportedInterfaces": [
+    {
+      "url": "https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11750361/messages",
+      "protocolBinding": "HEDERA-HCS",
+      "protocolVersion": "1.0"
+    }
+  ],
+  "provider": {
+    "organization": "keyring-credit",
+    "url": "https://keyring-credit.vercel.app"
+  },
+  "version": "ens-block-12278104",
+  "documentationUrl": "https://keyring-credit.vercel.app/run.html#agent-oracle-b",
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false,
+    "extensions": [
+      {
+        "uri": "https://docs.ens.domains/ensip/26",
+        "description": "Identity as published on the agent's ENS name (ENSIP-26/25/28/31, HCS-14)",
+        "required": false,
+        "params": {
+          "ens": "oracle-b.keyring-credit.eth",
+          "hederaNetwork": "testnet",
+          "hederaAccount": "0.0.11750347",
+          "hederaTopic": "0.0.11750361",
+          "hederaPublicKey": "302d300706052b8104000a03220003cc1db2b235b4b12d077f89dd206372b03e9a71a6e0d52d3a3f4d47ce78d8c0d2",
+          "hcs14Uaid": "uaid:aid:66425isDDHb9xxNWMAPrHpHfGy2n1P7WrigHogrtE3bs5aAzyyTwMoxRxJSqVg4BFa;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:testnet:0.0.11750347;domain=oracle-b.keyring-credit.eth",
+          "erc8004AgentId": "396",
+          "erc8004Registry": "eip155:296:0x8004A818BFB912233c491871b3d84c89A494BD9e",
+          "paymentPreference": "0x0001000002012800",
+          "payIn": [
+            "eip155:296 native"
+          ]
+        }
+      }
+    ]
+  },
+  "defaultInputModes": [
+    "application/json"
+  ],
+  "defaultOutputModes": [
+    "application/json"
+  ],
+  "skills": [
+    {
+      "id": "vote-liquidation",
+      "name": "Vote hold or liquidate on a price round",
+      "description": "Checks the round's snapshot against its own market read and the loan's ENS record, asks its model, and posts a signed vote on its HCS topic.",
+      "tags": [
+        "oracle",
+        "llm",
+        "risk"
+      ]
+    },
+    {
+      "id": "co-sign",
+      "name": "Co-sign a liquidation or safety exit",
+      "description": "Adds its ScheduleSign to a liquidation only after its own checks pass; never to anything else.",
+      "tags": [
+        "hedera",
+        "scheduled-transactions",
+        "multisig"
+      ]
+    }
+  ]
+}

@@ -138,5 +138,7 @@ export async function identityProblems(dir: { lender: Card; liquidator: Card; co
     !!c.payTo && c.payTo.toLowerCase() === (await accountEvm(c.account).catch(() => ({ evm: "" }))).evm.toLowerCase()));
   return { problems: [...alias, ...res.flatMap((r) => r.problems), ...erc.flat(), ...consentProblems],
     profiles: res.filter((r) => r.checkedProfile).length, linked: res.filter((r) => !r.problems.length).length,
-    erc8004: network === "testnet" ? erc.filter((p) => !p.length).length : 0, consent: cons.filter((x) => x.ok).length, payTo: payTo.filter(Boolean).length };
+    erc8004: network === "testnet" ? erc.filter((p) => !p.length).length : 0, consent: cons.filter((x) => x.ok).length,
+    // ENSIP-28 as written (the recovered signer IS the listed account): agents created with their ECDSA key's EVM alias
+    ecrecover: cons.filter((x) => x.ok && "how" in x && x.how === "ENSIP-28 ecrecover").length, payTo: payTo.filter(Boolean).length };
 }

@@ -98,10 +98,62 @@ export function decodePayment(v: Hex): PayEntry[] | null {
 }
 
 // ---------- ENSIP-26 agent-context ----------
-export function agentContext(a: { name: string; role: string; account: string; network: string; topic: string; web?: string; erc8004?: string; pays?: string; consent?: boolean }) {
+export function agentContext(a: { name: string; role: string; account: string; network: string; topic: string; web?: string; a2a?: string; erc8004?: string; pays?: string; consent?: boolean }) {
   return [`# ${a.name}`, "", `keyring-credit ${a.role} agent on Hedera ${a.network}, account ${a.account}. It publishes every decision on HCS topic ${a.topic}.`,
-    `Reach it: read or subscribe to that topic (Hedera mirror node)${a.web ? `; human view at agent-endpoint[web]` : ""}. No MCP or A2A endpoint is published.`,
+    `Reach it: read or subscribe to that topic (Hedera mirror node)${a.web ? `; human view at agent-endpoint[web]` : ""}. ${a.a2a ? A2A_SENTENCE : NO_A2A_SENTENCE}`,
     a.erc8004 ? `Registry: ERC-8004 agent ${a.erc8004} on Hedera testnet, attested by this name's ENSIP-25 agent-registration record.` : "",
     a.consent ? `Accounts: ENSIP-28 accounts[${HEDERA_CHAIN[a.network]}] lists its Hedera account, with a consent proof signed by that account's key.` : "",
     a.pays ? `Payment: ${a.pays} (ENSIP-31 payment-preference).` : ""].filter(Boolean).join("\n");
+}
+
+export const NO_A2A_SENTENCE = "No MCP or A2A endpoint is published.";
+export const A2A_SENTENCE = "A2A agent card at agent-endpoint[a2a] (for discovery: skills, HCS topic, ERC-8004 id, payment; there is no A2A message server, the agent speaks only on HCS). No MCP endpoint.";
+
+/** agent-context of a retired name: what it was, why it left, and that nothing it used to point at is live. */
+export function retiredContext(a: { name: string; account?: string; network: string; reason: string; replacedBy?: string; at?: Date }) {
+  return [`# ${a.name}`, "", ...[`RETIRED ${(a.at ?? new Date()).toISOString().slice(0, 10)}: ${a.reason}.`,
+    `${a.account ? `Its Hedera ${a.network} account ${a.account} was deleted; ` : ""}every record that named its account, key, HCS topic, HCS-14 / ERC-8004 identity, ` +
+    `ENSIP-28 accounts, payment preference or endpoints has been cleared. Do not pay, call or trust it.`,
+    a.replacedBy ? `Replaced on the committee by ${a.replacedBy}.` : ""].filter(Boolean)].join("\n");
+}
+
+// ---------- A2A agent card (a2a-protocol.org, v1.0 AgentCard) published as a static file and named by agent-endpoint[a2a] ----------
+export const a2aPath = (label: string) => `/agents/${label}/.well-known/agent-card.json`;
+export const a2aUrl = (site: string, label: string) => `${site.replace(/\/$/, "")}${a2aPath(label)}`;
+type Skill = { id: string; name: string; description: string; tags: string[]; examples?: string[] };
+const SKILLS: Record<string, Skill[]> = {
+  lender: [
+    { id: "price-loan", name: "Price an HBAR-backed USDC loan", description: "Reads the market and sets LTV, liquidation LTV, APR and term inside hard code limits; posts the terms on its HCS topic.", tags: ["defi", "lending", "hedera", "llm"] },
+    { id: "open-loan", name: "Open a loan atomically", description: "Builds the 2-of-3 escrow from the ENS directory, schedules the immutable safety exit and opens the loan in one atomic transfer (lenders' allowances -> borrower, collateral -> escrow).", tags: ["hedera", "escrow", "scheduled-transactions"] },
+    { id: "record-loan", name: "Record the loan in ENS", description: "Registers loan-N under the parent name with escrow, exit schedule, terms, debt and the HCS open message.", tags: ["ens", "ensv2"] },
+  ],
+  liquidator: [
+    { id: "liquidate", name: "Execute a committee-approved liquidation", description: "Pays the lenders from its own USDC float in the same scheduled transfer that seizes the collateral the oracle committee priced.", tags: ["defi", "liquidation", "hedera"] },
+  ],
+  oracle: [
+    { id: "vote-liquidation", name: "Vote hold or liquidate on a price round", description: "Checks the round's snapshot against its own market read and the loan's ENS record, asks its model, and posts a signed vote on its HCS topic.", tags: ["oracle", "llm", "risk"] },
+    { id: "co-sign", name: "Co-sign a liquidation or safety exit", description: "Adds its ScheduleSign to a liquidation only after its own checks pass; never to anything else.", tags: ["hedera", "scheduled-transactions", "multisig"] },
+  ],
+};
+export type A2aCardInput = { name: string; label: string; role: string; account: string; network: string; topic: string; publicKey: string; uaid?: string;
+  erc8004?: string; erc8004Registry?: string; web?: string; payment?: string; payIn?: string[]; ensBlock: string; site: string; mirror: string };
+/** A2A v1.0 AgentCard built only from what the agent's ENS name resolves to. The one interface is the agent's HCS topic, read through
+ *  the mirror node (binding "HEDERA-HCS", not one of A2A's JSONRPC / GRPC / HTTP+JSON): the card is for discovery, there is no A2A server. */
+export function a2aCard(a: A2aCardInput) {
+  const kind = a.label === "lender" ? "lender" : a.label === "liquidator" ? "liquidator" : "oracle";
+  return {
+    name: a.name,
+    description: `keyring-credit ${a.role} agent on Hedera ${a.network} (account ${a.account}). Static discovery card generated from ENS ${a.name} at Sepolia block ${a.ensBlock}. ` +
+      `There is no A2A message server: the agent publishes every decision on HCS topic ${a.topic}; read it through the mirror node URL below.`,
+    supportedInterfaces: [{ url: `${a.mirror}/api/v1/topics/${a.topic}/messages`, protocolBinding: "HEDERA-HCS", protocolVersion: "1.0" }],
+    provider: { organization: "keyring-credit", url: a.site },
+    version: `ens-block-${a.ensBlock}`,
+    ...(a.web ? { documentationUrl: a.web } : {}),
+    capabilities: { streaming: false, pushNotifications: false, extensions: [{ uri: "https://docs.ens.domains/ensip/26", description: "Identity as published on the agent's ENS name (ENSIP-26/25/28/31, HCS-14)", required: false,
+      params: { ens: a.name, hederaNetwork: a.network, hederaAccount: a.account, hederaTopic: a.topic, hederaPublicKey: a.publicKey, ...(a.uaid ? { hcs14Uaid: a.uaid } : {}),
+        ...(a.erc8004 ? { erc8004AgentId: a.erc8004, erc8004Registry: a.erc8004Registry } : {}), ...(a.payment ? { paymentPreference: a.payment } : {}), ...(a.payIn?.length ? { payIn: a.payIn } : {}) } }] },
+    defaultInputModes: ["application/json"],
+    defaultOutputModes: ["application/json"],
+    skills: SKILLS[kind],
+  };
 }
