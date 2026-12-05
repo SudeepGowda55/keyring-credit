@@ -7,7 +7,7 @@ import { AccountAllowanceApproveTransaction, AccountId, AccountInfoQuery, Hbar, 
   TokenId, TransactionId, TransferTransaction } from "@hashgraph/sdk";
 import { client, exec, hbarOf, log, network, newAccount, Party, tokenOf, usdcFromEnv } from "../src/hedera.ts";
 import { createEscrow, createExit, EXIT_FEE_RESERVE, liquidateTransfer, Leg, openLoan, repayLoan, scheduledOutcome,
-  verifyBeforeOpen } from "../src/protocol.ts";
+  scheduleGone, verifyBeforeOpen } from "../src/protocol.ts";
 import { createTopic, publish, runDir, auditFile } from "../src/hcs.ts";
 import { allocate, exitExpirySeconds, interestFor, isLiquidatable, liquidationPlan, ltvOf, principalFor, tally } from "../src/math.ts";
 import { marketInputs, median, scriptedShock, stubDex } from "../src/market.ts";
@@ -224,8 +224,8 @@ while (Date.now() < Math.max(loan1.expirySec, loan2.expirySec) * 1000 + 8000) aw
 await exec("poke: one unrelated 1-tinybar transfer", new TransferTransaction().addHbarTransfer(client.operatorAccountId!, Hbar.fromTinybars(-1))
   .addHbarTransfer(lenderAgent.id, Hbar.fromTinybars(1)));
 for (const [loan, bal] of [[loan1, loan1BorrowerHbar], [loan2, loan2BorrowerHbar]] as [Loan, number][]) {
-  const out = await scheduledOutcome(loan.exit.scheduledTxId).catch((e) => ({ status: `record unavailable (${e.status ?? e.message})`, consensus: "" }));
-  check(out.status !== "SUCCESS" && (await hbarOf(loan.borrower.id)) === bal, `${loan.label} exit on the emptied escrow did nothing (${out.status})`);
+  check(await scheduleGone(loan.exit.scheduleId) && (await hbarOf(loan.borrower.id)) === bal && (await hbarOf(loan.escrow)) === 0,
+    `${loan.label} exit came due against the emptied escrow: schedule gone, borrower and escrow balances unchanged`);
 }
 
 log(`\nHCS audit copy: ${auditFile}  agents: ${runDir}/agents.json`);

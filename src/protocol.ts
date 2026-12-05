@@ -86,7 +86,14 @@ export function liquidateTransfer(o: { escrow: AccountId; liquidator: AccountId;
   return exec("LIQUIDATE (escrow -> liquidator, remainder -> borrower)", tx, [o.lender.key, ...o.oracleKeys]);
 }
 
-// After a schedule runs, ScheduleInfoQuery returns INVALID_SCHEDULE_ID; the record (kept ~3 min on a node) is the evidence.
+// After expiry a schedule is gone (INVALID_SCHEDULE_ID), whether it succeeded or failed.
+export async function scheduleGone(id: Parameters<ScheduleInfoQuery["setScheduleId"]>[0]) {
+  try { await new ScheduleInfoQuery().setScheduleId(id).execute(client); return false; }
+  catch (e: any) { if (e.status?.toString() === "INVALID_SCHEDULE_ID") return true; throw e; }
+}
+
+// For a schedule that ran, the record (kept ~3 min on a node) is the evidence. A failed exit against an empty escrow
+// left no queryable record in our local runs, so for those the evidence is: schedule gone + borrower balance unchanged.
 export async function scheduledOutcome(scheduledTxId: TransactionId) {
   const rec = await new TransactionRecordQuery().setTransactionId(scheduledTxId).setValidateReceiptStatus(false).setMaxAttempts(8).execute(client);
   return { status: rec.receipt.status.toString(), consensus: rec.consensusTimestamp.toDate().toISOString() };
