@@ -1,4 +1,4 @@
-import { chrome, $, $$, gsap, ScrollTrigger, reduced, esc, KEYS, counters, engrave } from "./common";
+import { chrome, $, $$, gsap, ScrollTrigger, reduced, esc, KEYS, counters, engrave, REPO } from "./common";
 import run from "./data/run.json";
 import type { Phase } from "./world";
 
@@ -35,9 +35,9 @@ const CH: Chapter[] = [
   { phase: "crash", side: "right", who: [["lender agent", KEYS.lender], ["oracle committee", KEYS.oracle]], title: "A crash. Two keys turn.",
     body: `An injected crash: every venue, deep ones included, falls on 4x volume and ${crash.votes.filter((v) => v.vote === "liquidate").length} of ${crash.votes.length} vote liquidate. The lender agent schedules one transfer; each oracle that voted liquidate checks it and signs from its own process, and the network runs it on the second signature: just enough HBAR to the keeper, the keeper's USDC to the lenders, the rest straight back to the borrower.`,
     proof: `${seized ? fmt(+seized[1]) : "?"} HBAR to the keeper · ${paid ? fmt(+paid[1]) : "?"} USDC to the lenders · ${back ? fmt(+back[1]) : "?"} HBAR back to the borrower` },
-  { phase: "exit", side: "left", who: [["borrower", KEYS.borrower]], title: "Agents gone. The exit still fires.",
-    body: "At origination a schedule returning the collateral was signed with waitForExpiry and no admin key: nobody can delete it or run it early. In loan three the agents went offline; the borrower repaid the lenders directly and the exit fired on time.",
-    proof: `exit ran ${late ?? "?"} ms after expiry · ${home ? fmt(+home[1]) : "?"} HBAR home · no agent online` },
+  { phase: "exit", side: "left", who: [["borrower", KEYS.borrower]], title: "No agent signs. The exit still fires.",
+    body: "At origination a schedule returning the collateral was signed with waitForExpiry and no admin key: nobody can delete it or run it early. In loan three the agents step back: the borrower repays the lenders directly, nobody signs anything for the escrow, and the network runs the exit on time.",
+    proof: `exit ran ${late ?? "?"} ms after expiry · ${home ? fmt(+home[1]) : "?"} HBAR home · no agent signature` },
 ];
 const HUD: Record<Phase, [string, string]> = {
   approve: ["Lenders approve", `${nLenders[0].toUpperCase()}${nLenders.slice(1)} lenders grant allowances to the lender agent. Their USDC never leaves their accounts.`],
@@ -45,7 +45,7 @@ const HUD: Record<Phase, [string, string]> = {
   wick: [`Injected ${washed ? "wash-traded " : ""}wick · committee holds ${holds}–${wick.votes.length - holds}`, `Thin venues print a crash${washed ? " on faked volume" : ""}. ${wick.votes.map((v) => `${v.oracle} ${v.vote}s`).join(", ")}.`],
   crash: [`Injected crash · ${crash.votes.filter((v) => v.vote === "liquidate").length} of ${crash.votes.length} liquidate`, `Lender agent + keeper schedule it, two oracles sign: ${seized ? fmt(+seized[1]) : "?"} HBAR to the keeper, ${back ? fmt(+back[1]) : "?"} HBAR back to the borrower.`],
   settle: ["Lenders repaid", `In the same transfer the keeper pays the lenders exactly what they are owed: ${paid ? fmt(+paid[1]) : "?"} USDC from its own float.`],
-  exit: ["Agents offline · the exit fires", `The borrower repays directly; the immutable schedule returns ${home ? fmt(+home[1]) : "?"} HBAR at expiry.`],
+  exit: ["No agent signs · the exit fires", `The borrower repays directly; the immutable schedule returns ${home ? fmt(+home[1]) : "?"} HBAR at expiry.`],
 };
 const SIGN: Record<Phase, number[]> = { approve: [], open: [0, 1], wick: [2], crash: [1, 2], settle: [1, 2], exit: [] };
 const GEMS: Record<Phase, number[]> = { approve: [0, 0, 0], open: [0, 0, 0], wick: [1, -1, 1], crash: [-1, -1, -1], settle: [-1, -1, -1], exit: [0, 0, 0] };
@@ -71,7 +71,7 @@ chrome("home", `
       <div class="keys"><span data-k="0">borrower</span><span data-k="1">lender agent</span><span data-k="2">committee</span></div>
     </div>
     <p class="sub">USDC loans against HBAR with no lending contract. AI agents price each loan and vote on liquidations; ENS is the only directory of who those agents are.</p>
-    <div class="cta"><a class="tag" href="/run.html">See the recorded run</a><a class="tag ghost" href="https://github.com/SudeepGowda55/keyring-credit/blob/main/docs/keyring-credit-demo.mp4" target="_blank" rel="noopener">Demo video</a><a class="tag ghost" href="/how.html">How the keys work</a></div>
+    <div class="cta"><a class="tag" href="/run.html">See the recorded run</a><a class="tag ghost" href="${REPO}#demo-video" target="_blank" rel="noopener">Demo video</a><a class="tag ghost" href="/how.html">How the keys work</a></div>
     ${CH.map((c, i) => `<article class="chap ${c.side}" data-ch="${i}" style="opacity:0">
       <span class="k">${c.who.map(([n, col]) => `<i style="background:${col}"></i><span class="label">${n}</span>`).join("")}</span>
       <h3>${c.title}</h3><p>${c.body}</p><div class="proof">${esc(c.proof)}</div></article>`).join("")}
@@ -121,12 +121,14 @@ chrome("home", `
 
 <section class="block"><div class="wrap">
   <span class="label rv">WHY NO POOL</span>
-  <h2 class="display" data-engrave><span class="ln">One contract holding everyone's</span><span class="ln"><em>money is one target.</em></span></h2>
+  <h2 class="display" data-engrave><span class="ln">A pool turns one bad price</span><span class="ln"><em>into everyone's loss.</em></span></h2>
   <div class="hacks">
-    <div class="card rv"><span class="label">BONZO · HEDERA · 2026-07-11</span><div class="stat" style="box-shadow:none;padding:12px 0 0;background:none"><b>~$<span data-count="9">0</span>M</b><span>drained through the pool contract</span></div></div>
-    <div class="card rv"><span class="label">SIRIO · HEDERA · 2025-02-01</span><div class="stat" style="box-shadow:none;padding:12px 0 0;background:none"><b>~$<span data-count="2">0</span>M</b><span>drained through the pool contract</span></div></div>
+    <div class="card rv"><span class="label">BONZO LEND · HEDERA · 2026-07-11</span><div class="stat" style="box-shadow:none;padding:12px 0 0;background:none"><b>~$<span data-count="9">0</span>M</b><span>of pooled funds lent out against one manipulated oracle price. Bonzo says its contracts worked as designed: the oracle verifier accepted a forged price.</span></div>
+      <p class="src"><a href="https://cointelegraph.com/news/bonzo-lend-9m-oracle-exploit-hedera" target="_blank" rel="noopener">Cointelegraph</a> · <a href="https://www.theblock.co/news/defi/2026-07-11-hedera-lending-protocol-bonzo-lend-hit-for-9-million-after-supra-verifier-accepts-manipulated-price-update-407960" target="_blank" rel="noopener">The Block</a></p></div>
+    <div class="card rv"><span class="label">SIRIO FINANCE · HEDERA · 2025-02-01</span><div class="stat" style="box-shadow:none;padding:12px 0 0;background:none"><b>~$<span data-count="2">0</span>M</b><span>lost by a Hedera lending protocol in a flash-loan attack; technical details are not public.</span></div>
+      <p class="src"><a href="https://defillama.com/protocol/sirio-finance" target="_blank" rel="noopener">DefiLlama hacks record</a></p></div>
   </div>
-  <p class="lede rv" style="margin-top:28px">Keyring Credit has no contract code to exploit. Every loan is a separate account, every movement is a native Hedera transfer, and every agent decision is written to its own HCS topic.</p>
+  <p class="lede rv" style="margin-top:28px">Keyring Credit has no pool. Each loan is its own escrow account, so there is no shared balance for one bad price to drain. A liquidation runs only when two of three oracles agree, and each oracle cross-checks a live price against its own market data and refuses a doctored one. Every agent decision is written to its own HCS topic.</p>
   <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:26px" class="rv"><a class="tag" href="/run.html">See every transaction</a><a class="tag ghost" href="/how.html">Read the honest limits</a></div>
 </div></section>`);
 

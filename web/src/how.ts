@@ -57,11 +57,11 @@ chrome("how", `
   <span class="label rv">THE SAFETY EXIT</span>
   <h2 class="display" data-engrave><span class="ln">Signed at birth.</span><span class="ln"><em>Runs only at expiry.</em></span></h2>
   <p class="lede rv">Before any money moves, a scheduled transfer returning the collateral to the borrower is created and fully signed by the lender agent and two oracles. It cannot run early, nobody can delete it, and if the escrow was emptied by repayment or liquidation it fails harmlessly.</p>
-  <ol class="exit-steps">${[["open", "exit schedule signed"], ["maturity", "unpaid? liquidatable"], ["+1 day grace", "agents can still act"], ["exit fires", "collateral home"]].map(([a, b]) => `<li class="rv"><b>${a}</b><span>${b}</span></li>`).join("")}</ol>
+  <ol class="exit-steps">${[["open", "exit schedule signed"], ["maturity", "rule: unpaid = liquidatable"], ["+1 day grace", "default not automated"], ["exit fires", "collateral home"]].map(([a, b]) => `<li class="rv"><b>${a}</b><span>${b}</span></li>`).join("")}</ol>
   <svg class="exit-svg" viewBox="0 0 1000 150" style="width:100%;margin-top:30px" aria-label="Timeline: open, maturity, one day grace, exit fires">
     <line x1="40" y1="80" x2="960" y2="80" stroke="#dfe3ec" stroke-width="10" stroke-linecap="round"/>
     <line id="tl" x1="40" y1="80" x2="960" y2="80" stroke="${KEYS.borrower}" stroke-width="10" stroke-linecap="round" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="1"/>
-    ${[[40, "open", "exit schedule signed"], [560, "maturity", "unpaid? liquidatable"], [760, "+1 day grace", "agents can still act"], [960, "exit fires", "collateral home"]].map(([x, a, b]) =>
+    ${[[40, "open", "exit schedule signed"], [560, "maturity", "rule: unpaid = liquidatable"], [760, "+1 day grace", "default not automated"], [960, "exit fires", "collateral home"]].map(([x, a, b]) =>
       `<circle cx="${x}" cy="80" r="11" fill="#fff" stroke="${KEYS.ink}" stroke-width="3"/><text x="${x}" y="42" text-anchor="${x === 960 ? "end" : x === 40 ? "start" : "middle"}" font-family="Rethink Sans" font-weight="600" font-size="17">${a}</text>
       <text x="${x}" y="122" text-anchor="${x === 960 ? "end" : x === 40 ? "start" : "middle"}" font-family="Sono" font-size="12" fill="#586078">${b}</text>`).join("")}
   </svg>
@@ -94,13 +94,15 @@ chrome("how", `
   <div class="limits" style="margin-top:30px">
     ${[
       ["Two parties together can do anything", "Lender agent + committee could drain or re-key the escrow before maturity (re-keying kills the exit). The claim is no single party and no shared contract, not trustless."],
-      ["The exit pays whether or not you repaid", "Lenders are protected because an unpaid loan becomes liquidatable at maturity (code rule, unit-tested) and the agents have a day of grace. If every agent is offline that whole day, the borrower keeps the collateral."],
-      ["The scenarios are scripted", "The wash-traded wick is built so that median, volume-weighted and worst-venue rules all fail. A rule written for exactly this case (weight venues by order-book depth) would pass it; the claim is that the committee gets it right with no such rule in its prompt, measured at 5 of 5 per committee, not that no rule could."],
-      ["One operator sets the demo up", "The run creates every agent account and starts each oracle as its own process holding only its own key. The script keeps the keys to sweep the test HBAR back and to stage the identity-hijack test; in production each oracle would be a different operator."],
+      ["The exit pays whether or not you repaid", "The rule that an unpaid loan becomes liquidatable at maturity is in code and unit-tested, and the countdown is real, but no agent triggers a default liquidation yet: the committee only votes on price rounds the lender agent opens. Today a borrower who never repays gets the collateral back at maturity + 1 day."],
+      ["The scenarios are scripted", "The wash-traded wick is built so that median, volume-weighted and worst-venue rules all fail; a rule written for exactly this case (weight venues by order-book depth) would pass it. The prompt frames the question as whether the collateral could really be sold near this price and names no formula; the regrown committee's depth-auditor is depth-briefed. Measured at 5 of 5 per committee, n = 5."],
+      ["Injected shocks run in demo mode", "An oracle process accepts the wash-traded wick or the crash only when it was started in an explicit demo mode, and labels its vote; without it, it refuses them. In both modes each oracle checks a snapshot labelled live against its own market data and refuses one whose median is more than 3% off. Its own data is its own CoinGecko fetch, the same provider the lender agent uses, so it is not an independent source. Added on 6 Dec: in the recorded runs the oracles still voted on the lender agent's snapshot."],
+      ["One operator sets the demo up", "The run creates every agent account and starts each oracle as its own process holding only its own key. The lender agent and the keeper are steps of the run script, not processes of their own. The script keeps the keys to sweep the test HBAR back and to stage the identity-hijack test; in production each oracle would be a different operator."],
+      ["Origination price has one source", "The lender agent prices a loan from one CoinGecko series of daily closes. The committee does not vote on that price; only bounds clamp the terms."],
       ["The lender agent's key is the hot key", "Allowances name its account as spender, so a leaked lender-agent key could draw the lenders' remaining allowances (each bounded, each revocable). It cannot move collateral alone."],
       ["Term ≤ 60 days, fixed interest", "Schedules cap at ~62 days and Hedera transactions live 180 s, so nothing can be pre-signed and held. Interest is fixed for the term."],
       ["The keeper needs a USDC float", "Liquidation pays the lenders from the keeper's own USDC in the same transfer that hands it the HBAR. If its float cannot cover the debt, no liquidation is attempted. Selling the HBAR is the keeper's own risk; no DEX route is built."],
-      ["Scripted shocks, Sepolia ENS", "Shocks are scripted and scaled to the loan; the USDC is a test token off mainnet. The directory lives on ENSv2 on Sepolia, not mainnet Ethereum. Staking rewards reaching the borrower are untested."],
+      ["Test token, Sepolia ENS", "Shocks are scaled to the loan; the USDC is a test token off mainnet. The directory lives on ENSv2 on Sepolia, not mainnet Ethereum. Staking rewards reaching the borrower are untested."],
     ].map(([h, p]) => `<div class="card rv"><h3>${h}</h3><p>${p}</p></div>`).join("")}
   </div>
 </div></section>
@@ -110,7 +112,8 @@ chrome("how", `
   <pre class="cmd rv"><span class="c"># a local Hedera node on 127.0.0.1:50211, Node 22</span>
 npm install
 npm test                 <span class="c"># term bounds, vote tally, pro-rata, liquidation, settlement</span>
-LLM_OFFLINE=1 npm run e2e <span class="c"># replays the committed model answers; ~7 minutes</span></pre>
+OPENAI_API_KEY=... ENS_PK=0x... npm run e2e <span class="c"># live model calls; ~10 minutes</span>
+<span class="c"># LLM_OFFLINE=1 replays committed answers, but those predate the 6 Dec prompt change: oracle votes miss the cache until a new run is committed</span></pre>
 </div></section>`);
 
 const on = new Set<string>();

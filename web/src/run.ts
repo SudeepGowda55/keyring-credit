@@ -4,7 +4,28 @@ import run from "./data/run.json";
 type Loan = (typeof run.loans)[number];
 const OUTCOME: Record<string, [string, string]> = { "loan-1": ["liquidated", KEYS.seize], "loan-2": ["repaid", KEYS.hold], "loan-3": ["safety exit", KEYS.borrower] };
 const short = (h: string) => `${h.slice(0, 10)}…${h.slice(-6)}`;
-const agentCard = (a: (typeof run.agents)[number]) => `<div class="card rv"><span class="label">${esc(a.records.description)}</span>
+const label = (n: unknown) => String(n ?? "").replace(/\..*$/, ""); // "oracle-d.keyring-credit.eth" -> "oracle-d"
+// one readable line per HCS message type; anything unknown shows only the fields it has, never "undefined"
+function summary(m: Record<string, any>) {
+  switch (m.type) {
+    case "vote": return `${m.oracle} · ${m.shock} · <b>${m.vote}</b>${m.refused ? ` · refused: ${m.refused}` : ""}`;
+    case "watch": return `${m.oracle} · timer check of ${label(m.loan)} · <b>${m.vote}</b>`;
+    case "terms": return `${m.loan} · LTV ${m.terms.ltv}, APR ${m.terms.aprPct}%, ${m.terms.termDays} d`;
+    case "committee": return `${m.loan} · ${m.shock} · <b>${m.decision}</b> (${m.votes})`;
+    case "liquidation": return `seized ${m.seizedHbar} HBAR, lenders ${(m.paidLendersUsdc ?? m.toLendersUsdc ?? []).join(" + ")} USDC`;
+    case "evolution": return `committee rotation · <b>${label(m.pruned)} pruned</b>, <b>${label(m.added)} grown</b> · now ${m.threshold} of [${(m.members ?? []).map(label).join(", ")}]`;
+    case "directory": return `ENS changed at Sepolia block ${m.ensBlock}: oracle processes re-read the directory`;
+    case "round": return `${m.loan} · ${m.round} · ${/-doctored-/.test(m.round ?? "") ? "doctored: crash prices labelled live" : m.snap?.kind === "live" ? "live market" : `injected ${m.snap?.kind}`}`;
+    case "sign-exit": return `${m.loan} · exit ${m.scheduleId} · asks ${(m.signers ?? []).join(", ")}`;
+    case "sign-liquidation": return `${m.loan} · liquidation ${m.scheduleId} · seize ${m.seizeHbar?.toFixed?.(2) ?? m.seizeHbar} HBAR`;
+    case "signed": return `${label(m.ens)} signed ${m.what} ${m.schedule} · ${m.status}`;
+    case "open": return `${m.loan} · escrow ${m.escrow} · ENS block ${m.ens?.block}`;
+    case "repaid": return `${m.loan} · ${m.paidUsdc} USDC to the lenders`;
+    default: return [m.loan, m.round, m.type].filter((x) => x != null).map(String).join(" · ");
+  }
+}
+const evo = run.hcs.map((h) => h.message as Record<string, any>).find((m) => m.type === "evolution");
+const agentCard = (a: (typeof run.agents)[number]) => `<div class="card rv agent-card"><span class="label">${esc(a.records.description)}</span>
     <table class="terms">${Object.entries(a.records).filter(([k]) => k !== "description").map(([k, v]) => `<tr><td>${k}</td><td style="word-break:break-all">${esc(String(v).length > 40 ? short(String(v)) : String(v))}</td></tr>`).join("")}</table></div>`;
 
 chrome("run", `
@@ -35,8 +56,7 @@ chrome("run", `
     <thead><tr><th>Topic</th><th>Seq</th><th>Type</th><th>Summary</th><th>Running hash</th></tr></thead>
     <tbody>${run.hcs.map((h) => {
       const m = h.message as Record<string, any>;
-      const sum = m.type === "vote" ? `${m.oracle} · ${m.shock} · <b>${m.vote}</b>` : m.type === "terms" ? `${m.loan} · LTV ${m.terms.ltv}, APR ${m.terms.aprPct}%, ${m.terms.termDays} d`
-        : m.type === "committee" ? `${m.loan} · ${m.shock} · <b>${m.decision}</b> (${m.votes})` : m.type === "liquidation" ? `seized ${m.seizedHbar} HBAR, lenders ${(m.paidLendersUsdc ?? m.toLendersUsdc ?? []).join(" + ")} USDC` : `${m.loan} · ${m.type}`;
+      const sum = summary(m);
       return `<tr><td class="mono">${h.topic}</td><td class="mono">${h.seq}</td><td class="mono">${m.type}</td><td>${sum}</td><td class="mono">${short(h.runningHash)}</td></tr>
         <tr class="json"><td colspan="5"><pre>${esc(JSON.stringify(h, null, 1))}</pre></td></tr>`;
     }).join("")}</tbody></table></div>
@@ -46,9 +66,11 @@ chrome("run", `
   <span class="label rv">AGENT DIRECTORY · ENS</span>
   <h2 class="display" data-engrave style="font-size:clamp(36px,5vw,64px)"><span class="ln">ENS is the directory.</span></h2>
   <p class="lede rv">Nobody is hard-coded. The lender agent, the liquidator and the committee (members and threshold) are ENS names. The escrow key is built from them, lenders approve the account the lender's name points to, and the borrower's guardian refuses to sign if the escrow key differs from what ENS publishes. This panel resolves the names live from Sepolia in your browser and checks every key against the Hedera mirror node.</p>
+  ${evo ? `<p class="lede rv" style="margin-top:18px"><b>Committee rotation through ENS.</b> After the wash-traded wick the run pruned <span class="mono">${esc(label(evo.pruned))}</span> (reason recorded on HCS: ${esc(String(evo.reason))}), gave <span class="mono">${esc(label(evo.added))}</span> its own account, HCS topic, identity, subname and process, and re-seated <span class="mono">committee.members</span> in ENS; loans opened after that are keyed to the new committee, while loan 1 keeps the committee its escrow was built with.</p>` : ""}
   <div id="ens-live" class="ens-live" aria-live="polite"></div>
   ${(run.ens ?? []).some((l: string) => l.includes("etherscan.io")) ? `<details class="ens-txs rv" style="margin-top:24px"><summary class="label">EVERY SEPOLIA TRANSACTION OF THE RUN (${run.ens.filter((l: string) => l.includes("etherscan.io")).length})</summary>
-    <ol class="mono">${run.ens.filter((l: string) => /https:\/\//.test(l)).map((l: string) => { const i = l.lastIndexOf(": https://"); return `<li>${esc(l.slice(0, i))}: <a href="${esc(l.slice(i + 2))}" target="_blank" rel="noopener">${l.includes("etherscan") ? "etherscan" : "app.ens.domains"}</a></li>`; }).join("")}</ol></details>` : ""}
+    <ol class="mono">${run.ens.filter((l: string) => /https:\/\//.test(l)).map((l: string) => { const i = l.lastIndexOf(": https://"); const url = l.slice(i + 2).replace("https://app.ens.domains/", "https://sepolia.app.ens.domains/"); // older runs logged the mainnet app, where these names do not exist
+      return `<li>${esc(l.slice(0, i))}: <a href="${esc(url)}" target="_blank" rel="noopener">${l.includes("etherscan") ? "etherscan" : "ENS app (Sepolia)"}</a></li>`; }).join("")}</ol></details>` : ""}
   <span class="label rv" style="display:block;margin-top:48px">RECORDED IN THE RUN</span>
   <div class="split" style="margin-top:16px">${run.agents.slice(0, 2).map(agentCard).join("")}</div>
   <div class="legs" style="margin-top:16px">${run.agents.slice(2).map(agentCard).join("")}</div>
@@ -62,9 +84,9 @@ function loanView(l: Loan) {
   const [outcome, col] = OUTCOME[l.id];
   const t = l.terms!, f = l.fixed!;
   const shocks = (l.shocks ?? []).map((s) => `
-    <div class="card shock rv"><span class="label">${(s as any).injected === false ? `LIVE MARKET · ${esc(String((s as any).source))}` : `INJECTED SHOCK · ${s.kind.toUpperCase()} · scripted scenario`} · LTV at median ${s.ltvMedian} vs line ${s.liqLtv}</span>
+    <div class="card shock rv"><span class="label">${(s as any).doctored ? `DOCTORED "LIVE" SNAPSHOT · ${esc(String((s as any).source))}` : (s as any).injected === false ? `LIVE MARKET · ${esc(String((s as any).source))}` : `INJECTED SHOCK · ${s.kind.toUpperCase()} · scripted scenario`} · LTV at median ${s.ltvMedian} vs line ${s.liqLtv}</span>
       <div class="venues">${Object.entries(s.venues).map(([k, p]) => `<span>${k} $${p}</span>`).join("")}</div>
-      <div class="votes">${s.votes.map((v) => `<div class="vote"><span class="who">${v.oracle}</span><span class="v ${v.vote}">${v.vote.toUpperCase()} ${v.confidence}</span><p>${esc(v.reason)}</p></div>`).join("")}</div>
+      <div class="votes">${s.votes.map((v) => `<div class="vote"><span class="who">${v.oracle}</span><span class="v ${v.vote}">${v.vote.toUpperCase()} ${(v as any).refused ? `· REFUSED (${esc(String((v as any).refused))})` : v.confidence ?? ""}</span><p>${esc(v.reason)}</p></div>`).join("")}</div>
       <div class="decision"><span>Committee <b>${s.decision}</b> · signers ${(s.signers ?? []).join(", ")} · fixed median rule would <b>${s.fixedRule}</b></span>
       <span class="pill" style="background:${s.decision === "hold" ? KEYS.hold : KEYS.seize}">${s.decision.toUpperCase()}</span></div></div>`).join("");
   return `<div class="loan-grid">

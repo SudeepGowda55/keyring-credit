@@ -206,6 +206,8 @@ section.block { padding: 130px 0; position: relative; }
 .stat b { display: block; font: 500 54px/1 var(--display); letter-spacing: -0.02em; }
 .stat > span { color: var(--muted); font-size: 14px; }
 .hacks { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; margin-top: 30px; }
+.hacks .src { margin: 12px 0 0; font: 400 13px/1.4 var(--mono); color: var(--muted); }
+.hacks .src a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .foot { padding: 60px 0 70px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
 .page-head { padding: 160px 0 40px; }
 .page-head .display { font-size: clamp(54px, 9vw, 132px); }
@@ -316,7 +318,9 @@ pre.cmd .c { color: #7e88a3; }
 }
 
 /* ---------- live ENS panel ---------- */
-.ens-live { margin-top: 28px; display: grid; gap: 16px; }
+.ens-live { margin-top: 28px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.ens-live > *, .ens-grid > * { min-width: 0; }
+.ens-live .mono, .ens-live a, .ens-agent .terms td { overflow-wrap: anywhere; }
 .ens-state { padding: 18px 20px; border-radius: 14px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); }
 .ens-state.bad { color: var(--seize); }
 .ens-head { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
@@ -324,7 +328,7 @@ pre.cmd .c { color: #7e88a3; }
 .ens-head .badge.good { background: var(--hold); } .ens-head .badge.bad { background: var(--seize); }
 .ens-live a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
 .ens-committee p { margin: 8px 0 0; }
-.ens-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.ens-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .ens-agent .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 .ens-agent .pill { font: 600 11px/1 var(--mono); padding: 5px 7px; border-radius: 5px; color: #fff; background: var(--muted); }
 .ens-agent .pill.match { background: var(--hold); } .ens-agent .pill.mismatch, .ens-agent .pill.missing { background: var(--seize); }
@@ -333,7 +337,11 @@ pre.cmd .c { color: #7e88a3; }
 .ens-loans { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .ens-loans .chip { font: 500 13px/1 var(--mono); padding: 7px 9px; border-radius: 6px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
 .ens-loans .muted { color: var(--muted); font-size: 14px; }
-@media (max-width: 900px) { .ens-grid { grid-template-columns: 1fr; } }
+@media (max-width: 900px) {
+  .ens-grid { grid-template-columns: minmax(0, 1fr); }
+  .ens-agent .terms td, .ens-agent .terms th, .agent-card .terms td { white-space: normal; overflow-wrap: anywhere; }
+  .ens-agent .terms td:first-child, .agent-card .terms td:first-child { white-space: nowrap; overflow-wrap: normal; padding-right: 10px; }
+}
 
 @media (max-width: 400px) {
   .nav { gap: 6px; }

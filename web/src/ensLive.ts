@@ -1,12 +1,15 @@
 // Live ENS panel: the browser itself resolves the agent directory from Sepolia (ENSv2 Universal Resolver) and checks each
 // agent's published Hedera key, its HCS-14 identity (UAID hash, HCS-11 profile, link back to the ENS name) and its ERC-8004
 // token (owner = the ENS-named account, registration file names the ENS name, ENSIP-25 record present) against the
-// Hedera mirror node. Nothing about the agents is baked in:
-// the only build-time input is the parent name.
-import { createPublicClient, http, type Address } from "viem";
+// Hedera mirror node, its ENSIP-28 owned account (the consent signature is recovered here) and its ENSIP-31 payment
+// preference. Nothing about the agents is baked in: the only build-time input is the parent name.
+import { bytesToHex, createPublicClient, decodeAbiParameters, decodeFunctionResult, encodeFunctionData, hashTypedData, hexToBytes, http, keccak256, namehash,
+  parseAbi, recoverPublicKey, sliceHex, toHex, type Address, type Hex } from "viem";
+import { packetToBytes } from "viem/ens";
 import { sepolia } from "viem/chains";
 import { decompress } from "fzstd";
 import { esc } from "./common";
+import "./ensLive.css";
 
 const PARENT: string = import.meta.env.VITE_ENS_PARENT ?? "keyring-credit.eth";
 const RPC: string = import.meta.env.VITE_ENS_RPC ?? "https://ethereum-sepolia-rpc.publicnode.com";
@@ -17,7 +20,19 @@ const pub = createPublicClient({ chain: sepolia, transport: http(RPC) });
 const text = async (name: string, key: string) => {
   try { return (await pub.getEnsText({ name, key, universalResolverAddress: UR })) || null; } catch { return null; }
 };
-const ensLink = (name: string) => `<a href="https://app.ens.domains/${name}" target="_blank" rel="noopener">${esc(name)}</a>`;
+// the Sepolia ENS app renders ENSv2 names (app.ens.domains is mainnet, where these names do not exist)
+const ensLink = (name: string) => `<a href="https://sepolia.app.ens.domains/${name}" target="_blank" rel="noopener">${esc(name)}</a>`;
+// ENSIP-24 data records through the Universal Resolver; "0x" when unset
+const UR_ABI = parseAbi(["function resolve(bytes name, bytes data) view returns (bytes, address)"]);
+const DATA_ABI = parseAbi(["function data(bytes32 node, string key) view returns (bytes)"]);
+const data = async (name: string, key: string): Promise<Hex> => {
+  try {
+    const [res] = await pub.readContract({ address: UR, abi: UR_ABI, functionName: "resolve",
+      args: [toHex(packetToBytes(name)), encodeFunctionData({ abi: DATA_ABI, functionName: "data", args: [namehash(name), key] })] });
+    return decodeFunctionResult({ abi: DATA_ABI, functionName: "data", data: res });
+  } catch { return "0x"; }
+};
+const CHAIN: Record<string, number> = { mainnet: 295, testnet: 296 };
 const hashscan = (net: string, kind: string, id: string) => `<a href="https://hashscan.io/${net}/${kind}/${id}" target="_blank" rel="noopener">${esc(id)}</a>`;
 
 // ---------- ERC-8004 in the browser: ENS erc8004.agentId + ENSIP-25 record -> registry on Hedera testnet -> owner and file ----------
@@ -44,8 +59,74 @@ async function erc8004(name: string, base: string, evm: string): Promise<{ ok: b
   return { ok: true, id, note: "ERC-8004 linked both ways" };
 }
 
+// ---------- ENSIP-28 owned account: accounts[<chain>] lists the agent's Hedera account; its proof is an EIP-712 Consent signed by that account ----------
+type Mark = { ok: boolean | null; text: string };
+const CONSENT_TYPES = { Consent: [{ name: "node", type: "bytes32" }, { name: "accountChainId", type: "uint256" }, { name: "account", type: "address" },
+  { name: "expiresAt", type: "uint256" }] } as const;
+async function owned(name: string, network: string, account: string, evm: string, key: string): Promise<Mark> {
+  const chainId = CHAIN[network], list = await data(name, `accounts[${chainId}]`);
+  if (list === "0x") return { ok: null, text: "not published" };
+  const words = (list.length - 2) / 64, listed = Number.isInteger(words) ? Array.from({ length: words }, (_, i) => `0x${list.slice(26 + i * 64, 2 + (i + 1) * 64)}`) : [];
+  const mine = listed.find((a) => a.toLowerCase() === evm.toLowerCase());
+  if (!mine) return { ok: false, text: `accounts[${chainId}] does not list ${account}` };
+  const rec = await data(name, `accounts[${chainId}][${mine.toLowerCase()}]`);
+  if (rec === "0x") return { ok: false, text: "no consent proof" };
+  let exp: bigint, sig: Hex;
+  try { [exp, sig] = decodeAbiParameters([{ type: "uint256" }, { type: "bytes" }], rec); } catch { return { ok: false, text: "proof is malformed" }; }
+  const now = Date.now() / 1000;
+  if (!exp || sig === "0x" || now >= Number(exp) || Number(exp) - now > 2 * 365 * 86400) return { ok: false, text: "proof expired or out of range" };
+  const hash = hashTypedData({ domain: { name: "ENS Name Owned Accounts", version: "1", chainId: sepolia.id }, types: CONSENT_TYPES, primaryType: "Consent",
+    message: { node: namehash(name), accountChainId: BigInt(chainId), account: mine as Address, expiresAt: exp } });
+  let pubKey: Hex;
+  try { pubKey = await recoverPublicKey({ hash, signature: sig }); } catch { return { ok: false, text: "signature does not recover" }; }
+  const b = hexToBytes(pubKey), compressed = bytesToHex(new Uint8Array([b[64] & 1 ? 3 : 2, ...b.slice(1, 33)])).slice(2);
+  const signer = keccak256(sliceHex(pubKey, 1)).slice(-40);
+  const until = new Date(Number(exp) * 1000).toISOString().slice(0, 10);
+  // ENSIP-28 as written: the recovered address is the listed account. A Hedera account without an EVM alias has a long-zero
+  // address that no key recovers to, so the recovered key is matched against the account's key on the mirror node instead.
+  if (signer === mine.slice(2).toLowerCase()) return { ok: true, text: `${account} signed · ENSIP-28 ecrecover · until ${until}` };
+  if (key && compressed === key.toLowerCase())
+    return { ok: true, text: `${account} signed · Hedera key match, not ENSIP-28 ecrecover (account has no EVM alias) · until ${until}` };
+  return { ok: false, text: "signed by another key" };
+}
+
+// ---------- ENSIP-31 payment preference: ERC-7930 entries, a 20-byte token or an empty address (the chain's native asset) ----------
+const NATIVE: Record<number, string> = { 295: "HBAR · Hedera mainnet", 296: "HBAR · Hedera testnet" };
+async function payment(name: string): Promise<Mark> {
+  const v = await data(name, "payment-preference");
+  if (v === "0x") return { ok: null, text: "not published" };
+  const b = hexToBytes(v), out: string[] = [];
+  for (let i = 0; i < b.length;) {
+    const ok = b.length - i >= 6 && b[i] === 0 && b[i + 1] === 1 && b[i + 2] === 0 && b[i + 3] === 0 && b[i + 4] > 0;
+    const refLen = ok ? b[i + 4] : 0, alen = ok ? b[i + 5 + refLen] : -1, start = i + 6 + refLen;
+    if (!ok || (alen !== 0 && alen !== 20) || b.length < start + alen) return { ok: false, text: "malformed: whole record ignored (ENSIP-31)" };
+    const chainId = Number(BigInt(bytesToHex(b.slice(i + 5, i + 5 + refLen)))), addr = bytesToHex(b.slice(start, start + alen));
+    if (!alen) out.push(esc(NATIVE[chainId] ?? `native · chain ${chainId}`));
+    else if (NATIVE[chainId] && /^0x0{24}/.test(addr)) { // an HTS token at its long-zero address
+      const id = `0.0.${BigInt(addr)}`, net = chainId === 295 ? "mainnet" : "testnet";
+      const sym = await fetch(`${MIRROR[net]}/api/v1/tokens/${id}`).then((r) => (r.ok ? r.json() : null)).then((t) => t?.symbol as string | undefined).catch(() => undefined);
+      out.push(`${sym ? esc(sym) + " " : ""}${hashscan(net, "token", id)} · Hedera ${net}`);
+    } else out.push(`${esc(addr)} · chain ${chainId}`);
+    i = start + alen;
+  }
+  return { ok: true, text: out.join(", ") || "empty" };
+}
+// ---------- ENSIP-11 addr on the agent's Hedera chain: paying the name pays the agent's own account ----------
+async function payTo(name: string, network: string, evm: string): Promise<Mark> {
+  const chain = CHAIN[network];
+  if (!chain) return { ok: null, text: "no public Hedera chain" };
+  const coinType = BigInt((0x80000000 | chain) >>> 0);
+  const got = await pub.getEnsAddress({ name, coinType, universalResolverAddress: UR }).catch(() => null);
+  if (!got) return { ok: null, text: "not published" };
+  return got.toLowerCase() === evm.toLowerCase()
+    ? { ok: true, text: `${esc(got.slice(0, 10))}… = the agent's account · coin type ${coinType} (chain ${chain})` }
+    : { ok: false, text: `${esc(got.slice(0, 10))}… is not the agent's account` };
+}
+const mark = (m?: Mark) => !m ? "—" : `${m.ok === true ? `<span class="ens-ok">✓</span> ` : m.ok === false ? `<span class="ens-no">✗</span> ` : ""}${m.ok === null ? `<span class="muted">${esc(m.text)}</span>` : m.text}`;
+
 type Row = { name: string; role: string; account: string | null; topic: string | null; publicKey: string | null; network: string | null; status: "match" | "mismatch" | "missing" | "unknown"; note: string;
-  id?: { ok: boolean; uaid: string | null; profile?: string; note: string }; erc?: { ok: boolean; id: string | null; note: string } };
+  id?: { ok: boolean; uaid: string | null; profile?: string; note: string }; erc?: { ok: boolean; id: string | null; note: string };
+  owned?: Mark; pay?: Mark; to?: Mark; context?: string | null };
 
 // ---------- HCS-14 in the browser: ENS hcs14.uaid -> AID hash -> account memo -> HCS-1 profile (zstd, SHA-256) -> back to the ENS name ----------
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -106,9 +187,15 @@ async function agent(label: string, role: string): Promise<Row> {
     const ok = !!onChain && publicKey.toLowerCase().endsWith(onChain.toLowerCase().slice(-64));
     const id = await hcs14(name, account, network, publicKey, uaid).catch((e) => ({ ok: false, uaid, note: `identity check failed: ${String(e.message ?? e).slice(0, 60)}` }));
     const erc = network === "testnet" ? await erc8004(name, base, a.evm_address ?? "").catch((e) => ({ ok: false, id: null, note: `ERC-8004 check failed: ${String(e.message ?? e).slice(0, 60)}` })) : undefined;
-    return { name, role, account, topic, publicKey, network, status: ok && id.ok && (!erc || erc.ok) ? "match" : "mismatch", id, erc,
+    const ecdsa = a.key?._type === "ECDSA_SECP256K1" ? onChain : "";
+    const [own, pay, context, to] = await Promise.all([owned(name, network, account, a.evm_address ?? "", ecdsa).catch(() => ({ ok: false, text: "consent check failed" })),
+      payment(name), text(name, "agent-context"), payTo(name, network, a.evm_address ?? "").catch(() => ({ ok: false, text: "addr check failed" }))]);
+    // a missing ENSIP-28 / ENSIP-31 record is shown as not published; a published consent that does not verify breaks the row
+    return { name, role, account, topic, publicKey, network, status: ok && id.ok && (!erc || erc.ok) && own.ok !== false && to.ok !== false ? "match" : "mismatch", id, erc, owned: own, pay, to, context,
       note: !ok ? `ENS key differs from ${account}'s key on ${network}` : !id.ok ? `HCS-14 identity: ${id.note}` : erc && !erc.ok ? erc.note
-        : `key matches ${account} on ${network}${a.deleted ? " (account deleted)" : ""}; HCS-14 profile${erc ? " and ERC-8004 token" : ""} point back to this name` };
+        : own.ok === false ? `ENSIP-28 owned account: ${own.text}`
+        : to.ok === false ? `ENSIP-11 addr: ${to.text}`
+        : `key matches ${account} on ${network}${a.deleted ? " (account deleted)" : ""}; HCS-14 profile${erc ? " and ERC-8004 token" : ""}${own.ok ? " and the account's signed consent" : ""} point back to this name` };
   } catch { return { name, role, account, topic, publicKey, network, status: "unknown", note: "mirror node unreachable" }; }
 }
 
@@ -123,8 +210,13 @@ export async function mountEnsLive(root: HTMLElement) {
     const [lend, liq] = rows;
     if (liq.status === "mismatch" && lend.status === "match" && liq.account === lend.account && liq.id?.uaid && liq.id.uaid === lend.id?.uaid)
       Object.assign(liq, { status: "match", note: `same account and HCS-14 identity as ${lend.name} (the lender agent also answers as liquidator)` });
+    // loan-N names: read in batches until 10 numbers in a row are free (runs skip numbers an earlier run took), at most 400
     const loans: string[] = [];
-    for (let i = 1; i <= 12; i++) { const n = `loan-${i}.${PARENT}`; if (await text(n, "hedera.escrow")) loans.push(n); else if (i > 3) break; }
+    for (let from = 1, misses = 0; misses < 10 && from <= 400; from += 10) {
+      const batch = Array.from({ length: 10 }, (_, i) => `loan-${from + i}.${PARENT}`);
+      const found = await Promise.all(batch.map((n) => text(n, "hedera.escrow")));
+      found.forEach((v, i) => { if (v) { loans.push(batch[i]); misses = 0; } else misses++; });
+    }
     const bad = rows.filter((r) => r.status === "mismatch" || r.status === "missing");
     const unchecked = rows.some((r) => r.status === "unknown");
     const committeeOk = labels.length > 0 && Number(threshold) >= 1 && Number(threshold) <= labels.length;
@@ -148,7 +240,11 @@ export async function mountEnsLive(root: HTMLElement) {
             <tr><td>key</td><td class="mono">${r.publicKey ? esc(r.publicKey.slice(-16)) : "—"}</td></tr>
             <tr><td>ERC-8004</td><td class="mono">${r.erc?.id ? `<a href="https://hashscan.io/testnet/contract/${REGISTRY}" target="_blank" rel="noopener">agent ${esc(r.erc.id)}</a> · ENSIP-25 ✓` : "—"}</td></tr>
             <tr><td>HCS-14</td><td class="mono">${r.id?.uaid ? `<span title="${esc(r.id.uaid)}">${esc(r.id.uaid.split(";")[0].slice(0, 18))}…</span>${r.id.profile && r.network ? ` · profile ${hashscan(r.network, "topic", r.id.profile)}` : ""}` : "—"}</td></tr>
+            <tr><td title="ENSIP-28 owned account, consent signed by the account">account consent</td><td class="mono">${mark(r.owned)}</td></tr>
+            <tr><td title="ENSIP-31 payment-preference">paid in</td><td class="mono">${mark(r.pay)}</td></tr>
+            <tr><td title="ENSIP-11 addr record on the agent's Hedera chain">pay to</td><td class="mono">${mark(r.to)}</td></tr>
           </table>
+          ${r.context ? `<details class="ens-context"><summary>agent-context (ENSIP-26)</summary><pre>${esc(r.context)}</pre></details>` : ""}
           <p class="note">${esc(r.note)}</p>
         </div>`).join("")}</div>
       <div class="ens-loans"><span class="label">LOANS RECORDED BY THE LENDER AGENT</span>
