@@ -1,15 +1,21 @@
-// Network switch (local | testnet | mainnet), the operator client, and small transaction helpers.
+// Network switch (local | testnet | mainnet), the operator client, mirror-node reads, and small transaction helpers.
 import "dotenv/config";
 import { Client, PrivateKey, AccountId, AccountCreateTransaction, AccountBalanceQuery, ContractCallQuery, ContractFunctionParameters,
   ContractId, Hbar, PrecheckStatusError, Transaction, TransactionReceipt, TokenId } from "@hashgraph/sdk";
 
 export type Party = { id: AccountId; key: PrivateKey };
-export const network = (process.env.HEDERA_NETWORK ?? "local") as "local" | "testnet" | "mainnet";
-if (!["local", "testnet", "mainnet"].includes(network)) throw new Error(`HEDERA_NETWORK must be local|testnet|mainnet, got ${network}`);
+export const network = (process.env.NETWORK ?? process.env.HEDERA_NETWORK ?? "local") as "local" | "testnet" | "mainnet";
+if (!["local", "testnet", "mainnet"].includes(network)) throw new Error(`NETWORK must be local|testnet|mainnet, got ${network}`);
 
-const mirror = { testnet: "https://testnet.mirrornode.hedera.com", mainnet: "https://mainnet.mirrornode.hedera.com" };
+export const MIRROR = { testnet: "https://testnet.mirrornode.hedera.com", mainnet: "https://mainnet-public.mirrornode.hedera.com" };
+export const mirrorBase = network === "local" ? null : MIRROR[network];
+export async function mirror<T = any>(path: string): Promise<{ status: number; body: T | null }> {
+  if (!mirrorBase) throw new Error("no mirror node on the local network");
+  const r = await fetch(mirrorBase + path);
+  return { status: r.status, body: r.ok ? ((await r.json()) as T) : null };
+}
 async function operatorFromEvm(net: "testnet" | "mainnet", evm: string) {
-  const r = await fetch(`${mirror[net]}/api/v1/accounts/${evm}`);
+  const r = await fetch(`${MIRROR[net]}/api/v1/accounts/${evm}`);
   if (!r.ok) throw new Error(`no ${net} account for ${evm} yet (fund it first): HTTP ${r.status}`);
   return ((await r.json()) as { account: string }).account;
 }
@@ -19,19 +25,33 @@ function need(name: string) {
   return v;
 }
 
+// Mainnet needs its own explicit id: never fall back to an EVM address that may belong to the testnet key.
+const remoteOperatorId = async () => network === "mainnet" ? need("MAINNET_OPERATOR_ID")
+  : process.env.TESTNET_OPERATOR_ID || (await operatorFromEvm("testnet", need("OPERATOR_EVM")));
+const remoteKey = () => network === "mainnet" ? need("MAINNET_OPERATOR_KEY") : need("OPERATOR_KEY");
+export const operatorKey = network === "local" ? PrivateKey.fromStringDer(need("LOCAL_OPERATOR_KEY")) : PrivateKey.fromStringECDSA(remoteKey());
 export const client = network === "local"
-  ? Client.forNetwork({ [process.env.LOCAL_NODE ?? "127.0.0.1:50211"]: "0.0.3" })
-      .setOperator(need("LOCAL_OPERATOR_ID"), PrivateKey.fromStringDer(need("LOCAL_OPERATOR_KEY")))
-  : Client.forName(network).setOperator(
-      process.env[`${network.toUpperCase()}_OPERATOR_ID`] || (await operatorFromEvm(network, need("OPERATOR_EVM"))),
-      PrivateKey.fromStringECDSA(need("OPERATOR_KEY")));
+  ? Client.forNetwork({ [process.env.LOCAL_NODE ?? "127.0.0.1:50211"]: "0.0.3" }).setOperator(need("LOCAL_OPERATOR_ID"), operatorKey)
+  : Client.forName(network).setOperator(await remoteOperatorId(), operatorKey);
 export const operatorId = client.operatorAccountId!;
+export const operator: Party = { id: operatorId, key: operatorKey };
 
-// USDC: the real token on testnet/mainnet comes from env (no guessed ids); on local the e2e creates a test token.
-export const usdcFromEnv = () => (process.env.USDC_TOKEN_ID ? TokenId.fromString(process.env.USDC_TOKEN_ID) : null);
+// Circle's USDC on Hedera mainnet is 0.0.456858 (developers.circle.com/stablecoins/usdc-contract-addresses, and the mainnet
+// mirror node: name "USD Coin", 6 decimals, treasury 0.0.439909). Testnet and local use a self-created "test USDC" unless
+// USDC_TOKEN_ID is set (for example Circle's testnet USDC 0.0.429274, or a test token from an earlier run).
+export const CIRCLE_USDC_MAINNET = "0.0.456858";
+export const usdcFromEnv = () => process.env.USDC_TOKEN_ID ? TokenId.fromString(process.env.USDC_TOKEN_ID)
+  : network === "mainnet" ? TokenId.fromString(CIRCLE_USDC_MAINNET) : null;
 
-export const link = (txId: string) => (network === "local" ? `local:${txId}` : `https://hashscan.io/${network}/transaction/${txId}`);
+const hashscan = (kind: string, id: string) => `https://hashscan.io/${network}/${kind}/${id}`;
+export const link = (txId: string) => (network === "local" ? `local:${txId}` : hashscan("transaction", txId));
+export const linkOf = (kind: "account" | "topic" | "token" | "schedule", id: { toString(): string }) =>
+  network === "local" ? `local:${id}` : hashscan(kind, id.toString());
 export const log = (...a: unknown[]) => console.log(new Date().toISOString().slice(11, 19), ...a);
+
+// Every transaction we submit, so the run can price itself from the mirror node afterwards.
+export const ledger: { label: string; txId: string; status: string }[] = [];
+let lastTxId: string | null = null;
 
 export type Result = { ok: boolean; status: string; txId?: string; receipt?: TransactionReceipt };
 // Freeze, sign with every given key, execute; return the status instead of throwing so callers can assert on failures.
@@ -40,18 +60,45 @@ export async function exec(label: string, tx: Transaction, signers: PrivateKey[]
     if (!tx.isFrozen()) tx.freezeWith(client);
     for (const k of signers) await tx.sign(k);
     const resp = await tx.execute(client);
+    const txId = resp.transactionId.toString();
+    ledger.push({ label, txId, status: "pending" }); lastTxId = txId;
     const receipt = await resp.getReceipt(client);
-    log(`${label}: ${receipt.status} (${link(resp.transactionId.toString())})`);
-    return { ok: true, status: receipt.status.toString(), txId: resp.transactionId.toString(), receipt };
+    ledger[ledger.length - 1].status = receipt.status.toString();
+    log(`${label}: ${receipt.status} (${link(txId)})`);
+    return { ok: true, status: receipt.status.toString(), txId, receipt };
   } catch (e: any) {
     const status = e.status?.toString() ?? e.message;
-    log(`${label}: ${e instanceof PrecheckStatusError ? "PRECHECK " : ""}${status}`);
+    const pre = e instanceof PrecheckStatusError;
+    if (!pre && e.transactionId) { const txId = e.transactionId.toString(); ledger[ledger.length - 1] = { label, txId, status }; lastTxId = txId; }
+    log(`${label}: ${pre ? "PRECHECK " : ""}${status}${!pre && e.transactionId ? ` (${link(e.transactionId.toString())})` : ""}`);
     return { ok: false, status, txId: e.transactionId?.toString() };
   }
 }
 
-export async function newAccount(label: string, hbar: number, key: PrivateKey = PrivateKey.generateECDSA()): Promise<Party> {
-  const r = await exec(`create ${label}`, new AccountCreateTransaction().setKeyWithoutAlias(key.publicKey).setInitialBalance(new Hbar(hbar)));
+// "0.0.5@1700000000.123456789" -> "0.0.5-1700000000-123456789" (mirror node form)
+export const mirrorTxId = (txId: string) => txId.split("?")[0].replace("@", "-").replace(/\.(\d+)$/, "-$1");
+export async function mirrorTx(txId: string, scheduled = false) {
+  const r = await mirror<{ transactions: any[] }>(`/api/v1/transactions/${mirrorTxId(txId)}${scheduled ? "?scheduled=true" : ""}`);
+  return r.body?.transactions ?? [];
+}
+// Wait until the mirror node has ingested a transaction (so its balance views include it). Bounded: precheck failures never appear.
+export async function waitMirror(txId: string | null, timeoutMs = 60_000) {
+  if (!mirrorBase || !txId) return;
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) { if ((await mirrorTx(txId)).length) return; await sleep(1500); }
+  throw new Error(`mirror node did not show ${txId} within ${timeoutMs / 1000}s`);
+}
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export async function waitFor(what: string, cond: () => Promise<boolean>, timeoutMs: number, everyMs = 2000) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) { if (await cond()) return true; await sleep(everyMs); }
+  log(`  (gave up waiting for ${what} after ${timeoutMs / 1000}s)`);
+  return false;
+}
+
+export async function newAccount(label: string, hbar: number, key: PrivateKey = PrivateKey.generateECDSA(), onKey?: (k: PrivateKey) => void): Promise<Party> {
+  onKey?.(key); // persist the key before any HBAR is sent, so a crash never strands funds
+  const r = await exec(`create ${label} (${hbar} HBAR)`, new AccountCreateTransaction().setKeyWithoutAlias(key.publicKey).setInitialBalance(new Hbar(hbar)));
   if (!r.ok) throw new Error(`could not create ${label}: ${r.status}`);
   return { id: r.receipt!.accountId!, key };
 }
@@ -60,11 +107,16 @@ export async function hbarOf(id: AccountId) {
   return (await new AccountBalanceQuery().setAccountId(id).execute(client)).hbars.toTinybars().toNumber();
 }
 
-// Token balance through the HTS ERC-20 facade, so no mirror node is needed.
+// Token balance. Local: the HTS ERC-20 facade (no mirror node there). Testnet/mainnet: the mirror node (free),
+// after waiting for it to ingest our latest transaction so the number is current.
 export async function tokenOf(token: TokenId, id: AccountId) {
+  if (mirrorBase) {
+    await waitMirror(lastTxId);
+    const r = await mirror<{ tokens: { token_id: string; balance: number }[] }>(`/api/v1/accounts/${id}/tokens?token.id=${token}`);
+    return r.body?.tokens?.[0]?.balance ?? 0;
+  }
   const r = await new ContractCallQuery().setContractId(ContractId.fromString(token.toString())).setGas(100_000)
     .setFunction("balanceOf", new ContractFunctionParameters().addAddress(id.toSolidityAddress()))
     .setQueryPayment(new Hbar(1)).execute(client);
   return r.getUint256(0).toNumber();
 }
-
