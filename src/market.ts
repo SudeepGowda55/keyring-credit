@@ -38,9 +38,12 @@ export const vwap = (s: { venues: Record<string, number>; volume1hUsd: Record<st
   return v.reduce((a, k) => a + s.venues[k] * s.volume1hUsd[k], 0) / w;
 };
 
-// INJECTED SHOCKS: what the oracles see in two scripted scenarios (the crash level is scaled to the loan by the caller).
+// INJECTED SHOCKS: what the oracles see in three scripted scenarios (the crash level is scaled to the loan by the caller).
 // "wick": three thin venues print the crash price in the last minutes on normal volume while the two deep venues do not
-// move, so a median-of-venues rule is fooled. "crash": every venue falls together over twelve hours on heavy volume.
+// move, so a median-of-venues rule is fooled. "wash": the same thin venues print below the crash price and wash-trade so much
+// volume through their tiny books that the volume-weighted price is in breach too, so median AND VWAP rules are both fooled;
+// only resting depth (which costs real money to fake) and the deep venues tell the truth. "crash": every venue falls together
+// over twelve hours on heavy volume.
 // The deep venues carry ~1000x the thin ones' depth, so the verdict does not depend on how big the loan is.
 export type Snapshot = { kind: string; venues: Record<string, number>; depthUsd2pct: Record<string, number>;
   trades15m: Record<string, number>; volume1hUsd: Record<string, number>; volume24hVsAvg: number; hourlyMedian: number[]; source?: string };
@@ -70,7 +73,8 @@ export async function liveSnapshot(): Promise<Snapshot> {
   return { kind: "live", venues, depthUsd2pct: depth, trades15m: {}, volume1hUsd: vol, volume24hVsAvg, hourlyMedian: hourly,
     source: `CoinGecko tickers + market_chart, ${new Date().toISOString().slice(0, 16)}Z` };
 }
-export function scriptedShock(kind: "wick" | "crash", spot: number, crash: number): Snapshot {
+export type ShockKind = "wick" | "wash" | "crash";
+export function scriptedShock(kind: ShockKind, spot: number, crash: number): Snapshot {
   const hours = Array.from({ length: 12 }, (_, i) => i / 11);
   if (kind === "wick") return { kind,
     venues: { saucerswap: r6(crash * 0.99), pangolin: r6(crash), bitmart: r6(crash * 1.004), binance: r6(spot * 0.999), coinbase: r6(spot * 1.001) },
@@ -79,6 +83,20 @@ export function scriptedShock(kind: "wick" | "crash", spot: number, crash: numbe
     volume1hUsd: { saucerswap: 1_200, pangolin: 400, bitmart: 2_000, binance: 5_600_000, coinbase: 2_100_000 },
     volume24hVsAvg: 1.05,
     hourlyMedian: hours.map((h, i) => (i < 11 ? r6(spot * (1 + 0.002 * Math.sin(h * 9))) : r6(crash))) };
+  if (kind === "wash") {
+    const thin = { saucerswap: r6(crash * 0.86), pangolin: r6(crash * 0.88), bitmart: r6(crash * 0.9) };
+    const deep = { binance: r6(spot * 0.999), coinbase: r6(spot * 1.001) }, deepVol = { binance: 5_600_000, coinbase: 2_100_000 };
+    // wash volume sized so the volume-weighted price lands 3% under the crash price (in breach), split 35/25/40
+    const target = crash * 0.97, dv = deepVol.binance + deepVol.coinbase, dp = (deep.binance * deepVol.binance + deep.coinbase * deepVol.coinbase) / dv;
+    const share = { saucerswap: 0.35, pangolin: 0.25, bitmart: 0.4 }, tp = Object.entries(share).reduce((a, [k, w]) => a + w * thin[k as keyof typeof thin], 0);
+    const tv = (dv * (dp - target)) / (target - tp);
+    return { kind, venues: { ...thin, ...deep },
+      depthUsd2pct: { saucerswap: 900, pangolin: 300, bitmart: 1_400, binance: 1_300_000, coinbase: 1_100_000 },
+      trades15m: { saucerswap: 2_600, pangolin: 1_900, bitmart: 3_300, binance: 7_400, coinbase: 1_900 },
+      volume1hUsd: { saucerswap: Math.round(tv * share.saucerswap), pangolin: Math.round(tv * share.pangolin), bitmart: Math.round(tv * share.bitmart), ...deepVol },
+      volume24hVsAvg: 3.6,
+      hourlyMedian: hours.map((h, i) => (i < 11 ? r6(spot * (1 + 0.002 * Math.sin(h * 9))) : r6(thin.bitmart))) };
+  }
   return { kind,
     venues: { saucerswap: r6(crash * 0.997), pangolin: r6(crash * 0.995), bitmart: r6(crash * 1.003), binance: r6(crash), coinbase: r6(crash * 1.002) },
     depthUsd2pct: { saucerswap: 60_000, pangolin: 9_000, bitmart: 40_000, binance: 1_300_000, coinbase: 700_000 },
