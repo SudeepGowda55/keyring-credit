@@ -87,7 +87,8 @@ async function checkExit(r: any) {
   if (!hasKey(esc.key)) why.push("my key is not in this escrow's key");
   if (s.adminKey) why.push("exit has an admin key");
   if (!s.waitForExpiry) why.push("exit does not wait for expiry");
-  if (s.executed || s.deleted) why.push("exit already executed or deleted");
+  if (s.executed) return [RAN];
+  if (s.deleted) why.push("exit deleted");
   if (s.payerAccountId?.toString() !== r.escrow) why.push("exit is not paid by the escrow");
   if ((s.expirationTime?.seconds.toNumber() ?? 0) - Date.now() / 1000 > MAX_SCHEDULE_SECONDS) why.push("exit is too far out");
   if (body?.tokenTransfers?.length || legs.length !== 2) why.push("exit moves more than escrow HBAR to one account");
@@ -110,7 +111,8 @@ async function checkLiquidation(r: any) {
   const plan = liquidationPlan({ debtUsdc: loan.debtUsdc, escrowTinybar: bal, price: mine.median, bufferBps: KEEPER_BUFFER_BPS });
   const why: string[] = [];
   if (!hasKey(esc.key)) why.push("my key is not in this escrow's key");
-  if (s.executed || s.deleted) why.push("already executed or deleted");
+  if (s.executed) return [RAN];
+  if (s.deleted) why.push("deleted");
   if (legs.get(loan.escrow) !== -bal) why.push(`does not empty the escrow (${legs.get(loan.escrow)} of ${bal})`);
   if (legs.get(keeper) !== plan.seize) why.push(`keeper ${keeper} gets ${legs.get(keeper)}, my plan says ${plan.seize}`);
   if ((legs.get(borrower) ?? 0) !== plan.toBorrower) why.push(`borrower ${borrower} gets ${legs.get(borrower) ?? 0}, my plan says ${plan.toBorrower}`);
@@ -119,8 +121,10 @@ async function checkLiquidation(r: any) {
   if (tok.find((t) => t.acct === keeper)?.amount !== -loan.debtUsdc || paidIn !== loan.debtUsdc) why.push(`lenders are not paid the ${loan.debtUsdc / 1e6} USDC ENS records as the debt`);
   return why;
 }
+const RAN = "already-ran"; // a late signer: the threshold was met before this oracle got to it
 async function sign(what: string, r: any, check: (r: any) => Promise<string[]>) {
   const why = await check(r).catch((e) => [`could not check: ${e.message}`]);
+  if (why[0] === RAN) { say(`${what} ${r.scheduleId} already ran on the other signatures: nothing left to sign`); return; }
   if (why.length) {
     say(`REFUSE to sign ${what} ${r.scheduleId}: ${why.join("; ")}`);
     await publish(myTopic as any, own, { type: "refused", what, loan: r.loan, schedule: String(r.scheduleId), ens: myName, why: why.join("; ") });
