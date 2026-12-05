@@ -27,22 +27,30 @@ export async function marketInputs(): Promise<Market> {
 }
 
 export const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+export const vwap = (s: { venues: Record<string, number>; volume1hUsd: Record<string, number> }) => {
+  const v = Object.keys(s.venues), w = v.reduce((a, k) => a + s.volume1hUsd[k], 0);
+  return v.reduce((a, k) => a + s.venues[k] * s.volume1hUsd[k], 0) / w;
+};
 
 // What the oracles see after a shock (scripted for the local demo; the crash level is scaled to the loan by the caller).
 // "wick": two thin venues print the crash price in the last minutes on normal volume while the deepest venue does not move,
 // so a median-of-venues rule is fooled. "crash": every venue falls together over twelve hours on heavy volume.
 export type Snapshot = { kind: string; venues: Record<string, number>; depthUsd2pct: Record<string, number>;
-  volume24hVsAvg: number; hourlyMedian: number[] };
+  trades15m: Record<string, number>; volume1hUsd: Record<string, number>; volume24hVsAvg: number; hourlyMedian: number[] };
 export function scriptedShock(kind: "wick" | "crash", spot: number, crash: number): Snapshot {
   const hours = Array.from({ length: 12 }, (_, i) => i / 11);
   if (kind === "wick") return { kind,
     venues: { saucerswap: r6(crash * 0.99), binance: r6(crash), coinbase: r6(spot * 0.999) },
     depthUsd2pct: { saucerswap: 900, binance: 14_000, coinbase: 1_100_000 },
+    trades15m: { saucerswap: 2, binance: 5, coinbase: 1_900 },
+    volume1hUsd: { saucerswap: 1_200, binance: 9_000, coinbase: 2_100_000 },
     volume24hVsAvg: 1.05,
     hourlyMedian: hours.map((h, i) => (i < 11 ? r6(spot * (1 + 0.002 * Math.sin(h * 9))) : r6(crash))) };
   return { kind,
     venues: { saucerswap: r6(crash * 0.997), binance: r6(crash), coinbase: r6(crash * 1.002) },
     depthUsd2pct: { saucerswap: 60_000, binance: 1_300_000, coinbase: 700_000 },
+    trades15m: { saucerswap: 340, binance: 7_800, coinbase: 4_100 },
+    volume1hUsd: { saucerswap: 310_000, binance: 6_900_000, coinbase: 3_800_000 },
     volume24hVsAvg: 4.2,
     hourlyMedian: hours.map((h) => r6(spot + (crash - spot) * h)) };
 }
