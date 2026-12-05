@@ -191,40 +191,66 @@ The sweep deleted 10 accounts, kept the 5 ENS-named agents (drained to 0.2 HBAR)
 **How stable is the committee?** Re-asking it live with no cache, 5 rounds each at two loan sizes (40 HBAR / 0.83 USDC and
 5000 HBAR / 102 USDC): the wick was held 5 of 5 and the crash liquidated 5 of 5 at both sizes, every oracle agreeing.
 
-### Hedera testnet
+### Full story on Hedera testnet (`NETWORK=testnet npm run e2e`)
 
-`evidence/probe-testnet.txt`: an escrow with a 2-of-3 KeyList and a `waitForExpiry` exit with no admin key, on testnet.
-The exit did not run early, then ran **89 ms after expiry** with no traffic (mirror: SUCCESS at `09:01:37.089Z`, fee
-0.00223 HBAR paid by the escrow). Measured fees: account create with a KeyList 2.007 HBAR, schedule create 0.2297,
-account delete 0.1137, the scheduled transfer 0.00223 (at $0.04484/HBAR). The full story on testnet runs with the same
-command once the operator holds ~300 test HBAR; see the cost table below.
+The same command as above, on Hedera testnet with the directory on `keyring-credit.eth` (Sepolia) and gpt-5.4: **47
+passing assertions, 105 Hedera transactions.** Log: `evidence/e2e-testnet.txt`; HCS messages: `evidence/hcs-testnet.jsonl`;
+directory as resolved: `evidence/agents-testnet.json`; Sepolia transactions: `evidence/ens-testnet.txt`; fees per type
+from the mirror node: `evidence/costs-testnet.md`. The live panel on the site resolves `keyring-credit.eth` in the
+browser and re-checks every key and HCS-14 identity against Hedera (`evidence/ens-panel-testnet.png`).
 
-### What a run costs (projection)
+| moment | link |
+|---|---|
+| agent records in ENS (lender, oracle-a, committee) | [lender](https://sepolia.etherscan.io/tx/0xa1169f385087dc09bc98454521add6c6fc0f9798fff48fc344714330d9125819), [oracle-a](https://sepolia.etherscan.io/tx/0x144dfb16f54c4483495073a40538a5c38e659c9633f797a42500cfad9ca1d1da), [committee](https://sepolia.etherscan.io/tx/0x90095ac747420b3bd76f8982bbec515265460a643997ddbcdadcb80443d0fbf0) |
+| loan 1 open (collateral in, USDC out, one transaction) | [HashScan](https://hashscan.io/testnet/transaction/0.0.11744248@1796468675.226506322) |
+| over-allowance open refused, nothing moved | [AMOUNT_EXCEEDS_ALLOWANCE](https://hashscan.io/testnet/transaction/0.0.11744248@1796468712.303950856) |
+| live HBAR prices (5 venues, CoinGecko): committee holds | [decision on HCS](https://hashscan.io/testnet/transaction/0.0.11744248@1796468730.358933197) |
+| injected wick: median rule would liquidate, committee holds | [decision on HCS](https://hashscan.io/testnet/transaction/0.0.11744248@1796468744.050494189) |
+| evolution: oracle-b pruned, oracle-d grown, committee re-seated in ENS | [HCS](https://hashscan.io/testnet/transaction/0.0.11744248@1796468807.803402161), [register oracle-d](https://sepolia.etherscan.io/tx/0x8d32f93c3115ea1a625b84ef0a09b817bef9ceda26be0bce27d1f705f56f1782), [committee.members](https://sepolia.etherscan.io/tx/0xc4ca418d78a56554685a84ebf50eb7a9e2638640677acb33ee77b886ba8d99bd) |
+| injected crash: 3 of 3 liquidate | [decision on HCS](https://hashscan.io/testnet/transaction/0.0.11744248@1796468820.503928618) |
+| lender agent + one oracle | [INVALID_SIGNATURE](https://hashscan.io/testnet/transaction/0.0.11744248@1796468823.427169815) |
+| liquidation: 21.84 HBAR to the keeper, 0.571 USDC to the lenders, 18.16 HBAR back to the borrower | [HashScan](https://hashscan.io/testnet/transaction/0.0.11744248@1796468825.323677516) |
+| guardian refusals: swapped key, blanked committee, hijacked HCS-14 memo | [key swap](https://sepolia.etherscan.io/tx/0x4dda39f5f6a5b4725622eea55cee3e4ea1194892dc23348c5558a91134ee4262), [committee blanked](https://sepolia.etherscan.io/tx/0x8e8c6613c3555c168770e49d86ecd51fcf70ae6d9be05a493bc73d99ef004576), [memo hijack](https://hashscan.io/testnet/transaction/0.0.11744313@1796468902.209559860) |
+| loan 2 open and repay | [open](https://hashscan.io/testnet/transaction/0.0.11744248@1796468923.258024100), [repay](https://hashscan.io/testnet/transaction/0.0.11744260@1796468972.468423501) |
+| loan 3 safety exit, no agent online: ran 89 ms after expiry, returned exactly 31.95 HBAR | [scheduled](https://hashscan.io/testnet/transaction/0.0.11744248@1796468991.580133223?scheduled) |
+| loan names | [loan-1](https://sepolia.etherscan.io/tx/0x5c7b4b677c3dfc612c9f72a320ec0a562117a79e234f9c8819bd2641281b4eee), [loan-2](https://sepolia.etherscan.io/tx/0x7ffcc3bb132a9463f510cf9b0972b73c6f0804bb72197e663b923e127feda9ad), [loan-3](https://sepolia.etherscan.io/tx/0x47c283055ff66cab18c8a05bd34b548c85952794d3d902acecdfd30ba98929ad) |
 
-Counts are the transactions of the full local run, rescaled to each profile. Fees in **bold** were measured on testnet
-by the probe; the rest are Hedera's published USD fees at the probe's rate ($0.04484/HBAR). `src/costs.ts` replaces this
-with the mirror node's `charged_tx_fee` per type after a real testnet run (written to `runs/<time>/costs.md`).
+Lender HCS topic: [0.0.11744264](https://hashscan.io/testnet/topic/0.0.11744264). Test USDC:
+[0.0.11744219](https://hashscan.io/testnet/token/0.0.11744219). On the wick, all three oracles held (confidence
+0.99 / 0.76 / 0.9), so the lowest-confidence hold (trend-reader) was pruned. The sweep returned 139.97 HBAR and 6.5 USDC
+to the operator, deleted 9 accounts and kept the 5 ENS-named agents so the directory keeps resolving.
 
-| transaction | HBAR each | testnet full (count) | mainnet lite (count) |
+`evidence/probe-testnet.txt` is the earlier single-escrow probe: a 2-of-3 KeyList escrow whose `waitForExpiry` exit did
+not run early, then ran 89 ms after expiry with no traffic.
+
+### What a run costs (measured)
+
+Fees from the mirror node's `charged_tx_fee`, per type, for the testnet run above (`src/costs.ts`,
+`evidence/costs-testnet.md`, $0.04462/HBAR). Failed transactions are charged too and are included.
+
+| transaction | count | HBAR | HBAR each |
 |---|---:|---:|---:|
-| account create (agents, lenders, borrowers) | ~1.1 | 11 | 5 |
-| escrow create (KeyList, initial balance) | **2.007** | 3 | 1 |
-| topic create (audit + HCS-11 profile) | ~0.22 | 12 | 8 |
-| HCS message (decisions, votes, profile chunks) | ~0.02 | ~27 | ~12 |
-| test-USDC token create | ~22.3 | 1 | 0 (Circle USDC) |
-| token associate | ~1.12 | 6 | 1 |
-| allowance approve | ~1.12 | 2 | 1 |
-| schedule create (safety exit) | **0.2297** | 3 | 1 |
-| transfers (open, repay, liquidate, sweep) | ~0.05 | ~20 | ~6 |
-| scheduled exit (paid by the escrow) | **0.00223** | 3 | 1 |
-| account update (stake, memo) | ~0.005 | 11 | 4 |
-| account delete | **0.1137** | 9 | 2 |
-| **fees, total** | | **~56 HBAR (~$2.50)** | **~12.5 HBAR (~$0.56)** |
+| account create (agents, lenders, borrowers, KeyList escrows) | 14 | 18.3855 | 1.313 |
+| token associate | 6 | 6.7374 | 1.1229 |
+| topic create (audit + HCS-11 profile, submit key) | 12 | 5.4061 | 0.4505 |
+| allowance approve | 2 | 2.2458 | 1.1229 |
+| account delete (sweep) | 9 | 1.0355 | 0.1150 |
+| schedule create (safety exit) | 3 | 0.6926 | 0.2309 |
+| transfers (open, repay, liquidate, sweep) | 20 | 0.4617 | 0.0231 |
+| HCS message (decisions, votes, profile chunks) | 27 | 0.2986 | 0.0111 |
+| account update (stake, memo) | 11 | 0.0789 | 0.0072 |
+| scheduled exit (paid by the escrow) | 1 | 0.0022 | 0.0022 |
+| **total** | **105** | **35.3443 (~$1.58)** | |
 
-Up front the testnet run also needs the collateral (3 borrowers, 40 HBAR each) and the agents' working balances; the
-preflight asks for ~182 HBAR liquid and refuses to start with less. Everything except the fees comes back in the sweep.
-Mainnet lite: ~25 HBAR peak (5 HBAR collateral of the operator's own, returned by the exit), ~12.5 HBAR spent, and
-≥ 0.3 Circle USDC on an operator that is associated with `0.0.456858`.
+Not in that total: the test-USDC token create, **22.105 HBAR**, measured in an earlier aborted attempt whose token this
+run reused (`USDC_TOKEN_ID`). A first run from scratch is therefore ~57.5 HBAR in fees. Up front the run also needs the
+collateral (3 borrowers, 40 HBAR each) and the agents' working balances; the preflight checks the operator's balance
+and refuses to start with less. Everything except the fees comes back in the sweep (operator: 260.93 → 224.48 HBAR).
+
+Mainnet lite (one lender, one loan, Circle USDC) is an estimate from these per-type fees, not a measured run: 6 account
+creates, 8 topics, ~12 HCS messages, 1 associate, 1 approve, 1 schedule, ~6 transfers, 4 updates, 2 deletes ≈
+**14.5 HBAR (~$0.65)**, ~25 HBAR peak (5 HBAR collateral of the operator's own, returned by the exit), and ≥ 0.3 Circle
+USDC on an operator that is associated with `0.0.456858`.
 
 Earlier spike results this design relies on:
 - The spender of an allowance must be the transaction payer; with a third-party payer the transfer fails with
@@ -257,8 +283,10 @@ Earlier spike results this design relies on:
   rule could pass this test. The committee is not deterministic; gpt-5.4 held the wick 5 of 5 times in sampling, an earlier model
   (Groq gpt-oss-120b) 6 of 7. When every oracle holds, the pruning rule falls back to the lowest confidence, which is a
   weaker signal than a wrong vote.
-- **Price shocks are scripted** on local and testnet (the crash level is scaled to the loan's terms); the lender agent's
-  market data is a dated CoinGecko snapshot (`fixtures/hbar-30d.json`) or live CoinGecko with `PRICE_SOURCE=coingecko`.
+- **The wick and the crash are injected shocks** on local and testnet (the crash level is scaled to the loan's terms) and
+  are labelled as such in the log, on HCS and on the site. On testnet the committee also takes one round on live HBAR
+  prices from five venues (CoinGecko); real HBAR did not wick or crash during the run, so that round is a hold. Locally
+  the market data is a dated CoinGecko snapshot (`fixtures/hbar-30d.json`).
 - **Demo clock:** on local and testnet the exit fires minutes after opening (`DEMO_EXIT_SECONDS`, default 150 s local,
   300 s testnet) instead of at maturity + 1 day. Terms above 60 days are still refused.
 - **Staking:** each escrow is proxy-staked to its borrower (`stakedAccountId`), and the borrower stakes to node 0. The run
