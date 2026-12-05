@@ -3,7 +3,7 @@
 //   Loan 2: atomic open, atomic repay.
 //   Loan 3: atomic open, the agents go offline, the borrower pays lenders directly, the safety exit returns the collateral at expiry.
 import { writeFileSync } from "node:fs";
-import { AccountAllowanceApproveTransaction, AccountId, AccountInfoQuery, Hbar, TokenAssociateTransaction, TokenCreateTransaction,
+import { AccountAllowanceApproveTransaction, AccountId, AccountInfoQuery, AccountUpdateTransaction, Hbar, TokenAssociateTransaction, TokenCreateTransaction,
   TokenId, TransactionId, TransferTransaction } from "@hashgraph/sdk";
 import { client, exec, hbarOf, log, network, newAccount, Party, tokenOf, usdcFromEnv } from "../src/hedera.ts";
 import { createEscrow, createExit, EXIT_FEE_RESERVE, liquidateTransfer, Leg, openLoan, repayLoan, scheduledOutcome,
@@ -34,6 +34,8 @@ const liquidator = await newAccount("liquidator agent", 20);
 const mm = await newAccount("stub DEX market maker", 100);
 const lenders = [await newAccount("lender L1", 10), await newAccount("lender L2", 10), await newAccount("lender L3", 10)];
 const borrowers = [await newAccount("borrower B1", 5100), await newAccount("borrower B2", 5100), await newAccount("borrower B3", 5100)];
+for (const b of borrowers) // borrowers stake to node 0; each escrow proxy-stakes to its borrower
+  await exec(`${b.id} stakes to node 0`, new AccountUpdateTransaction().setAccountId(b.id).setStakedNodeId(0).setTransactionId(TransactionId.generate(b.id)), [b.key]);
 
 const topics = {
   lender: await createTopic(lenderAgent, "keyring-credit lender agent"),
@@ -109,7 +111,8 @@ async function originate(label: string, borrower: Party, collateral: number, req
     `lenders paid pro-rata to allowance: ${legs.map((l) => `${l.lender}=${l.amount / U}`).join(", ")}`);
   book.spend(legs);
   const staking = (await new AccountInfoQuery().setAccountId(escrow).execute(client)).stakingInfo;
-  log(`  escrow ${escrow} staking: stakedAccountId=${staking?.stakedAccountId} pendingReward=${staking?.pendingReward}`);
+  const bStaking = (await new AccountInfoQuery().setAccountId(borrower.id).execute(client)).stakingInfo;
+  log(`  staking: escrow ${escrow} stakedAccountId=${staking?.stakedAccountId} | borrower stakedNodeId=${bStaking?.stakedNodeId} stakedToMe=${bStaking?.stakedToMe} pendingReward=${bStaking?.pendingReward}`);
   return { label, borrower, escrow, collateral, principal, debt: principal + interest, owed, terms: p.terms, market, exit, expirySec, exitAmount };
 }
 
@@ -220,9 +223,6 @@ const loan3 = await originate("loan-3", borrowers[2], 4000 * H, 60 * U, "Bridge 
 
 // The exits of loans 1 and 2 also come due, against empty escrows: harmless.
 while (Date.now() < Math.max(loan1.expirySec, loan2.expirySec) * 1000 + 8000) await new Promise((r) => setTimeout(r, 2000));
-// An expired schedule is processed with the next transaction the node handles; mainnet always has traffic, the idle local node may not.
-await exec("poke: one unrelated 1-tinybar transfer", new TransferTransaction().addHbarTransfer(client.operatorAccountId!, Hbar.fromTinybars(-1))
-  .addHbarTransfer(lenderAgent.id, Hbar.fromTinybars(1)));
 for (const [loan, bal] of [[loan1, loan1BorrowerHbar], [loan2, loan2BorrowerHbar]] as [Loan, number][]) {
   check(await scheduleGone(loan.exit.scheduleId) && (await hbarOf(loan.borrower.id)) === bal && (await hbarOf(loan.escrow)) === 0,
     `${loan.label} exit came due against the emptied escrow: schedule gone, borrower and escrow balances unchanged`);
