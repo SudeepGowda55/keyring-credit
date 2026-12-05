@@ -313,7 +313,7 @@ try {
     }
 
     const crash = await committeeRound(loan1, "crash", crashPrice);
-    check(crash.t.decision === "liquidate" && crash.gate, "committee voted 2-of-3 to liquidate on the real crash and the code gate agrees");
+    check(crash.t.decision === "liquidate" && crash.gate, "committee voted to liquidate on the injected crash and the code gate agrees");
     if (crash.t.decision === "liquidate" && crash.gate) {
       const plan = liquidationPlan({ debtUsdc: loan1.debt, escrowTinybar: crash.escrowBal, price: crash.med, bufferBps: KEEPER_BUFFER_BPS });
       const signerKeys = crash.ballots.filter((b) => crash.t.signers.includes(b.oracle)).map((b) => oracleParty.get(b.label)!.key);
