@@ -5,7 +5,9 @@
   "scripts": {
     "test": "node --import tsx --test test/*.test.ts",
     "typecheck": "tsc -p .",
-    "e2e": "tsx scripts/e2e.ts"
+    "e2e": "tsx scripts/e2e.ts",
+    "sweep": "tsx scripts/sweep.ts",
+    "ens:fork-check": "tsx scripts/ens-fork-check.ts"
   },
   "author": "",
   "license": "MIT",
