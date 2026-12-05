@@ -1,18 +1,13 @@
-// Liquidator agent: sells the seized HBAR and settles in one atomic transfer: lenders first, surplus to the borrower.
-import { AccountId, TokenId, TransactionId, TransferTransaction } from "@hashgraph/sdk";
-import { exec, Party } from "../hedera.ts";
-import { settle } from "../math.ts";
-import type { Dex } from "../market.ts";
+// Liquidation keeper: no DEX. It holds a USDC float, pays the lenders exactly what they are owed in the same atomic
+// transfer that hands it the seized HBAR (debt + a 3% buffer at the committee's price), and sells or holds that HBAR on its
+// own time. Lenders are made whole at liquidation, the borrower gets the unseized HBAR back in the same transfer, and
+// nobody is trusted between two transactions.
+import { TokenId } from "@hashgraph/sdk";
+import { tokenOf, Party } from "../hedera.ts";
 import type { Leg } from "../protocol.ts";
 
-export async function sellAndSettle(o: { dex: Dex; liquidator: Party; usdc: TokenId; seize: number; owed: Leg[]; borrower: AccountId }) {
-  const proceeds = await o.dex.sellHbar(o.liquidator, o.seize);
-  const { toLenders, toBorrower } = settle(proceeds, o.owed.map((l) => l.amount));
-  const tx = new TransferTransaction().setTransactionId(TransactionId.generate(o.liquidator.id)).setTransactionMemo("keyring-credit settle")
-    .addTokenTransfer(o.usdc, o.liquidator.id, -proceeds);
-  o.owed.forEach((l, i) => tx.addTokenTransfer(o.usdc, l.lender, toLenders[i]));
-  if (toBorrower > 0) tx.addTokenTransfer(o.usdc, o.borrower, toBorrower);
-  const r = await exec("SETTLE (USDC to lenders, surplus to borrower)", tx, [o.liquidator.key]);
-  if (!r.ok) throw new Error(`settlement failed: ${r.status}`);
-  return { proceeds, toLenders, toBorrower };
+export const KEEPER_BUFFER_BPS = 300;
+export async function keeperCanCover(keeper: Party, usdc: TokenId, owed: Leg[]) {
+  const need = owed.reduce((s, l) => s + l.amount, 0);
+  return { need, have: await tokenOf(usdc, keeper.id) };
 }

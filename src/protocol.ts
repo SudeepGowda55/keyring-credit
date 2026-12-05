@@ -1,35 +1,40 @@
-// The whole "protocol": an escrow account keyed 2-of-3, and four native transactions. No contract, no pool.
+// The whole "protocol": an escrow account keyed 2-of-3, and a handful of native transactions. No contract, no pool.
+// Who the lender agent and the committee are (keys, accounts, threshold) comes from the ENS directory, never from code.
 import { AccountCreateTransaction, AccountId, AccountInfoQuery, Hbar, Key, KeyList, PrivateKey, PublicKey, ScheduleCreateTransaction,
   ScheduleInfoQuery, Timestamp, TokenId, TransactionId, TransactionRecordQuery, TransferTransaction } from "@hashgraph/sdk";
-import { client, exec, log, Party } from "./hedera.ts";
+import { client, exec, log, mirror, mirrorBase, mirrorTx, Party } from "./hedera.ts";
+import type { Directory } from "./ens.ts";
 
 // The escrow pays the exit's own fee at execution, so the exit cannot be for the full balance (probe: full-balance exit fails).
 export const EXIT_FEE_RESERVE = Number(process.env.EXIT_FEE_RESERVE_TINYBAR ?? 5_000_000); // 0.05 HBAR
+// The guardian refuses to open if the exit is due sooner than this (it would fire against an empty escrow).
+export const MIN_EXIT_LEAD_SECONDS = 60;
 
-export type Agents = { lender: Party; oracles: Party[] };
 export type Leg = { lender: AccountId; amount: number };
 
-// borrower, lender agent, and the oracle committee (itself 2-of-3): any two of the three top-level keys can move funds.
-export const escrowKey = (borrower: PublicKey, lender: PublicKey, oracles: PublicKey[]) =>
-  new KeyList([borrower, lender, new KeyList(oracles, 2)], 2);
+// borrower, lender agent, and the oracle committee (itself k-of-n, both from ENS): any two of the three top-level keys can move funds.
+export const escrowKey = (borrower: PublicKey, lender: PublicKey, oracles: PublicKey[], threshold: number) =>
+  new KeyList([borrower, lender, new KeyList(oracles, threshold)], 2);
+export const keyFromDirectory = (borrower: PublicKey, dir: Directory) =>
+  escrowKey(borrower, PublicKey.fromString(dir.lender.publicKey), dir.committee.members.map((m) => PublicKey.fromString(m.publicKey)), dir.committee.threshold);
 
-export async function createEscrow(borrower: Party, a: Agents) {
-  const r = await exec("create escrow (2-of-3: borrower, lender agent, oracle committee 2-of-3)", new AccountCreateTransaction()
-    .setKeyWithoutAlias(escrowKey(borrower.key.publicKey, a.lender.key.publicKey, a.oracles.map((o) => o.key.publicKey)))
-    .setInitialBalance(new Hbar(0)).setStakedAccountId(borrower.id) // collateral keeps staking; rewards (if any) follow the borrower
-    .setAccountMemo("keyring-credit escrow").setTransactionId(TransactionId.generate(a.lender.id)), [a.lender.key]);
+export async function createEscrow(borrower: Party, dir: Directory, payer: Party) {
+  const r = await exec(`create escrow (2-of-3: borrower, ${dir.lender.name}, committee ${dir.committee.threshold}-of-${dir.committee.members.length} from ENS)`,
+    new AccountCreateTransaction().setKeyWithoutAlias(keyFromDirectory(borrower.key.publicKey, dir))
+      .setInitialBalance(new Hbar(0)).setStakedAccountId(borrower.id) // collateral keeps staking; rewards (if any) follow the borrower
+      .setAccountMemo("keyring-credit escrow").setTransactionId(TransactionId.generate(payer.id)), [payer.key]);
   if (!r.ok) throw new Error(`escrow creation failed: ${r.status}`);
   return r.receipt!.accountId!;
 }
 
 // Borrower's safety exit: waits for expiry, no admin key (immutable), paid by the escrow itself.
-// Lender agent + two oracles sign now, so it is complete but can only run at expiry.
-export async function createExit(escrow: AccountId, borrower: AccountId, amount: number, expirySec: number, a: Agents) {
+// The lender agent + enough committee members sign now, so it is complete but can only run at expiry.
+export async function createExit(escrow: AccountId, borrower: AccountId, amount: number, expirySec: number, lender: Party, committeeSigners: Party[]) {
   const inner = new TransferTransaction().addHbarTransfer(escrow, Hbar.fromTinybars(-amount)).addHbarTransfer(borrower, Hbar.fromTinybars(amount));
   const r = await exec(`schedule safety exit ${amount / 1e8} HBAR at ${new Date(expirySec * 1000).toISOString()}`, new ScheduleCreateTransaction()
     .setScheduledTransaction(inner).setWaitForExpiry(true).setExpirationTime(new Timestamp(expirySec, 0)).setPayerAccountId(escrow)
-    .setScheduleMemo("keyring-credit safety exit").setTransactionId(TransactionId.generate(a.lender.id)),
-    [a.lender.key, a.oracles[0].key, a.oracles[1].key]);
+    .setScheduleMemo("keyring-credit safety exit").setTransactionId(TransactionId.generate(lender.id)),
+    [lender.key, ...committeeSigners.map((o) => o.key)]);
   if (!r.ok) throw new Error(`exit schedule failed: ${r.status}`);
   log(`  exit schedule ${r.receipt!.scheduleId} (scheduled tx ${r.receipt!.scheduledTransactionId})`);
   return { scheduleId: r.receipt!.scheduleId!, scheduledTxId: r.receipt!.scheduledTransactionId! };
@@ -39,17 +44,20 @@ const fingerprint = (k: Key | null): string =>
   k instanceof KeyList ? `${k.threshold ?? k.toArray().length}of[${k.toArray().map(fingerprint).join(",")}]`
   : k instanceof PublicKey ? k.toStringRaw() : String(k);
 
-// Borrower guardian: before signing the open, check on-chain that the escrow key and the exit are exactly what was promised.
-export async function verifyBeforeOpen(o: { escrow: AccountId; borrower: Party; lender: PublicKey; oracles: PublicKey[];
+// Borrower guardian: resolves the ENS directory itself and, before signing the open, checks on-chain that the escrow key
+// is exactly the one ENS publishes and that the exit is exactly what was promised.
+export async function verifyBeforeOpen(o: { escrow: AccountId; borrower: Party; dir: Directory;
   scheduleId: Parameters<ScheduleInfoQuery["setScheduleId"]>[0]; amount: number; expirySec: number }) {
   const problems: string[] = [];
   const acct = await new AccountInfoQuery().setAccountId(o.escrow).execute(client);
-  if (fingerprint(acct.key) !== fingerprint(escrowKey(o.borrower.key.publicKey, o.lender, o.oracles))) problems.push("escrow key is not the promised 2-of-3");
+  if (fingerprint(acct.key) !== fingerprint(keyFromDirectory(o.borrower.key.publicKey, o.dir))) problems.push(`escrow key is not the key ENS publishes for ${o.dir.parent}`);
   const s = await new ScheduleInfoQuery().setScheduleId(o.scheduleId).execute(client);
   if (s.adminKey) problems.push("exit has an admin key (could be deleted)");
   if (!s.waitForExpiry) problems.push("exit does not wait for expiry");
+  if (s.executed || s.deleted) problems.push("exit already executed or deleted");
   if (s.payerAccountId?.toString() !== o.escrow.toString()) problems.push("exit is not paid by the escrow");
   if (s.expirationTime?.seconds.toNumber() !== o.expirySec) problems.push("exit expiry differs");
+  if (o.expirySec - Date.now() / 1000 < MIN_EXIT_LEAD_SECONDS) problems.push("exit is due too soon");
   const body = s.schedulableTransactionBody?.cryptoTransfer;
   const moves = (body?.transfers?.accountAmounts ?? []).map((x) => `${x.accountID?.accountNum}:${x.amount}`).sort().join(" ");
   const want = [`${o.escrow.num}:${-o.amount}`, `${o.borrower.id.num}:${o.amount}`].sort().join(" ");
@@ -59,12 +67,12 @@ export async function verifyBeforeOpen(o: { escrow: AccountId; borrower: Party; 
 
 // Open: ONE atomic transfer. Borrower HBAR -> escrow, and each lender's USDC -> borrower through its allowance.
 // The lender agent is the spender, so it must be the payer (a third-party payer gets SPENDER_DOES_NOT_HAVE_ALLOWANCE).
-export function openLoan(o: { usdc: TokenId; escrow: AccountId; borrower: Party; collateral: number; legs: Leg[]; a: Agents }) {
-  const tx = new TransferTransaction().setTransactionId(TransactionId.generate(o.a.lender.id)).setTransactionMemo("keyring-credit open")
+export function openLoan(o: { usdc: TokenId; escrow: AccountId; borrower: Party; collateral: number; legs: Leg[]; lender: Party }) {
+  const tx = new TransferTransaction().setTransactionId(TransactionId.generate(o.lender.id)).setTransactionMemo("keyring-credit open")
     .addHbarTransfer(o.borrower.id, Hbar.fromTinybars(-o.collateral)).addHbarTransfer(o.escrow, Hbar.fromTinybars(o.collateral));
   for (const l of o.legs) tx.addApprovedTokenTransfer(o.usdc, l.lender, -l.amount);
   tx.addTokenTransfer(o.usdc, o.borrower.id, o.legs.reduce((s, l) => s + l.amount, 0));
-  return exec("OPEN (atomic: collateral in + approved USDC out)", tx, [o.a.lender.key, o.borrower.key]);
+  return exec("OPEN (atomic: collateral in + approved USDC out)", tx, [o.lender.key, o.borrower.key]);
 }
 
 // Repay: ONE atomic transfer. Borrower USDC -> lenders, whole escrow balance -> borrower. Borrower + lender agent = 2 of 3.
@@ -76,25 +84,37 @@ export function repayLoan(o: { usdc: TokenId; escrow: AccountId; escrowBalance: 
   return exec("REPAY (atomic: USDC to lenders + collateral home)", tx, [o.borrower.key, o.lender.key]);
 }
 
-// Liquidation: lender agent + the oracles that voted to liquidate (committee 2-of-3) = 2 of 3.
-// The unseized remainder goes back to the borrower in the same transfer, so nothing is left stranded.
-export function liquidateTransfer(o: { escrow: AccountId; liquidator: AccountId; borrower: AccountId; seize: number; toBorrower: number;
-  lender: Party; oracleKeys: PrivateKey[] }) {
+// Liquidation, ONE atomic transfer with no DEX: the keeper pays the lenders what they are owed from its own USDC float and
+// takes just enough HBAR (debt + buffer at the committee's price); the rest goes straight back to the borrower.
+// Signed by the lender agent + the oracles that voted liquidate (committee k-of-n) = 2 of 3, plus the keeper for its USDC.
+export function liquidateTransfer(o: { escrow: AccountId; borrower: AccountId; seize: number; toBorrower: number; lender: Party;
+  oracleKeys: PrivateKey[]; keeper: Party; usdc: TokenId; owed: Leg[] }) {
   const tx = new TransferTransaction().setTransactionId(TransactionId.generate(o.lender.id)).setTransactionMemo("keyring-credit liquidate")
-    .addHbarTransfer(o.escrow, Hbar.fromTinybars(-(o.seize + o.toBorrower))).addHbarTransfer(o.liquidator, Hbar.fromTinybars(o.seize));
+    .addHbarTransfer(o.escrow, Hbar.fromTinybars(-(o.seize + o.toBorrower))).addHbarTransfer(o.keeper.id, Hbar.fromTinybars(o.seize));
   if (o.toBorrower > 0) tx.addHbarTransfer(o.borrower, Hbar.fromTinybars(o.toBorrower));
-  return exec("LIQUIDATE (escrow -> liquidator, remainder -> borrower)", tx, [o.lender.key, ...o.oracleKeys]);
+  tx.addTokenTransfer(o.usdc, o.keeper.id, -o.owed.reduce((s, l) => s + l.amount, 0));
+  for (const l of o.owed) tx.addTokenTransfer(o.usdc, l.lender, l.amount);
+  return exec("LIQUIDATE (escrow HBAR -> keeper, keeper USDC -> lenders, remainder -> borrower)", tx, [o.lender.key, ...o.oracleKeys, o.keeper.key]);
 }
 
-// After expiry a schedule is gone (INVALID_SCHEDULE_ID), whether it succeeded or failed.
-export async function scheduleGone(id: Parameters<ScheduleInfoQuery["setScheduleId"]>[0]) {
-  try { await new ScheduleInfoQuery().setScheduleId(id).execute(client); return false; }
+// A schedule is done once it ran or expired: locally it disappears (INVALID_SCHEDULE_ID); elsewhere it may stay queryable as executed.
+export async function scheduleDone(id: Parameters<ScheduleInfoQuery["setScheduleId"]>[0]) {
+  try { const s = await new ScheduleInfoQuery().setScheduleId(id).execute(client); return !!(s.executed || s.deleted); }
   catch (e: any) { if (e.status?.toString() === "INVALID_SCHEDULE_ID") return true; throw e; }
 }
 
-// For a schedule that ran, the record (kept ~3 min on a node) is the evidence. A failed exit against an empty escrow
-// left no queryable record in our local runs, so for those the evidence is: schedule gone + borrower balance unchanged.
-export async function scheduledOutcome(scheduledTxId: TransactionId) {
+// How the exit ended. Testnet/mainnet: the mirror node's record of the scheduled transaction. Local (no mirror):
+// the node's record, kept ~3 min. A failed exit against an empty escrow left no queryable local record.
+export async function scheduledOutcome(scheduledTxId: TransactionId, scheduleId?: { toString(): string }) {
+  if (mirrorBase) {
+    for (let i = 0; i < 40; i++) {
+      const t = (await mirrorTx(scheduledTxId.toString(), true))[0];
+      if (t) return { status: String(t.result), consensus: new Date(Number(t.consensus_timestamp) * 1000).toISOString(), fee: Number(t.charged_tx_fee) };
+      if (scheduleId) { const s = await mirror<any>(`/api/v1/schedules/${scheduleId}`); if (s.body?.deleted) return { status: "DELETED", consensus: "", fee: 0 }; }
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+    return { status: "NOT_ON_MIRROR", consensus: "", fee: 0 };
+  }
   const rec = await new TransactionRecordQuery().setTransactionId(scheduledTxId).setValidateReceiptStatus(false).setMaxAttempts(8).execute(client);
-  return { status: rec.receipt.status.toString(), consensus: rec.consensusTimestamp.toDate().toISOString() };
+  return { status: rec.receipt.status.toString(), consensus: rec.consensusTimestamp.toDate().toISOString(), fee: rec.transactionFee.toTinybars().toNumber() };
 }

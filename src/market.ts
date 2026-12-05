@@ -1,8 +1,6 @@
-// Market inputs for the agents, scripted price shocks for the local demo, and the sale venue behind an interface.
+// Market inputs for the agents, and scripted price shocks for the local/testnet demo.
 import { readFileSync } from "node:fs";
-import { Hbar, TokenId, TransactionId, TransferTransaction } from "@hashgraph/sdk";
-import { exec, Party } from "./hedera.ts";
-import { realizedVol, valueUsdc } from "./math.ts";
+import { realizedVol } from "./math.ts";
 
 export type Market = { source: string; spot: number; change7dPct: number; change30dPct: number; vol30d: number; dailyCloses: number[] };
 const pct = (a: number, b: number) => Math.round(((b - a) / a) * 1000) / 10;
@@ -53,22 +51,4 @@ export function scriptedShock(kind: "wick" | "crash", spot: number, crash: numbe
     volume1hUsd: { saucerswap: 310_000, binance: 6_900_000, coinbase: 3_800_000 },
     volume24hVsAvg: 4.2,
     hourlyMedian: hours.map((h) => r6(spot + (crash - spot) * h)) };
-}
-
-// Where the liquidator sells seized HBAR. Mainnet target: SaucerSwap V2 WHBAR/USDC (not built yet).
-export interface Dex { sellHbar(seller: Party, tinybar: number): Promise<number> }
-
-// Local stand-in: a market-maker account swaps HBAR for test USDC at a set price minus slippage, atomically.
-export function stubDex(mm: Party, usdc: TokenId, price: number, slippageBps = 50): Dex {
-  return {
-    async sellHbar(seller, tinybar) {
-      const out = Math.floor((valueUsdc(tinybar, price) * (10_000 - slippageBps)) / 10_000);
-      const r = await exec(`stub DEX: sell ${tinybar / 1e8} HBAR @ ${price} -> ${out / 1e6} USDC`, new TransferTransaction()
-        .setTransactionId(TransactionId.generate(seller.id))
-        .addHbarTransfer(seller.id, Hbar.fromTinybars(-tinybar)).addHbarTransfer(mm.id, Hbar.fromTinybars(tinybar))
-        .addTokenTransfer(usdc, mm.id, -out).addTokenTransfer(usdc, seller.id, out), [seller.key, mm.key]);
-      if (!r.ok) throw new Error(`sale failed: ${r.status}`);
-      return out;
-    },
-  };
 }
