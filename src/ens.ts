@@ -1,13 +1,194 @@
-// ENS seam (later phase): each agent gets an ENS name whose text records point to its Hedera account and HCS topic,
-// so anyone can find the agents and check their audit trails. Nothing is registered here; the parent name comes from env.
-import { network } from "./hedera.ts";
+// ENS is where the agents ARE. The only configured value is the parent name (ENS_PARENT, e.g. keyringcredit.eth).
+// Who the lender agent is, which oracles sit on the committee, how many of them must sign, and the Hedera key and
+// account behind each one are read from ENSv2 on Sepolia at a pinned block. The escrow key a borrower signs into is
+// built from those records, lenders approve the account the lender agent's name points to, and the committee can be
+// re-seated by editing one record: the next loan's escrow key changes with no code change.
+import { createPublicClient, createWalletClient, encodeAbiParameters, encodeFunctionData, http, keccak256, labelhash, namehash,
+  stringToBytes, toHex, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { sepolia } from "viem/chains";
+import { packetToBytes } from "viem/ens";
+import { readFileSync } from "node:fs";
 
-export const ensName = (role: string) => (process.env.ENS_PARENT ? `${role}.${process.env.ENS_PARENT}` : null);
+const load = (n: string) => JSON.parse(readFileSync(new URL(`./ens-abi/${n}.json`, import.meta.url), "utf8")) as { address: Address; abi: any[] };
+const REG = load("ETHRegistrar"), ETHREG = load("ETHRegistry"), RES = load("PermissionedResolverImpl"), USER = load("UserRegistryImpl"),
+  FAC = load("VerifiableFactory"), USDC = load("MockUSDC");
+// ENSv2 Universal Resolver proxy on Sepolia (docs.ens.domains/learn/deployments); viem's sepolia chain uses the same one
+export const UNIVERSAL_RESOLVER: Address = "0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe";
 
-export const textRecords = (a: { role: string; account: string; topic: string; publicKey: string }) => ({
-  description: `keyring-credit ${a.role} agent`,
-  "hedera.network": network,
-  "hedera.account": a.account,
-  "hedera.topic": a.topic,
-  "hedera.publicKey": a.publicKey,
+const ALL_ROLES = BigInt("0x1111111111111111111111111111111111111111111111111111111111111111");
+export const ROLE_REGISTRAR = 1n << 0n; // UserRegistry: may register labels under the parent
+export const ROLE_SET_TEXT = 1n << 4n; // PermissionedResolver: may write text records
+
+export const KEY = {
+  network: "hedera.network",
+  account: "hedera.account",
+  publicKey: "hedera.publicKey", // DER hex of the agent's Hedera public key
+  topic: "hedera.topic", // HCS topic where the agent publishes every decision
+  members: "committee.members", // comma-separated labels of the oracles on the committee
+  threshold: "committee.threshold", // how many of them must sign
+  context: "agent-context", // ENSIP-26
+  web: "agent-endpoint[web]", // ENSIP-26
+} as const;
+
+export const ensRpc = () => process.env.ENS_RPC ?? "https://ethereum-sepolia-rpc.publicnode.com";
+export const ensParent = () => {
+  const p = process.env.ENS_PARENT;
+  if (!p) throw new Error("ENS_PARENT is not set: the agents are found by name, there is no other directory");
+  return p;
+};
+export const ensPublic = (rpc = ensRpc()) => createPublicClient({ chain: sepolia, transport: http(rpc) }) as PublicClient;
+const dns = (name: string) => toHex(packetToBytes(name));
+
+export type AgentCard = { name: string; account: string; publicKey: string; topic: string; network: string };
+export type Directory = { parent: string; block: string; lender: AgentCard; liquidator: AgentCard; committee: { threshold: number; members: AgentCard[] } };
+
+/** Reads the whole agent directory from ENS at one block. Throws if any record is missing or names another network. */
+export async function resolveDirectory(o: { parent?: string; network: string; pub?: PublicClient; block?: bigint }): Promise<Directory> {
+  const parent = o.parent ?? ensParent();
+  const pub = o.pub ?? ensPublic();
+  const blockNumber = o.block ?? (await pub.getBlockNumber({ cacheTime: 0 }));
+  const text = async (name: string, key: string) => {
+    for (let tries = 1; ; tries++) {
+      try {
+        const v = await pub.getEnsText({ name, key, blockNumber, universalResolverAddress: UNIVERSAL_RESOLVER });
+        if (!v) throw new Error(`ENS: ${name} has no "${key}" record`);
+        return v;
+      } catch (e) {
+        const msg = (e as Error).message;
+        if (msg.startsWith("ENS:") || tries >= 3) throw new Error(msg.startsWith("ENS:") ? msg : `ENS: cannot read "${key}" on ${name}: ${msg.split("\n")[0]}`);
+        await new Promise((r) => setTimeout(r, 1000 * tries)); // a flaky RPC, not a missing record
+      }
+    }
+  };
+  const card = async (label: string): Promise<AgentCard> => {
+    const name = `${label}.${parent}`;
+    const [account, publicKey, topic, network] = await Promise.all([text(name, KEY.account), text(name, KEY.publicKey), text(name, KEY.topic), text(name, KEY.network)]);
+    if (network !== o.network) throw new Error(`ENS: ${name} is an agent on ${network}, not ${o.network}`);
+    return { name, account, publicKey, topic, network };
+  };
+  const members = (await text(`committee.${parent}`, KEY.members)).split(",").map((s) => s.trim()).filter(Boolean);
+  const threshold = Number(await text(`committee.${parent}`, KEY.threshold));
+  if (!Number.isInteger(threshold) || threshold < 1 || threshold > members.length) throw new Error(`ENS: committee threshold ${threshold} does not fit ${members.length} members`);
+  const [lender, liquidator, ...committee] = await Promise.all([card("lender"), card("liquidator"), ...members.map(card)]);
+  return { parent, block: blockNumber.toString(), lender, liquidator, committee: { threshold, members: committee } };
+}
+
+/** Owner-side setup and edits. Idempotent: anything already in place is left alone. */
+export class EnsAdmin {
+  readonly me;
+  readonly pub: PublicClient;
+  readonly wal;
+  readonly local: boolean;
+  constructor(pk: Hex, readonly parent: string, rpc = ensRpc()) {
+    this.me = privateKeyToAccount(pk);
+    this.pub = ensPublic(rpc);
+    this.wal = createWalletClient({ chain: sepolia, transport: http(rpc), account: this.me });
+    this.local = /127\.0\.0\.1|localhost/.test(rpc);
+  }
+  get label() { return this.parent.replace(/\.eth$/, ""); }
+
+  async send(address: Address, abi: any[], functionName: string, args: unknown[], what = functionName) {
+    const { request, result } = await this.pub.simulateContract({ address, abi, functionName, args, account: this.me } as any);
+    const hash = await this.wal.writeContract(request as any);
+    const r = await this.pub.waitForTransactionReceipt({ hash });
+    if (r.status !== "success") throw new Error(`ENS ${what} reverted (${hash})`);
+    return { result, hash };
+  }
+
+  /** CREATE2 proxy through ENS's VerifiableFactory; returns the existing one if it is already deployed. */
+  private async proxy(impl: Address, salt: bigint, init: Hex) {
+    const data = encodeFunctionData({ abi: FAC.abi, functionName: "deployProxy", args: [impl, salt, init] });
+    const sim = await this.pub.call({ account: this.me, to: FAC.address, data }).catch(() => null);
+    if (!sim?.data) throw new Error("ENS: cannot predict proxy address");
+    const addr = ("0x" + sim.data.slice(-40)) as Address;
+    if (((await this.pub.getCode({ address: addr }))?.length ?? 0) > 2) return addr;
+    await this.send(FAC.address, FAC.abi, "deployProxy", [impl, salt, init]);
+    return addr;
+  }
+
+  /** A PermissionedResolver owned by us. `purpose` separates instances: rights granted on one never reach the other. */
+  resolver(purpose: string) {
+    const salt = BigInt(keccak256(encodeAbiParameters([{ type: "bytes32" }, { type: "address" }, { type: "string" }], [keccak256(stringToBytes("OwnedResolver")), this.me.address, purpose])));
+    return this.proxy(RES.address, salt, encodeFunctionData({ abi: RES.abi, functionName: "initialize", args: [[{ account: this.me.address, roleBitmap: ALL_ROLES }], []] }));
+  }
+
+  async ownsParent() {
+    const owner = (await this.pub.readContract({ address: ETHREG.address, abi: ETHREG.abi, functionName: "findOwner", args: [this.label] }).catch(() => zeroAddress)) as Address;
+    return owner.toLowerCase() === this.me.address.toLowerCase();
+  }
+
+  /** Registers the parent .eth name (commit, wait, reveal; ENSv2 bills in an ERC-20, mock USDC on Sepolia). */
+  async registerParent(resolver: Address, years = 1) {
+    if (await this.ownsParent()) return;
+    const ok = await this.pub.readContract({ address: REG.address, abi: REG.abi, functionName: "isAvailable", args: [this.label] });
+    if (!ok) throw new Error(`ENS: ${this.parent} is taken`);
+    const duration = BigInt(31536000 * years);
+    const [base, premium] = (await this.pub.readContract({ address: REG.address, abi: REG.abi, functionName: "getRegisterPrice", args: [this.label, duration, USDC.address] })) as [bigint, bigint];
+    const cost = base + premium;
+    const bal = (await this.pub.readContract({ address: USDC.address, abi: USDC.abi, functionName: "balanceOf", args: [this.me.address] })) as bigint;
+    if (bal < cost) await this.send(USDC.address, USDC.abi, "mint", [this.me.address, cost - bal], "mint mock USDC");
+    await this.send(USDC.address, USDC.abi, "approve", [REG.address, cost]);
+    const secret = keccak256(toHex(`${this.parent}:${this.me.address}:${Date.now()}`));
+    const ref = `0x${"00".repeat(32)}` as Hex;
+    const commitment = await this.pub.readContract({ address: REG.address, abi: REG.abi, functionName: "makeCommitment", args: [this.label, this.me.address, secret, zeroAddress, resolver, duration, ref] });
+    await this.send(REG.address, REG.abi, "commit", [commitment]);
+    const wait = Number(await this.pub.readContract({ address: REG.address, abi: REG.abi, functionName: "MIN_COMMITMENT_AGE" })) + 5;
+    if (this.local) {
+      await this.pub.request({ method: "evm_increaseTime" as any, params: [wait] as any });
+      await this.pub.request({ method: "evm_mine" as any, params: [] as any });
+    } else await new Promise((r) => setTimeout(r, (wait + 12) * 1000)); // one more block on a live chain
+    await this.send(REG.address, REG.abi, "register", [this.label, this.me.address, secret, zeroAddress, resolver, duration, USDC.address, ref]);
+  }
+
+  /** The parent's own subname registry (the agent fleet is a subtree we own). */
+  async subregistry() {
+    const cur = (await this.pub.readContract({ address: ETHREG.address, abi: ETHREG.abi, functionName: "getSubregistry", args: [this.label] })) as Address;
+    if (cur !== zeroAddress) return cur;
+    const salt = BigInt(keccak256(encodeAbiParameters([{ type: "bytes32" }, { type: "bytes32" }, { type: "uint256" }], [keccak256(stringToBytes("UserRegistry")), namehash(this.parent), 0n])));
+    const sub = await this.proxy(USER.address, salt, encodeFunctionData({ abi: USER.abi, functionName: "initialize", args: [[{ account: this.me.address, roleBitmap: ALL_ROLES }]] }));
+    const st = (await this.pub.readContract({ address: ETHREG.address, abi: ETHREG.abi, functionName: "getState", args: [BigInt(labelhash(this.label))] })) as { tokenId: bigint };
+    await this.send(ETHREG.address, ETHREG.abi, "setSubregistry", [st.tokenId, sub]);
+    return sub;
+  }
+
+  /** Registers `label.parent` in our subregistry pointing at `resolver` (skipped if it exists). */
+  async subname(sub: Address, label: string, resolver: Address) {
+    const owner = (await this.pub.readContract({ address: sub, abi: USER.abi, functionName: "findOwner", args: [label] }).catch(() => zeroAddress)) as Address;
+    if (owner !== zeroAddress) return;
+    const expiry = BigInt(Math.floor(Date.now() / 1000) + 365 * 86400);
+    await this.send(sub, USER.abi, "register", [label, this.me.address, zeroAddress, resolver, 0n, expiry], `register ${label}`);
+  }
+
+  /** Writes several text records on one name in a single transaction. */
+  setTexts(resolver: Address, name: string, records: Record<string, string>) {
+    const calls = Object.entries(records).map(([k, v]) => encodeFunctionData({ abi: RES.abi, functionName: "setText", args: [dns(name), k, v] }));
+    return this.send(resolver, RES.abi, "multicall", [calls], `records for ${name}`);
+  }
+
+  /** EAC: let `account` register names under the parent (the lender agent records each loan as a subname). */
+  grantRegistrar(sub: Address, account: Address) {
+    return this.send(sub, USER.abi, "grantRootRoles", [ROLE_REGISTRAR, account], "grant registrar");
+  }
+
+  /** EAC: let `account` write text records on every name served by `resolver` (use a resolver that holds only its names). */
+  grantText(resolver: Address, account: Address) {
+    return this.send(resolver, RES.abi, "grantRootRoles", [ROLE_SET_TEXT, account], "grant text");
+  }
+}
+
+export const agentRecords = (a: { role: string; account: string; topic: string; publicKey: string; network: string; context: string; web?: string }) => ({
+  [KEY.network]: a.network,
+  [KEY.account]: a.account,
+  [KEY.publicKey]: a.publicKey,
+  [KEY.topic]: a.topic,
+  [KEY.context]: a.context,
+  ...(a.web ? { [KEY.web]: a.web } : {}),
 });
+
+// kept for scripts/e2e.ts until it reads the directory from ENS
+export const ensName = (role: string) => (process.env.ENS_PARENT ? `${role}.${process.env.ENS_PARENT}` : null);
+export const textRecords = (a: { role: string; account: string; topic: string; publicKey: string }) =>
+  agentRecords({ ...a, network: process.env.HEDERA_NETWORK ?? "local", context: `keyring-credit ${a.role} agent` });
+
+export { dns as dnsEncode, RES as resolverAbi, USER as userRegistryAbi };
