@@ -66,8 +66,8 @@ account, every movement is a native transfer, and there is no contract code to e
 Full log: `evidence/e2e-local.txt` (38 passing assertions); HCS messages with sequence numbers and running hashes:
 `evidence/hcs-local.jsonl`; agent records for ENS: `evidence/agents-local.json`.
 
-Every line below is an assertion from one run (`LLM_OFFLINE=1 npm run e2e`, answers replayed from `llm-cache/`;
-the same answers were produced live on Groq `openai/gpt-oss-120b` in the previous run).
+Every line below is an assertion from one run (`LLM_OFFLINE=1 npm run e2e`, model answers replayed from `llm-cache/`;
+those answers were produced live by Groq `openai/gpt-oss-120b` with the same prompts).
 
 **Loan 1: priced by the agent, attacked by a wick, liquidated on a real crash**
 - Lender agent: `ltv 0.45, liqLtv 0.60, APR 25%, 30 days`; fixed rules would say `0.50 / 0.75 / 10% / 30`. Reasoning:
@@ -80,6 +80,9 @@ the same answers were produced live on Groq `openai/gpt-oss-120b` in the previou
   rule would liquidate. Committee: venue-watcher HOLD ("Coinbase deep market stays at LTV 0.455. Thin liquidity suggests
   price not realizable"), trend-reader LIQUIDATE, risk-officer HOLD → **hold**, escrow untouched, the dissent is on HCS.
 - **Crash** (all venues, twelve hours, 4.2x volume): 3 of 3 LIQUIDATE.
+- **How stable is that?** Re-asking the committee live, with no cache, 7 times on the same data: the wick was held in
+  6 of 7 rounds (venue-watcher held 7/7; trend-reader, which only sees the median series, usually voted liquidate) and the
+  crash was liquidated in 7 of 7. One round in seven would have liquidated on the wick.
 - Lender agent + ONE oracle signing the liquidation: `INVALID_SIGNATURE`.
 - Lender agent + committee: 3398.97 HBAR to the liquidator and the unseized 1601.03 HBAR to the borrower in the same
   transfer; escrow empty.
@@ -90,12 +93,13 @@ the same answers were produced live on Groq `openai/gpt-oss-120b` in the previou
 receive principal + interest pro-rata (24.230137 + 16.153425 + 40.383562 USDC), the full 5000 HBAR comes home, escrow empty.
 
 **Loan 3: the agents go offline.** The borrower repays the lenders directly with only their own key; with no agent online
-and no transaction sent, the safety exit ran at its expiry (`exit ran at 06:49:18.038Z, expiry 06:49:18.000Z`) and
+and no transaction sent, the safety exit ran at its expiry (`exit ran at 07:19:51.046Z, expiry 07:19:51.000Z`) and
 returned exactly 3999.95 HBAR (collateral less the 0.05 HBAR fee reserve).
 
 **Exits of loans 1 and 2** came due against emptied escrows: schedule gone, borrower and escrow balances unchanged.
 
-Each escrow reports `stakedAccountId = <borrower>`; the local node pays no staking rewards (`pendingReward = 0`).
+Each escrow reports `stakedAccountId = <borrower>` and the borrower's `stakedToMe` includes the collateral; the local node
+pays no staking rewards (`pendingReward = 0`). All three exits were processed at expiry with no other traffic on the node.
 
 Earlier spike results this design relies on:
 - The spender of an allowance must be the transaction payer; with a third-party payer the transfer fails with
@@ -105,7 +109,8 @@ Earlier spike results this design relies on:
 - Schedules can be at most ~62 days out (5,356,800 s); further gives `SCHEDULE_EXPIRATION_TIME_TOO_FAR_IN_FUTURE`.
 - One party alone cannot drain or re-key the escrow (`INVALID_SIGNATURE`). Lender agent + one oracle is also rejected.
 - An exit for the escrow's full balance fails (`INSUFFICIENT_ACCOUNT_BALANCE`) because the escrow pays the exit fee, so the
-  exit leaves a 0.05 HBAR reserve. An exit against an empty escrow fails with `INSUFFICIENT_PAYER_BALANCE`.
+  exit leaves a 0.05 HBAR reserve. In a probe, an exit against an empty escrow failed with `INSUFFICIENT_PAYER_BALANCE`
+  (in the e2e that record was not retrievable, so the e2e checks that the schedule is gone and no balance moved).
 
 ## Honest limits
 
@@ -121,13 +126,15 @@ Earlier spike results this design relies on:
 - **Fixed interest** for the whole term; no early-repay discount.
 - **The liquidator is trusted** to sell and settle between two transactions. Locally the sale is a stub market maker at the
   shock price minus 0.5%; the mainnet route (SaucerSwap V2 WHBAR/USDC) is not built yet.
+- **The wick is one scripted case.** A fixed volume-weighted-price rule would also hold on it. The claim is that the
+  committee weighs depth, volume, trade counts and time together without anyone writing that rule in advance, not that no
+  rule could pass this test. The committee is not deterministic (see the 6-of-7 result above).
 - **Price shocks are scripted** for the local demo (the crash level is scaled to the loan's terms); the lender agent's
   market data is a dated CoinGecko snapshot (`fixtures/hbar-30d.json`) or live CoinGecko with `PRICE_SOURCE=coingecko`.
 - **Demo clock:** locally the exit fires minutes after opening (`DEMO_EXIT_SECONDS`) instead of at maturity + 1 day.
-- **Staking:** the escrow is staked to the borrower's account (`stakedAccountId`). The local node pays no rewards, so whether
-  rewards actually reach the borrower is untested.
-- **Idle local node:** an expired schedule is processed with the next transaction the node handles. Mainnet always has
-  traffic; on the idle local node the e2e sends one unrelated 1-tinybar transfer after the last expiry.
+- **Staking:** each escrow is proxy-staked to its borrower (`stakedAccountId`), and the borrower stakes to node 0. The run
+  shows the collateral counted in the borrower's stake (`stakedToMe = 5000 ℏ`), but the local node pays no rewards
+  (`pendingReward = 0`), so whether rewards actually reach the borrower is untested.
 - **No mirror node locally**, so HCS messages are not read back; the run keeps each message's sequence number and running
   hash from its receipt in `runs/<time>/hcs.jsonl`.
 - **ENS** discovery is a seam only (`src/ens.ts`): the run writes each agent's would-be text records to `runs/<time>/agents.json`.
