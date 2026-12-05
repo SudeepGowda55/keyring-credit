@@ -59,7 +59,7 @@ const seed = profile.seedHbar;
 // operator-paid fees off-local: every account create (~1.2 HBAR incl. extras), the test-token create (~22.3), seeding and slack
 const creates = 1 + 3 + (profile.fullStory ? 2 : 0) + profile.lenders + nBorrowers; // agent, oracles, keeper + oracle-d, lenders, borrowers
 const operatorFees = network === "local" ? 5 : creates * 1.2 + (usdcFromEnv() ? 0 : 23) + 3;
-const hbarNeed = tiny(profile.lenderAgentHbar + 4 * profile.oracleHbar + seed * (profile.lenders + nBorrowers + (profile.fullStory ? 1 : 0))
+const hbarNeed = tiny(profile.lenderAgentHbar + 4 * profile.oracleHbar + (profile.fullStory ? 2 : 0) + seed * (profile.lenders + nBorrowers + (profile.fullStory ? 1 : 0))
   + Math.max(1, nBorrowers) * profile.collateralHbar + operatorFees);
 let usdc: TokenId | null = usdcFromEnv();
 {
@@ -89,7 +89,7 @@ try {
   const oracleParty = new Map<string, Party>(); // label -> the oracle's own process (holds its key)
   for (const c of committee0) oracleParty.set(c.label, await mk(`oracle ${c.label} ${c.persona}`, profile.oracleHbar, true));
   // lite (mainnet): no liquidation is possible in the run, so the lender agent also answers as the liquidator record
-  const keeper = profile.fullStory ? await mk("liquidator keeper", profile.oracleHbar, true) : lenderAgent;
+  const keeper = profile.fullStory ? await mk("liquidator keeper", profile.oracleHbar + 2, true) : lenderAgent; // + its USDC association (~1.1 HBAR)
   const lenders: Party[] = [];
   for (let i = 0; i < profile.lenders; i++) lenders.push(await mk(`lender L${i + 1}`, seed));
   const borrowers: Party[] = [];

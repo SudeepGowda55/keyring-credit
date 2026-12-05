@@ -61,10 +61,10 @@ else {
 }
 
 // 4. Budget: the smallest real loan; the e2e preflight re-checks and refuses to start a run it cannot finish
-const sizes = { COLLATERAL_HBAR: "5", LOAN_USDC: "0.1", LENDERS: "1", SEED_HBAR: "3", LENDER_AGENT_HBAR: "4", ORACLE_HBAR: "1.5", KEEPER_FLOAT: "0" };
+const sizes = { COLLATERAL_HBAR: "5", LOAN_USDC: "0.1", LENDERS: "1", SEED_HBAR: "3", LENDER_AGENT_HBAR: "5", ORACLE_HBAR: "1.5", KEEPER_FLOAT: "0" };
 console.log(`\n  One loan: ${sizes.COLLATERAL_HBAR} HBAR collateral (yours, returned by the safety exit), ${sizes.LOAN_USDC} test USDC, one lender.`);
-console.log(`  Needs about 50 HBAR up front (the test-USDC token alone costs ~22 HBAR in fees); leftovers are swept back. ~0.01 Sepolia ETH.`);
-if (hbar < 50) fail(`Top up ${id} to at least 50 HBAR at https://portal.hedera.com/faucet and run again.`);
+console.log(`  Needs about 55 HBAR up front (the test-USDC token alone costs ~22 HBAR in fees); leftovers are swept back. ~0.01 Sepolia ETH.`);
+if (hbar < 55) fail(`Top up ${id} to at least 55 HBAR at https://portal.hedera.com/faucet and run again.`);
 if (eth < 0.01) fail(`Top up ${ensAddr} with ~0.02 Sepolia ETH and run again.`);
 if (!/^y/i.test(await ask("\nRun it now? [y/N] "))) fail("Nothing was spent.");
 rl.close();
