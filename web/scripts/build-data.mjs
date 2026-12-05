@@ -20,9 +20,9 @@ for (const raw of lines) {
     const s = raw.match(/^===== (loan-\d): borrower (\S+) asks ([\d.]+) USDC against ([\d.]+) HBAR/);
     if (s) { loan = { id: s[1], borrower: s[2], askUsdc: +s[3], collateralHbar: +s[4], events: [], shocks: [] }; loans.push(loan); shock = null; }
     // "--- loan-1 LIVE market data (<source>): venues {...}" or "--- loan-1 INJECTED SHOCK "wick" (scripted ...): venues {...}"
-    const k = raw.match(/^--- (loan-\d) (?:LIVE market data \((.*?)\)|INJECTED SHOCK "(\w+)" \(.*?\)|shock "(\w+)"(?: \(SCRIPTED\))?): venues (\{.*?\})\s+LTV@median=([\d.]+) liqLtv=([\d.]+)/);
+    const k = raw.match(/^--- (loan-\d) (?:LIVE market data \((.*?)\)|INJECTED SHOCK "(\w+)" \(.*?\)|shock "(\w+)"(?: \(SCRIPTED\))?): venues (\{.*?\})\s+LTV@median=([\d.]+)(?: LTV@volume-weighted=([\d.]+))? liqLtv=([\d.]+)/);
     if (k) { shock = { kind: k[3] ?? k[4] ?? "live", injected: !k[2], source: k[2] ?? "scripted scenario, not market data", venues: JSON.parse(k[5]),
-      ltvMedian: +k[6], liqLtv: +k[7], votes: [] }; loan.shocks.push(shock); }
+      ltvMedian: +k[6], ltvVwap: k[7] ? +k[7] : null, liqLtv: +k[8], votes: [] }; loan.shocks.push(shock); }
     continue;
   }
   const [, t, text] = m;
@@ -30,18 +30,23 @@ for (const raw of lines) {
   if (ap) approvals.push({ lender: ap[1], usdc: +ap[2] });
   if (!loan) continue;
   const tx = text.match(/^(.*?): (\w+)(?: \((?:local:|https:\/\/hashscan\.io\/\w+\/transaction\/)(\S+)\))?$/);
-  const vote = text.match(/^\s+(?:oracle-\w )?([\w-]+) \((cache|live)\): (HOLD|LIQUIDATE|ABSTAIN) conf=([\d.-]+) :: (.*)$/);
+  // "  oracle-a venue-watcher (HCS 0.0.x #7): HOLD conf=0.9 :: reason" (votes read back from each oracle's own topic)
+  const vote = text.match(/^\s+(oracle-\w) ([\w-]+) \(HCS (\S+?)(?: #(\d+))?\): (HOLD|LIQUIDATE|ABSTAIN) conf=([\d.-]+) :: (.*)$/);
   const terms = text.match(/^lender agent \((\w+)\) terms: (\{.*?\})\s+\| fixed rules would say: (\{.*\})$/);
-  const committee = text.match(/^\s+committee: (\w+) \(signers: (.*?)\); code gate \(median breach\) (\w+); fixed median rule would (\w+)/);
+  const committee = text.match(/^\s+committee: (\w+) \(signers: (.*?)\); code gate \(median breach\) (\w+); fixed median rule would (\w+)(?:, volume-weighted rule would (\w+))?/);
   if (terms) { loan.terms = JSON.parse(terms[2]); loan.fixed = JSON.parse(terms[3]); continue; }
-  if (vote && shock) { shock.votes.push({ oracle: vote[1], vote: vote[3].toLowerCase(), confidence: +vote[4], reason: vote[5] }); continue; }
-  if (committee && shock) { Object.assign(shock, { decision: committee[1], signers: committee[2].split(", "), codeGate: committee[3] === "true", fixedRule: committee[4] }); continue; }
+  if (vote && shock) { shock.votes.push({ label: vote[1], oracle: vote[2], topic: vote[3], seq: vote[4] ? +vote[4] : null, vote: vote[5].toLowerCase(), confidence: +vote[6], reason: vote[7] }); continue; }
+  if (committee && shock) { Object.assign(shock, { decision: committee[1], signers: committee[2].split(", "), codeGate: committee[3] === "true", fixedRule: committee[4], vwapRule: committee[5] ?? null }); continue; }
   if (/^\s+reasoning:/.test(text)) continue; // full reasoning comes from the HCS message
   if (/^\s+ok:/.test(text)) { loan.events.push({ t, kind: "assert", text: text.replace(/^\s+ok:\s*/, "") }); continue; }
   if (/^HCS /.test(text)) { loan.events.push({ t, kind: "hcs", text: text.replace(/: SUCCESS.*/, "") }); continue; }
   if (/^\s+/.test(text)) { loan.events.push({ t, kind: "note", text: text.trim() }); continue; }
   if (tx) { loan.events.push({ t, kind: tx[2] === "SUCCESS" ? "tx" : "rejected", text: tx[1], status: tx[2], txId: tx[3] ?? null }); continue; }
 }
+// ERC-8004 ids each agent registered under ("  ERC-8004 oracle-a.<parent>: agent 356 owned by 0.0.x ...")
+const erc = Object.fromEntries(lines.map((l) => l.match(/ERC-8004 (\S+): agent (\d+) owned by/)).filter(Boolean).map((m) => [m[1], m[2]]));
+for (const a of agents) if (erc[a.ens] && !a.records["erc8004.agentId"]) a.records["erc8004.agentId"] = erc[a.ens];
+const processes = lines.filter((l) => /runs as process \d+ with only its own key/.test(l)).length;
 for (const l of loans) l.reasoning = hcs.find((h) => h.message.type === "terms" && h.message.loan === l.id)?.message.reasoning ?? "";
 loans[0].note = injection;
 const tail = lines.filter((l) => /exit came due|ALL ASSERTIONS/.test(l)).map((l) => l.replace(/^\d\d:\d\d:\d\d\s+(ok:\s*)?/, ""));
@@ -53,7 +58,7 @@ const out = {
   model: lines[0].match(/model=(\S+)/)[1],
   assertions: lines.filter((l) => /\s+ok:/.test(l)).length,
   passed: lines.some((l) => /ALL ASSERTIONS PASSED/.test(l)),
-  approvals, loans, tail, hcs, agents,
+  approvals, loans, tail, hcs, agents, processes,
 };
 writeFileSync(new URL("../src/data/run.json", import.meta.url), JSON.stringify(out, null, 1));
 console.log(`loans=${loans.length} events=${loans.map((l) => l.events.length)} shocks=${loans[0].shocks.map((s) => `${s.kind}:${s.decision}`)} hcs=${hcs.length} asserts=${out.assertions}`);

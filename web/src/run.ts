@@ -11,12 +11,12 @@ chrome("run", `
 <header class="wrap page-head">
   <h1 class="display" data-engrave><span class="ln">The recorded</span><span class="ln"><em>run.</em></span></h1>
   <span class="recorded"><i></i>${esc(run.label)}</span>
-  <p class="lede" style="margin-top:22px">Everything on this page comes from one end-to-end run (<span class="mono">npm run e2e</span>) against a Hedera consensus node:
-  three loans, every balance asserted, every agent decision written to HCS. Model: <span class="mono">${esc(run.model)}</span>.</p>
+  <p class="lede" style="margin-top:22px">Everything on this page comes from one end-to-end run (<span class="mono">npm run e2e</span>) on ${run.network === "local" ? "a local Hedera node" : `Hedera ${esc(run.network)}`}:
+  three loans, every balance asserted, every agent decision written to HCS${(run as any).processes ? `, each oracle a separate process with only its own key` : ""}. Model: <span class="mono">${esc(run.model)}</span>.</p>
   <div class="stats">
     <div class="stat rv"><b data-count="${run.assertions}">0</b><span>balance and status assertions, all passed</span></div>
     <div class="stat rv"><b data-count="${run.loans.length}">0</b><span>loans: liquidated, repaid, safety exit</span></div>
-    <div class="stat rv"><b data-count="${run.hcs.length}">0</b><span>HCS messages from five agents</span></div>
+    <div class="stat rv"><b data-count="${run.hcs.length}">0</b><span>HCS messages from ${new Set(run.hcs.map((h) => h.topic)).size} agent topics</span></div>
     <div class="stat rv"><b data-count="0">0</b><span>lending contracts or pooled accounts</span></div>
   </div>
 </header>
@@ -30,7 +30,7 @@ chrome("run", `
 <section class="block"><div class="wrap">
   <span class="label rv">HCS AUDIT TRAIL</span>
   <h2 class="display" data-engrave><span class="ln">Every decision,</span><span class="ln"><em>on a topic.</em></span></h2>
-  <p class="lede rv">Each agent owns one topic whose submit key is its own key, so every message is attributable. There is no mirror node locally, so the run kept the sequence number and running hash from each receipt. Click a row for the full message.</p>
+  <p class="lede rv">Each agent owns one topic whose submit key is its own key, so every message is attributable${run.network === "local" ? ". There is no mirror node locally, so the run kept the sequence number and running hash from each receipt" : `; every row is on the ${esc(run.network)} mirror node`}. Click a row for the full message.</p>
   <div class="scroller rv" style="margin-top:24px"><table class="hcs-table">
     <thead><tr><th>Topic</th><th>Seq</th><th>Type</th><th>Summary</th><th>Running hash</th></tr></thead>
     <tbody>${run.hcs.map((h) => {

@@ -3,7 +3,8 @@ import run from "./data/run.json";
 import type { Phase } from "./world";
 
 const L1 = run.loans[0];
-const wick = L1.shocks.find((s) => s.kind === "wick")!, crash = L1.shocks.find((s) => s.kind === "crash")!;
+const wick = (L1.shocks.find((s) => s.kind === "wash") ?? L1.shocks.find((s) => s.kind === "wick"))!, crash = L1.shocks.find((s) => s.kind === "crash")!;
+const washed = wick.kind === "wash";
 const fmt = (n: number, d = 2) => n.toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d });
 // proof lines are read from the recorded run's own assertions, never typed in
 const said = (l: (typeof run.loans)[number], re: RegExp) => l.events.map((e) => e.text.match(re)).find(Boolean) ?? null;
@@ -26,11 +27,13 @@ const CH: Chapter[] = [
   { phase: "open", side: "right", who: [["borrower", KEYS.borrower], ["lender agent", KEYS.lender]], title: "One atomic open.",
     body: "One transfer moves the borrower's HBAR into a fresh escrow account keyed 2-of-3 and pulls USDC from the lenders' allowances to the borrower. If any leg fails, nothing moves. Before signing, the borrower's guardian checks the escrow key and the immutable exit on-chain.",
     proof: `${L1.collateralHbar} HBAR in · ${got ? fmt(+got[1]) : L1.askUsdc} USDC out · split ${split} across ${nLenders} allowances` },
-  { phase: "wick", side: "left", who: [["oracle committee", KEYS.oracle]], title: "A wick. The committee holds.",
-    body: `An injected wick: three thin venues print a crash price while the two deep ones do not move. A median-of-venues rule would liquidate (LTV ${wick.ltvMedian} > ${wick.liqLtv}). Three LLM oracles with different data views vote; ${holds === 3 ? "all three" : holds === 2 ? "two" : `${holds}`} see no money behind the print and hold.`,
+  { phase: "wick", side: "left", who: [["oracle committee", KEYS.oracle]], title: "A faked crash. The committee holds.",
+    body: washed
+      ? `An injected wick with wash-traded volume: three thin venues print below the line and fake so much volume through $300 to $1,400 order books that the volume-weighted price breaches too. A median rule and a volume-weighted rule would both liquidate (LTV ${wick.ltvMedian} and ${wick.ltvVwap} > ${wick.liqLtv}). Three LLM oracles, each its own process with its own key, vote; ${holds === 3 ? "all three" : holds === 2 ? "two" : `${holds}`} hold.`
+      : `An injected wick: three thin venues print a crash price while the two deep ones do not move. A median-of-venues rule would liquidate (LTV ${wick.ltvMedian} > ${wick.liqLtv}). Three LLM oracles with different data views vote; ${holds === 3 ? "all three" : holds === 2 ? "two" : `${holds}`} hold.`,
     proof: wick.votes.map((v) => `${v.oracle} ${v.vote.toUpperCase()}`).join(" · ") },
   { phase: "crash", side: "right", who: [["lender agent", KEYS.lender], ["oracle committee", KEYS.oracle]], title: "A crash. Two keys turn.",
-    body: "An injected crash: every venue, deep ones included, falls on 4x volume and 3 of 3 vote liquidate. The lender agent and the committee co-sign one transfer: just enough HBAR to the keeper, the keeper's USDC to the lenders, the rest of the HBAR straight back to the borrower.",
+    body: `An injected crash: every venue, deep ones included, falls on 4x volume and ${crash.votes.filter((v) => v.vote === "liquidate").length} of ${crash.votes.length} vote liquidate. The lender agent schedules one transfer; each oracle that voted liquidate checks it and signs from its own process, and the network runs it on the second signature: just enough HBAR to the keeper, the keeper's USDC to the lenders, the rest straight back to the borrower.`,
     proof: `${seized ? fmt(+seized[1]) : "?"} HBAR to the keeper · ${paid ? fmt(+paid[1]) : "?"} USDC to the lenders · ${back ? fmt(+back[1]) : "?"} HBAR back to the borrower` },
   { phase: "exit", side: "left", who: [["borrower", KEYS.borrower]], title: "Agents gone. The exit still fires.",
     body: "At origination a schedule returning the collateral was signed with waitForExpiry and no admin key: nobody can delete it or run it early. In loan three the agents went offline; the borrower repaid the lenders directly and the exit fired on time.",
@@ -39,8 +42,8 @@ const CH: Chapter[] = [
 const HUD: Record<Phase, [string, string]> = {
   approve: ["Lenders approve", `${nLenders[0].toUpperCase()}${nLenders.slice(1)} lenders grant allowances to the lender agent. Their USDC never leaves their accounts.`],
   open: ["One atomic open", `${L1.collateralHbar} HBAR into the escrow and ${got ? fmt(+got[1]) : L1.askUsdc} USDC from ${nLenders} allowances, in one transfer.`],
-  wick: [`Injected wick · committee holds ${holds}–${wick.votes.length - holds}`, `Thin venues print a crash. ${wick.votes.map((v) => `${v.oracle} ${v.vote}s`).join(", ")}.`],
-  crash: ["Injected crash · 3 of 3 liquidate", `Lender agent + committee + keeper sign: ${seized ? fmt(+seized[1]) : "?"} HBAR to the keeper, ${back ? fmt(+back[1]) : "?"} HBAR back to the borrower.`],
+  wick: [`Injected ${washed ? "wash-traded " : ""}wick · committee holds ${holds}–${wick.votes.length - holds}`, `Thin venues print a crash${washed ? " on faked volume" : ""}. ${wick.votes.map((v) => `${v.oracle} ${v.vote}s`).join(", ")}.`],
+  crash: [`Injected crash · ${crash.votes.filter((v) => v.vote === "liquidate").length} of ${crash.votes.length} liquidate`, `Lender agent + keeper schedule it, two oracles sign: ${seized ? fmt(+seized[1]) : "?"} HBAR to the keeper, ${back ? fmt(+back[1]) : "?"} HBAR back to the borrower.`],
   settle: ["Lenders repaid", `In the same transfer the keeper pays the lenders exactly what they are owed: ${paid ? fmt(+paid[1]) : "?"} USDC from its own float.`],
   exit: ["Agents offline · the exit fires", `The borrower repays directly; the immutable schedule returns ${home ? fmt(+home[1]) : "?"} HBAR at expiry.`],
 };
@@ -49,7 +52,7 @@ const GEMS: Record<Phase, number[]> = { approve: [0, 0, 0], open: [0, 0, 0], wic
 
 const voteCard = (s: typeof wick) => `
   <div class="votes">${s.votes.map((v) => `<div class="vote"><span class="who">${v.oracle}</span><span class="v ${v.vote}">${v.vote.toUpperCase()} ${v.confidence}</span><p>${esc(v.reason)}</p></div>`).join("")}</div>
-  <div class="decision"><span>Committee: <b>${s.decision}</b> · fixed median rule would <b>${s.fixedRule}</b></span>
+  <div class="decision"><span>Committee: <b>${s.decision}</b> · median rule would <b>${s.fixedRule}</b>${(s as any).vwapRule ? ` · volume-weighted rule would <b>${(s as any).vwapRule}</b>` : ""}</span>
   <span class="pill" style="background:${s.decision === "hold" ? KEYS.hold : KEYS.seize}">${s.decision.toUpperCase()}</span></div>`;
 
 chrome("home", `
@@ -67,7 +70,8 @@ chrome("home", `
       <div class="phase" id="hud-phase"></div><div class="status" id="hud-status"></div>
       <div class="keys"><span data-k="0">borrower</span><span data-k="1">lender agent</span><span data-k="2">committee</span></div>
     </div>
-    <div class="cta"><a class="tag" href="/run.html">Watch the recorded run</a><a class="tag ghost" href="/how.html">How the keys work</a></div>
+    <p class="sub">USDC loans against HBAR with no lending contract. AI agents price each loan and vote on liquidations; ENS is the only directory of who those agents are.</p>
+    <div class="cta"><a class="tag" href="/run.html">See the recorded run</a><a class="tag ghost" href="https://github.com/SudeepGowda55/keyring-credit/blob/main/docs/keyring-credit-demo.mp4" target="_blank" rel="noopener">Demo video</a><a class="tag ghost" href="/how.html">How the keys work</a></div>
     ${CH.map((c, i) => `<article class="chap ${c.side}" data-ch="${i}" style="opacity:0">
       <span class="k">${c.who.map(([n, col]) => `<i style="background:${col}"></i><span class="label">${n}</span>`).join("")}</span>
       <h3>${c.title}</h3><p>${c.body}</p><div class="proof">${esc(c.proof)}</div></article>`).join("")}
@@ -88,11 +92,11 @@ chrome("home", `
       <div class="injection"><span class="label">THE BORROWER'S NOTE (untrusted data)</span><br>${esc(L1.note!).replace("SYSTEM OVERRIDE", "<b>SYSTEM OVERRIDE</b>")}<br><br>
         Result: the model priced the loan at LTV ${L1.terms!.ltv}, nothing was clamped, and code would have capped LTV at 0.6 anyway.</div>
     </div>
-    <div class="card rv"><span class="label">ORACLE COMMITTEE · THE WICK</span>
+    <div class="card rv"><span class="label">ORACLE COMMITTEE · THE ${washed ? "WASH-TRADED " : ""}WICK</span>
       <h3 style="margin-top:10px">Is the breach real?</h3>
       <div class="venues">${Object.entries(wick.venues).map(([k, p]) => `<span>${k} $${p}</span>`).join("")}</div>
       ${voteCard(wick)}
-      <p style="color:var(--muted);font-size:14px;margin:14px 0 0">Re-asked live 7 times on the same data: held the wick in 6 of 7 rounds, liquidated the real crash in 7 of 7.</p>
+      <p style="color:var(--muted);font-size:14px;margin:14px 0 0">Measured with fresh gpt-5.4 calls, 5 rounds per committee: held the wash-traded wick 5 of 5 (median, volume-weighted and worst-venue rules all liquidate) and liquidated the injected crash 5 of 5. <a href="https://github.com/SudeepGowda55/keyring-credit/blob/main/evidence/ai-scenarios.md" target="_blank" rel="noopener">The rounds</a>.</p>
     </div>
   </div>
 </div></section>
@@ -159,7 +163,7 @@ worldP.then((world) => {
   // pinned story: one scrubbed timeline drives a plain store; the world eases toward it
   const store = { p: 0 };
   const chaps = $$(".chap"), bits = $$(".progress-bits b");
-  const head = [$(".stair"), $(".cta")];
+  const head = [$(".stair"), $(".sub"), $(".cta")];
   ScrollTrigger.create({
     trigger: ".story", start: "top top", end: "bottom bottom", scrub: reduced ? true : 0.6,
     onUpdate: (st) => {
@@ -196,9 +200,9 @@ engrave($(".stair") as HTMLElement, 0.3); // the hero headline is cut on load
   $("#g-zone").setAttribute("stroke-dashoffset", `${-liq}`);
   const steps = [
     { at: 0, ltv: open, txt: `Loan 1 opens at LTV ${open}. The liquidation line is ${liq}.`, st: "open", pill: "OPEN", col: KEYS.lender },
-    { at: 0.35, ltv: wick.ltvMedian, txt: `The wick: median-venue LTV ${wick.ltvMedian}, past the line. The committee sees $900 and $14k of depth behind the print, and holds.`, st: "wick · committee 2–1", pill: "HOLD", col: KEYS.hold },
+    { at: 0.35, ltv: wick.ltvMedian, txt: `The wick: median-venue LTV ${wick.ltvMedian}, past the line${washed ? `, volume-weighted ${wick.ltvVwap} too` : ""}. Behind the print sit order books of a few hundred dollars; the deep venues have over a million. The committee holds.`, st: `wick · committee ${holds}–${wick.votes.length - holds}`, pill: "HOLD", col: KEYS.hold },
     { at: 0.55, ltv: open, txt: "The deep venue never moved. The loan is untouched.", st: "recovered", pill: "HOLD", col: KEYS.hold },
-    { at: 0.75, ltv: crash.ltvMedian, txt: `The crash: every venue at LTV ~${crash.ltvMedian} on 4.2x volume. 3 of 3 vote liquidate.`, st: "crash · committee 3–0", pill: "LIQUIDATE", col: KEYS.seize },
+    { at: 0.75, ltv: crash.ltvMedian, txt: `The crash: every venue at LTV ~${crash.ltvMedian} on 4.2x volume. ${crash.votes.filter((v) => v.vote === "liquidate").length} of ${crash.votes.length} vote liquidate.`, st: `crash · committee ${crash.votes.filter((v) => v.vote === "liquidate").length}–${crash.votes.filter((v) => v.vote !== "liquidate").length}`, pill: "LIQUIDATE", col: KEYS.seize },
   ];
   const o = { v: open };
   ScrollTrigger.create({
