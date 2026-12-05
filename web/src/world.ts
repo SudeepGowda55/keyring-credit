@@ -9,6 +9,11 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import run from "./data/run.json";
+
+const L1 = run.loans[0];
+const seizedHbar = +(L1.events.map((e) => e.text.match(/^keeper received ([\d.]+) HBAR/)).find(Boolean)?.[1] ?? 0);
+const SEIZED = seizedHbar / L1.collateralHbar || 0.5; // share of the collateral the keeper took in the recorded run
 
 export type Phase = "approve" | "open" | "wick" | "crash" | "settle" | "exit";
 type State = "start" | "open" | "seized" | "settled" | "exit";
@@ -220,7 +225,7 @@ export function createWorld(canvas: HTMLCanvasElement, labelRoot: HTMLElement) {
   function place(state: State, i: number): [THREE.Vector3, THREE.Color, number] {
     const isH = i < NH, s = seed[i * 4];
     if (isH) {
-      const seized = s < 0.58; // 2883.96 of 5000 HBAR were seized in the recorded run
+      const seized = s < SEIZED; // share of the collateral the keeper took in the recorded run
       if (state === "start" || state === "exit") return [pile(A.borrower, i, 0.75, 0.9), C.hbar, 0];
       if (state === "open") return [inEscrow(i), C.hbar, 1];
       if (state === "seized") return seized ? [pile(A.liquidator, i, 0.6, 0.8), C.hbar, 0] : [pile(A.borrower, i, 0.75, 0.6), C.hbar, 0];
@@ -258,7 +263,7 @@ export function createWorld(canvas: HTMLCanvasElement, labelRoot: HTMLElement) {
   }
 
   const labels = [
-    { at: A.borrower, html: `Borrower <i>· 5000 HBAR</i>` },
+    { at: A.borrower, html: `Borrower <i>· ${L1.collateralHbar} HBAR</i>` },
     { at: A.lenders[1], html: `Lenders <i>· allowances only</i>` },
     { at: A.liquidator, html: `Liquidator` },
     { at: new THREE.Vector3(0, 1.9, 0), html: `Escrow <i>· 2-of-3 account</i>` },
