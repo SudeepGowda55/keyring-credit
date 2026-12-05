@@ -26,7 +26,7 @@ body {
   color: var(--ink);
   font: 400 17px/1.6 var(--sans);
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
+  overflow-x: clip; /* clip, not hidden: with html clipped too, hidden would make body a scroll container and break the sticky story pin */
 }
 /* fixed light field: a soft cool sheen and a fine engraved line grid, painted once */
 body::before {
@@ -199,6 +199,7 @@ section.block { padding: 130px 0; position: relative; }
 .vote .v { font: 700 12px/1 var(--mono); padding: 6px 8px; border-radius: 6px; color: #fff; text-align: center; }
 .vote .v.hold { background: var(--hold); } .vote .v.liquidate { background: var(--seize); } .vote .v.abstain { background: var(--muted); }
 .vote p { margin: 0; color: var(--muted); }
+.vote .v.refused { line-height: 1.35; } .vote p .refused { font-size: 12px; color: var(--ink); }
 .decision { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 12px; font: 500 14px/1.4 var(--sans); }
 .pill { font: 700 12px/1 var(--mono); padding: 7px 10px; border-radius: 6px; color: #fff; }
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 40px; }

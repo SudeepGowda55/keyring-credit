@@ -6,3 +6,5 @@
 .ens-context summary { cursor: pointer; color: var(--muted); font: 500 12px/1.4 var(--mono); }
 .ens-context pre { margin: 8px 0 0; padding: 10px; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
   font: 400 12px/1.5 var(--mono); background: var(--panel); border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line); }
+/* label column: never split a label mid-word ("acco/unt") when the value column is long */
+.ens-agent .terms td:first-child { white-space: nowrap; overflow-wrap: normal; padding-right: 10px; font-size: 12px; }

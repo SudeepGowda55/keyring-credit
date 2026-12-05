@@ -86,7 +86,7 @@ function loanView(l: Loan) {
   const shocks = (l.shocks ?? []).map((s) => `
     <div class="card shock rv"><span class="label">${(s as any).doctored ? `DOCTORED "LIVE" SNAPSHOT · ${esc(String((s as any).source))}` : (s as any).injected === false ? `LIVE MARKET · ${esc(String((s as any).source))}` : `INJECTED SHOCK · ${s.kind.toUpperCase()} · scripted scenario`} · LTV at median ${s.ltvMedian} vs line ${s.liqLtv}</span>
       <div class="venues">${Object.entries(s.venues).map(([k, p]) => `<span>${k} $${p}</span>`).join("")}</div>
-      <div class="votes">${s.votes.map((v) => `<div class="vote"><span class="who">${v.oracle}</span><span class="v ${v.vote}">${v.vote.toUpperCase()} ${(v as any).refused ? `· REFUSED (${esc(String((v as any).refused))})` : v.confidence ?? ""}</span><p>${esc(v.reason)}</p></div>`).join("")}</div>
+      <div class="votes">${s.votes.map((v) => `<div class="vote"><span class="who">${v.oracle}</span><span class="v ${v.vote}${(v as any).refused ? " refused" : ""}">${v.vote.toUpperCase()}${(v as any).refused ? "<br>REFUSED" : ` ${v.confidence ?? ""}`}</span><p>${(v as any).refused ? `<b class="mono refused">refused: ${esc(String((v as any).refused))}</b> · ` : ""}${esc(v.reason)}</p></div>`).join("")}</div>
       <div class="decision"><span>Committee <b>${s.decision}</b> · signers ${(s.signers ?? []).join(", ")} · fixed median rule would <b>${s.fixedRule}</b></span>
       <span class="pill" style="background:${s.decision === "hold" ? KEYS.hold : KEYS.seize}">${s.decision.toUpperCase()}</span></div></div>`).join("");
   return `<div class="loan-grid">
