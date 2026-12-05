@@ -22,7 +22,7 @@ export const profile = {
   /** HBAR the lender agent starts with (it pays for escrows, exit schedules, opens and its HCS messages) */
   lenderAgentHbar: num("LENDER_AGENT_HBAR", { local: 60, testnet: 15, mainnet: 4 }), // a topic with a submit key costs ~0.44 HBAR, an escrow ~2
   /** HBAR each oracle and the keeper start with (topic creation and votes) */
-  oracleHbar: num("ORACLE_HBAR", { local: 20, testnet: 2, mainnet: 1.5 }), // audit topic + HCS-11 profile topic ~0.9 HBAR, rest swept back
+  oracleHbar: num("ORACLE_HBAR", { local: 20, testnet: 4, mainnet: 1.5 }), // audit topic + HCS-11 profile ~0.9 HBAR, ERC-8004 register ~1.3 (testnet), votes; rest swept back
   /** extra USDC float the liquidation keeper starts with, as a multiple of loan 1 */
   keeperFloat: num("KEEPER_FLOAT", { local: 2, testnet: 2, mainnet: 0 }),
   /** demo maturity: the safety exit fires this many seconds after opening instead of at term + 1 day (0 = real term) */

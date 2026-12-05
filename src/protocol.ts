@@ -92,15 +92,38 @@ export function repayLoan(o: { usdc: TokenId; escrow: AccountId; escrowBalance: 
 
 // Liquidation, ONE atomic transfer with no DEX: the keeper pays the lenders what they are owed from its own USDC float and
 // takes just enough HBAR (debt + buffer at the committee's price); the rest goes straight back to the borrower.
-// Signed by the lender agent + the oracles that voted liquidate (committee k-of-n) = 2 of 3, plus the keeper for its USDC.
-export function liquidateTransfer(o: { escrow: AccountId; borrower: AccountId; seize: number; toBorrower: number; lender: Party;
-  oracleKeys: PrivateKey[]; keeper: Party; usdc: TokenId; owed: Leg[] }) {
-  const tx = new TransferTransaction().setTransactionId(TransactionId.generate(o.lender.id)).setTransactionMemo("keyring-credit liquidate")
+// It is created as a SCHEDULE signed by the lender agent and the keeper; each oracle that voted liquidate adds its own signature
+// from its own process (ScheduleSign) after checking the transfer itself. The network runs it the moment the committee
+// threshold is reached (lender agent + committee k-of-n = 2 of the escrow's 3 keys), and not one signature earlier.
+export type LiquidationArgs = { escrow: AccountId; borrower: AccountId; seize: number; toBorrower: number; lender: Party; keeper: Party; usdc: TokenId; owed: Leg[] };
+export function liquidationBody(o: LiquidationArgs) {
+  const tx = new TransferTransaction().setTransactionMemo("keyring-credit liquidate")
     .addHbarTransfer(o.escrow, Hbar.fromTinybars(-(o.seize + o.toBorrower))).addHbarTransfer(o.keeper.id, Hbar.fromTinybars(o.seize));
   if (o.toBorrower > 0) tx.addHbarTransfer(o.borrower, Hbar.fromTinybars(o.toBorrower));
   tx.addTokenTransfer(o.usdc, o.keeper.id, -o.owed.reduce((s, l) => s + l.amount, 0));
   for (const l of o.owed) tx.addTokenTransfer(o.usdc, l.lender, l.amount);
-  return exec("LIQUIDATE (escrow HBAR -> keeper, keeper USDC -> lenders, remainder -> borrower)", tx, [o.lender.key, ...o.oracleKeys, o.keeper.key]);
+  return tx;
+}
+export async function scheduleLiquidation(o: LiquidationArgs) {
+  const r = await exec("schedule LIQUIDATION (escrow HBAR -> keeper, keeper USDC -> lenders, remainder -> borrower), signed by lender agent + keeper",
+    new ScheduleCreateTransaction().setScheduledTransaction(liquidationBody(o)).setPayerAccountId(o.lender.id).setScheduleMemo("keyring-credit liquidation")
+      .setTransactionId(TransactionId.generate(o.lender.id)), [o.lender.key, o.keeper.key]);
+  if (!r.ok) throw new Error(`liquidation schedule failed: ${r.status}`);
+  return { scheduleId: r.receipt!.scheduleId!, scheduledTxId: r.receipt!.scheduledTransactionId! };
+}
+
+/** Who has signed a schedule and when it ran: the mirror node off-local (free, with timestamps), the network locally. */
+export async function scheduleSignatures(id: { toString(): string }) {
+  if (mirrorBase) {
+    const s = (await mirror<any>(`/api/v1/schedules/${id}`)).body;
+    return { signers: (s?.signatures ?? []).map((x: any) => ({ raw: Buffer.from(x.public_key_prefix, "base64").toString("hex"), at: String(x.consensus_timestamp) })) as { raw: string; at: string }[],
+      executedAt: (s?.executed_timestamp as string | null) ?? null, deleted: !!s?.deleted };
+  }
+  try {
+    const s = await new ScheduleInfoQuery().setScheduleId(id.toString()).execute(client);
+    return { signers: (s.signers?.toArray() ?? []).filter((k): k is PublicKey => k instanceof PublicKey).map((k) => ({ raw: k.toStringRaw(), at: "" })),
+      executedAt: s.executed ? s.executed.toDate().toISOString() : null, deleted: !!s.deleted };
+  } catch (e: any) { if (e.status?.toString() === "INVALID_SCHEDULE_ID") return { signers: [], executedAt: "gone", deleted: false }; throw e; }
 }
 
 // A schedule is done once it ran or expired: locally it disappears (INVALID_SCHEDULE_ID); elsewhere it may stay queryable as executed.

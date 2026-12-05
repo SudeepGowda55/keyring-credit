@@ -8,8 +8,10 @@
     "e2e": "tsx scripts/e2e.ts",
     "sweep": "tsx scripts/sweep.ts",
     "ens:fork-check": "tsx scripts/ens-fork-check.ts",
-    "demo": "tsx scripts/demo.ts"
+    "demo": "tsx scripts/demo.ts",
+    "oracle": "tsx src/agents/oracle-node.ts"
   },
+  "engines": { "node": "^22.15 || >=23.8" },
   "author": "",
   "license": "MIT",
   "dependencies": {
