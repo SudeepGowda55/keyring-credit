@@ -1,0 +1,46 @@
+# What a run costs (measured)
+
+Moved here from the README. Numbers are from the testnet run of 5 Dec 2026, 19:05 UTC.
+
+Fees from the mirror node's `charged_tx_fee`, per type, for the transactions the run itself submitted in the testnet run
+above (`src/costs.ts`, `evidence/costs-testnet.md`, $0.04640/HBAR). Failed transactions are charged too and are included.
+
+| transaction | count | HBAR | HBAR each |
+|---|---:|---:|---:|
+| account create (agents, lenders, borrowers, KeyList escrows) | 14 | 17.6785 | 1.263 |
+| contract call (ERC-8004 register + setAgentURI, 6 agents) | 12 | 8.0414 | 0.670 |
+| token associate | 6 | 6.4783 | 1.0797 |
+| topic create (audit + HCS-11 profile, submit key) | 12 | 5.1982 | 0.4332 |
+| allowance approve | 2 | 2.1594 | 1.0797 |
+| schedule create (exits, liquidation) | 5 | 1.0905 | 0.2181 |
+| account delete (sweep) | 9 | 0.9957 | 0.1106 |
+| transfers (open, repay, sweep) | 18 | 0.3707 | 0.0206 |
+| HCS message (terms, requests, decisions, profile chunks) | 30 | 0.3154 | 0.0105 |
+| account update (stake, memo) | 11 | 0.0759 | 0.0069 |
+| scheduled exit (paid by the escrow) | 1 | 0.0022 | 0.0022 |
+| **total** | **120** | **42.4061 (~$1.97)** | |
+
+The oracle processes pay for their own votes and `ScheduleSign`s from their own accounts; those are not in the table.
+From the next run the same holds for the lender node (loan 4, its own process): its HCS decisions, the round, the
+liquidation schedule and the keeper's message are paid by the lender agent and the keeper there and are not in the table.
+Operator balance over the whole run: 240.65 → 196.60 HBAR (44.05), i.e. the table plus the oracles' transactions plus
+what stays in the kept agents. Not in the total either: the test-USDC token create, **22.105 HBAR**, from an earlier
+attempt whose token this run reused (`USDC_TOKEN_ID`). Up front the run also needs the collateral (3 borrowers: 40, 40 and
+32 HBAR) and the agents' working balances; the preflight checks the operator's balance and refuses to start with less.
+
+Mainnet lite (one lender, one loan, Circle USDC) is an estimate from these per-type fees, not a measured run: 6 account
+creates, 8 topics, ~12 HCS messages, 1 associate, 1 approve, 1 schedule, ~6 transfers, 4 updates, 2 deletes ≈
+**13.9 HBAR (~$0.65)**, ~25 HBAR peak (5 HBAR collateral of the operator's own, returned by the exit), and ≥ 0.3 Circle
+USDC on an operator that is associated with `0.0.456858`.
+
+Earlier spike results this design relies on:
+- The spender of an allowance must be the transaction payer; with a third-party payer the transfer fails with
+  `SPENDER_DOES_NOT_HAVE_ALLOWANCE`. Failed transactions do not consume allowance.
+- A scheduled transfer with `waitForExpiry` stays pending until expiry, then executes with no further traffic. Without an
+  admin key, `ScheduleDelete` returns `SCHEDULE_IS_IMMUTABLE` even when every party signs.
+- Schedules can be at most ~62 days out (5,356,800 s); further gives `SCHEDULE_EXPIRATION_TIME_TOO_FAR_IN_FUTURE`.
+- One party alone cannot drain or re-key the escrow (`INVALID_SIGNATURE`). Lender agent + one oracle is also rejected.
+- An exit for the escrow's full balance fails (`INSUFFICIENT_ACCOUNT_BALANCE`) because the escrow pays the exit fee, so the
+  exit leaves a 0.05 HBAR reserve. In a probe, an exit against an empty escrow failed with `INSUFFICIENT_PAYER_BALANCE`
+  (the local e2e has no mirror node to read that record from, so there it checks that the schedule is gone and no balance
+  moved; the testnet run reads `INSUFFICIENT_PAYER_BALANCE` from the mirror node).
