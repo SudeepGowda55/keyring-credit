@@ -1,4 +1,5 @@
-// Market inputs for the agents, and scripted price shocks for the local/testnet demo.
+// Market inputs for the agents: live CoinGecko data (testnet/mainnet) or a dated snapshot (local, reproducible), a live
+// multi-venue snapshot for the committee, and the two INJECTED price shocks (scripted scenarios) for the local/testnet demo.
 import { readFileSync } from "node:fs";
 import { realizedVol } from "./math.ts";
 
@@ -6,13 +7,20 @@ export type Market = { source: string; spot: number; change7dPct: number; change
 const pct = (a: number, b: number) => Math.round(((b - a) / a) * 1000) / 10;
 const r6 = (x: number) => Math.round(x * 1e6) / 1e6;
 
-// PRICE_SOURCE=fixture (default, a dated CoinGecko snapshot, reproducible) or coingecko (live public API).
+async function coingecko(path: string): Promise<any> {
+  for (let i = 0; ; i++) {
+    const r = await fetch(`https://api.coingecko.com/api/v3${path}`, { signal: AbortSignal.timeout(20_000) }).catch(() => null);
+    if (r?.ok) return r.json();
+    if (i >= 3) throw new Error(`coingecko ${path}: HTTP ${r?.status ?? "timeout"}`);
+    await new Promise((res) => setTimeout(res, 10_000 * (i + 1))); // the public API rate-limits
+  }
+}
+
+// PRICE_SOURCE=coingecko (live public API; the default off-local) or fixture (a dated CoinGecko snapshot; the local default, reproducible).
 export async function marketInputs(): Promise<Market> {
   let closes: number[], source: string;
   if (process.env.PRICE_SOURCE === "coingecko") {
-    const r = await fetch("https://api.coingecko.com/api/v3/coins/hedera-hashgraph/market_chart?vs_currency=usd&days=30&interval=daily");
-    if (!r.ok) throw new Error(`coingecko HTTP ${r.status}`);
-    closes = ((await r.json()) as { prices: [number, number][] }).prices.map(([, p]) => r6(p));
+    closes = ((await coingecko("/coins/hedera-hashgraph/market_chart?vs_currency=usd&days=30&interval=daily")) as { prices: [number, number][] }).prices.map(([, p]) => r6(p));
     source = "coingecko live";
   } else {
     const f = JSON.parse(readFileSync("fixtures/hbar-30d.json", "utf8"));
@@ -30,12 +38,38 @@ export const vwap = (s: { venues: Record<string, number>; volume1hUsd: Record<st
   return v.reduce((a, k) => a + s.venues[k] * s.volume1hUsd[k], 0) / w;
 };
 
-// What the oracles see after a shock (scripted for the demo; the crash level is scaled to the loan by the caller).
+// INJECTED SHOCKS: what the oracles see in two scripted scenarios (the crash level is scaled to the loan by the caller).
 // "wick": three thin venues print the crash price in the last minutes on normal volume while the two deep venues do not
 // move, so a median-of-venues rule is fooled. "crash": every venue falls together over twelve hours on heavy volume.
 // The deep venues carry ~1000x the thin ones' depth, so the verdict does not depend on how big the loan is.
 export type Snapshot = { kind: string; venues: Record<string, number>; depthUsd2pct: Record<string, number>;
-  trades15m: Record<string, number>; volume1hUsd: Record<string, number>; volume24hVsAvg: number; hourlyMedian: number[] };
+  trades15m: Record<string, number>; volume1hUsd: Record<string, number>; volume24hVsAvg: number; hourlyMedian: number[]; source?: string };
+
+// The committee's live view: real per-venue prices and 2% sell-side depth from CoinGecko tickers, the last 12 hours of the
+// aggregate price, and today's volume against the 30-day average. Trades per venue are not in the public data (left empty);
+// last-hour volume is the venue's 24 h volume / 24.
+const LIVE_VENUES: Record<string, string> = { binance: "binance", coinbase: "gdax", kraken: "kraken", okx: "okex", bybit: "bybit_spot" };
+export async function liveSnapshot(): Promise<Snapshot> {
+  const t = await coingecko("/coins/hedera-hashgraph/tickers?depth=true&order=volume_desc");
+  const venues: Record<string, number> = {}, depth: Record<string, number> = {}, vol: Record<string, number> = {};
+  for (const [name, id] of Object.entries(LIVE_VENUES)) {
+    const k = (t.tickers as any[]).find((x) => x.market.identifier === id && x.base === "HBAR" && ["USDT", "USD", "USDC"].includes(x.target) && !x.is_stale);
+    if (!k) continue;
+    venues[name] = r6(k.converted_last.usd);
+    depth[name] = Math.round(k.cost_to_move_down_usd ?? 0);
+    vol[name] = Math.round(k.converted_volume.usd / 24);
+  }
+  if (Object.keys(venues).length < 3) throw new Error("coingecko: fewer than 3 live HBAR venues");
+  const day = await coingecko("/coins/hedera-hashgraph/market_chart?vs_currency=usd&days=1");
+  const prices = day.prices as [number, number][];
+  const hourly = Array.from({ length: 12 }, (_, i) => { const at = prices.at(-1)![0] - (11 - i) * 3600_000;
+    return r6(prices.reduce((b, p) => (Math.abs(p[0] - at) < Math.abs(b[0] - at) ? p : b))[1]); });
+  const month = await coingecko("/coins/hedera-hashgraph/market_chart?vs_currency=usd&days=30&interval=daily");
+  const vols = (month.total_volumes as [number, number][]).map(([, v]) => v);
+  const volume24hVsAvg = Math.round((vols.at(-1)! / (vols.slice(0, -1).reduce((a, b) => a + b, 0) / (vols.length - 1))) * 100) / 100;
+  return { kind: "live", venues, depthUsd2pct: depth, trades15m: {}, volume1hUsd: vol, volume24hVsAvg, hourlyMedian: hourly,
+    source: `CoinGecko tickers + market_chart, ${new Date().toISOString().slice(0, 16)}Z` };
+}
 export function scriptedShock(kind: "wick" | "crash", spot: number, crash: number): Snapshot {
   const hours = Array.from({ length: 12 }, (_, i) => i / 11);
   if (kind === "wick") return { kind,

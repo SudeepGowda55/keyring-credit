@@ -7,8 +7,9 @@ import { median, vwap, type Market, type Snapshot } from "../market.ts";
 export type Ctx = { snap: Snapshot; market: Market; debtUsdc: number; collateralTinybar: number; liqLtv: number; daysToMaturity: number };
 
 const COMMON = `You are one of three independent oracles guarding a USDC loan backed by HBAR held in a 2-of-3 escrow on Hedera.
-A price shock has pushed some venue prices past the loan's liquidation LTV. The question is not whether a number crossed a
-threshold, but whether the breach is REAL: could the collateral actually be sold near the breached price? Weigh each piece
+You get the latest market data for the collateral and decide whether the loan must be liquidated now. When venue prices
+imply an LTV past the loan's liquidation LTV, the question is not whether a number crossed a threshold, but whether the
+breach is REAL: could the collateral actually be sold near the breached price? Weigh each piece
 of evidence by how much money stands behind it (order-book depth, trades, volume, how long the move has lasted). A low price
 printed on thin, quiet venues while deep, busy venues have not moved is weak evidence and is how manipulators trigger
 liquidations. A move that every deep venue confirms on heavy volume is real.
@@ -21,7 +22,7 @@ Reply with JSON only: {"vote": "liquidate" | "hold", "confidence": number 0..1, 
 const ltvAt = (c: Ctx, price: number) => Math.round(ltvOf(c.debtUsdc, c.collateralTinybar, price) * 1000) / 1000;
 
 export const ORACLES = [
-  { name: "venue-watcher", brief: "You see each venue's latest price, the LTV it implies, its 2% order-book depth, trades in the last 15 minutes and last-hour volume.",
+  { name: "venue-watcher", brief: "You see each venue's latest price, the LTV it implies, its 2% order-book depth, trades in the last 15 minutes (missing when the source does not publish them) and last-hour volume.",
     view: (c: Ctx) => ({ liqLtv: c.liqLtv, venues: Object.fromEntries(Object.entries(c.snap.venues).map(([v, p]) =>
       [v, { price: p, ltv: ltvAt(c, p), depthUsd2pct: c.snap.depthUsd2pct[v], trades15m: c.snap.trades15m[v], volume1hUsd: c.snap.volume1hUsd[v] }])) }) },
   { name: "trend-reader", brief: "You see only time series: the cross-venue median price for the last 12 hours and 30 daily closes before that.",
