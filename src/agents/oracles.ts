@@ -52,3 +52,8 @@ export async function castVote(o: (typeof ORACLES)[number], c: Ctx): Promise<Bal
     return { oracle: o.name, vote: "abstain", reason: `model unavailable: ${e.message.slice(0, 120)}` };
   }
 }
+
+// Grown into the committee when a member is pruned (see the e2e: the oracle that called the wick wrong is replaced).
+export const SPARE_ORACLES = [
+  { name: "depth-auditor", brief: "You see each venue's price, 2% order-book depth and last-hour volume, and judge whether the collateral could be sold near the breached price." },
+] as const;

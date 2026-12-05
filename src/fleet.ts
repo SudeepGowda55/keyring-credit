@@ -1,0 +1,102 @@
+// The agent fleet in ENS: publish the directory, re-seat the committee, let the lender agent record loans, and keep a
+// log of every Sepolia transaction for the evidence file. Reads go through resolveDirectory (src/ens.ts) only.
+import { appendFileSync } from "node:fs";
+import { createWalletClient, encodeFunctionData, http, parseEther, type Address, type Hex } from "viem";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { sepolia } from "viem/chains";
+import { agentRecords, dnsEncode, EnsAdmin, KEY, resolverAbi, userRegistryAbi } from "./ens.ts";
+import { log } from "./hedera.ts";
+
+export const SITE = process.env.SITE_URL ?? "https://keyring-credit.vercel.app";
+const appLink = (name: string) => `https://app.ens.domains/${name}`;
+
+export class Fleet extends EnsAdmin {
+  file: string;
+  onFork: boolean;
+  agents!: Address;
+  loans!: Address;
+  sub!: Address;
+  rpcUrl: string;
+  constructor(pk: Hex, parent: string, rpc: string, file: string) {
+    super(pk, parent, rpc);
+    this.rpcUrl = rpc; this.file = file; this.onFork = this.local;
+    this.note(`# ENS ${this.onFork ? "on a local Sepolia fork (" + rpc + "): tx hashes are fork-only" : "on Sepolia"}; parent ${parent}; owner ${this.me.address}`);
+  }
+  note(line: string) { appendFileSync(this.file, line + "\n"); }
+  txLink(hash: string) { return this.onFork ? `fork:${hash}` : `https://sepolia.etherscan.io/tx/${hash}`; }
+  override async send(address: Address, abi: any[], functionName: string, args: unknown[], what = functionName) {
+    const r = await super.send(address, abi, functionName, args, what);
+    this.note(`${what}: ${this.txLink(r.hash)}`);
+    return r;
+  }
+  nameLine(name: string) { this.note(`name ${name}: ${appLink(name)}`); }
+
+  /** parent + subregistry + the two resolvers (agents, loans): idempotent */
+  async setup() {
+    this.agents = await this.resolver("agents");
+    this.loans = await this.resolver("loans");
+    await this.registerParent(this.agents);
+    this.sub = await this.subregistry();
+    log(`ENS: ${this.parent} owned by ${this.me.address}; agents resolver ${this.agents}, loans resolver ${this.loans}`);
+    this.nameLine(this.parent);
+  }
+
+  async publishAgent(label: string, a: { role: string; account: string; topic: string; publicKey: string; network: string }) {
+    const name = `${label}.${this.parent}`;
+    await this.subname(this.sub, label, this.agents);
+    await this.setTexts(this.agents, name, agentRecords({ ...a, context: `keyring-credit ${a.role} agent: decisions on HCS topic ${a.topic}`,
+      web: `${SITE}/run.html#agent-${label}` }));
+    this.nameLine(name);
+    log(`ENS: ${name} -> ${a.account} (topic ${a.topic})`);
+  }
+
+  async publishCommittee(members: string[], threshold: number) {
+    await this.subname(this.sub, "committee", this.agents);
+    await this.setTexts(this.agents, `committee.${this.parent}`, { [KEY.members]: members.join(","), [KEY.threshold]: String(threshold),
+      [KEY.context]: "keyring-credit oracle committee: any threshold of these members can co-sign a liquidation with the lender agent" });
+    this.nameLine(`committee.${this.parent}`);
+    log(`ENS: committee.${this.parent} = ${threshold} of [${members.join(", ")}]`);
+  }
+
+  setRecord(label: string, key: string, value: string) { return this.setTexts(this.agents, `${label}.${this.parent}`, { [key]: value }); }
+
+  /** The lender agent's own EVM identity: may register loan-N names and write on the loans resolver, nothing else. */
+  async lenderWallet(fundEth = "0.002") {
+    const acct = privateKeyToAccount(generatePrivateKey()); // per run, never logged
+    const wal = createWalletClient({ chain: sepolia, transport: http(this.rpcUrl), account: acct });
+    const hash = await this.wal.sendTransaction({ to: acct.address, value: parseEther(fundEth) } as any);
+    await this.pub.waitForTransactionReceipt({ hash });
+    this.note(`fund lender agent ${acct.address} with ${fundEth} ETH: ${this.txLink(hash)}`);
+    await this.grantRegistrar(this.sub, acct.address);
+    await this.grantText(this.loans, acct.address);
+    log(`ENS: lender agent EVM ${acct.address} may register loan names and write on the loans resolver`);
+    const fleet = this;
+    return {
+      address: acct.address,
+      async recordLoan(label: string, records: Record<string, string>) {
+        const name = `${label}.${fleet.parent}`;
+        const expiry = BigInt(Math.floor(Date.now() / 1000) + 90 * 86400);
+        const send = async (address: Address, abi: any[], functionName: string, args: unknown[], what: string) => {
+          const { request } = await fleet.pub.simulateContract({ address, abi, functionName, args, account: acct } as any);
+          const h = await wal.writeContract(request as any);
+          const r = await fleet.pub.waitForTransactionReceipt({ hash: h });
+          if (r.status !== "success") throw new Error(`${what} reverted`);
+          fleet.note(`${what} (lender agent): ${fleet.txLink(h)}`);
+        };
+        await send(fleet.sub, userRegistryAbi.abi, "register", [label, acct.address, "0x0000000000000000000000000000000000000000", fleet.loans, 0n, expiry], `register ${name}`);
+        const calls = Object.entries(records).map(([k, v]) => encodeFunctionData({ abi: resolverAbi.abi, functionName: "setText", args: [dnsEncode(name), k, v] }));
+        await send(fleet.loans, resolverAbi.abi, "multicall", [calls], `records for ${name}`);
+        fleet.nameLine(name);
+        return name;
+      },
+      /** true if the lender agent is refused when it tries to write an agent's record */
+      async refusedOnAgents(label: string) {
+        try {
+          await fleet.pub.simulateContract({ address: fleet.agents, abi: resolverAbi.abi, functionName: "setText",
+            args: [dnsEncode(`${label}.${fleet.parent}`), KEY.publicKey, "0x00"], account: acct } as any);
+          return false;
+        } catch { return true; }
+      },
+    };
+  }
+}
