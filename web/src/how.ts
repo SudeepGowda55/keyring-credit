@@ -57,7 +57,8 @@ chrome("how", `
   <span class="label rv">THE SAFETY EXIT</span>
   <h2 class="display" data-engrave><span class="ln">Signed at birth.</span><span class="ln"><em>Runs only at expiry.</em></span></h2>
   <p class="lede rv">Before any money moves, a scheduled transfer returning the collateral to the borrower is created and fully signed by the lender agent and two oracles. It cannot run early, nobody can delete it, and if the escrow was emptied by repayment or liquidation it fails harmlessly.</p>
-  <svg viewBox="0 0 1000 150" style="width:100%;margin-top:30px" aria-label="Timeline: open, maturity, one day grace, exit fires">
+  <ol class="exit-steps">${[["open", "exit schedule signed"], ["maturity", "unpaid? liquidatable"], ["+1 day grace", "agents can still act"], ["exit fires", "collateral home"]].map(([a, b]) => `<li class="rv"><b>${a}</b><span>${b}</span></li>`).join("")}</ol>
+  <svg class="exit-svg" viewBox="0 0 1000 150" style="width:100%;margin-top:30px" aria-label="Timeline: open, maturity, one day grace, exit fires">
     <line x1="40" y1="80" x2="960" y2="80" stroke="#dfe3ec" stroke-width="10" stroke-linecap="round"/>
     <line id="tl" x1="40" y1="80" x2="960" y2="80" stroke="${KEYS.borrower}" stroke-width="10" stroke-linecap="round" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="1"/>
     ${[[40, "open", "exit schedule signed"], [560, "maturity", "unpaid? liquidatable"], [760, "+1 day grace", "agents can still act"], [960, "exit fires", "collateral home"]].map(([x, a, b]) =>
