@@ -410,7 +410,7 @@ try {
     await waitFor("the exit to pay out", async () => (await hbarOf(b3.id)) !== b0, 180_000);
     const dh = (await hbarOf(b3.id)) - b0, left = await hbarOf(loan3.escrow);
     if (b3 === operator) // the operator also pays for this script's queries, so its delta is exact only up to query fees
-      check(dh <= loan3.exitAmount && dh > loan3.exitAmount - FEE_TOL && left < EXIT_FEE_RESERVE, `safety exit returned ${loan3.exitAmount / H} HBAR to the borrower (the operator; delta ${dh / H} after its own query fees) with no agent online; escrow keeps ${left / H} of its fee reserve`);
+      check(Math.abs(dh - loan3.exitAmount) < FEE_TOL && left < EXIT_FEE_RESERVE, `safety exit returned ${loan3.exitAmount / H} HBAR to the borrower (the operator; delta ${dh / H}: it also pays query fees and, locally, receives fees as the genesis account) with no agent online; escrow keeps ${left / H} of its fee reserve`);
     else check(dh === loan3.exitAmount, `safety exit returned exactly ${loan3.exitAmount / H} HBAR with no agent online`);
     const out = await scheduledOutcome(loan3.exit.scheduledTxId, loan3.exit.scheduleId);
     check(out.status === "SUCCESS" && Date.parse(out.consensus) >= loan3.expirySec * 1000, `exit ran at ${out.consensus} (expiry ${new Date(loan3.expirySec * 1000).toISOString()}) ${link(loan3.exit.scheduledTxId.toString())}`);
