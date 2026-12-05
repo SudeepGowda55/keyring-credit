@@ -6,11 +6,12 @@ import { client, exec, log, mirror, mirrorBase, mirrorTx, Party } from "./hedera
 import type { Directory } from "./ens.ts";
 import { identityProblems } from "./identity.ts";
 import { exitSignatureProblems } from "./exitcheck.ts";
+import { guardianExitProblems, keyFingerprint, OPEN_MEMO, openMemo, openTxFromMirror, repaidToLenders, scheduleFacts, type OpenTx } from "./checks.ts";
+import type { Owed } from "./math.ts";
+export { MIN_EXIT_LEAD_SECONDS, openMessage } from "./checks.ts";
 
 // The escrow pays the exit's own fee at execution, so the exit cannot be for the full balance (probe: full-balance exit fails).
 export const EXIT_FEE_RESERVE = Number(process.env.EXIT_FEE_RESERVE_TINYBAR ?? 5_000_000); // 0.05 HBAR
-// The guardian refuses to open if the exit is due sooner than this (it would fire against an empty escrow).
-export const MIN_EXIT_LEAD_SECONDS = 60;
 
 export type Leg = { lender: AccountId; amount: number };
 
@@ -42,28 +43,16 @@ export async function createExit(escrow: AccountId, borrower: AccountId, amount:
   return { scheduleId: r.receipt!.scheduleId!, scheduledTxId: r.receipt!.scheduledTransactionId! };
 }
 
-const fingerprint = (k: Key | null): string =>
-  k instanceof KeyList ? `${k.threshold ?? k.toArray().length}of[${k.toArray().map(fingerprint).join(",")}]`
-  : k instanceof PublicKey ? k.toStringRaw() : String(k);
-
 // Borrower guardian: resolves the ENS directory itself and, before signing the open, checks on-chain that the escrow key
 // is exactly the one ENS publishes and that the exit is exactly what was promised and already signed by enough agents to run.
 export async function verifyBeforeOpen(o: { escrow: AccountId; borrower: Party; dir: Directory;
   scheduleId: Parameters<ScheduleInfoQuery["setScheduleId"]>[0]; amount: number; expirySec: number }) {
   const problems: string[] = [];
   const acct = await new AccountInfoQuery().setAccountId(o.escrow).execute(client);
-  if (fingerprint(acct.key) !== fingerprint(keyFromDirectory(o.borrower.key.publicKey, o.dir))) problems.push(`escrow key is not the key ENS publishes for ${o.dir.parent}`);
+  if (keyFingerprint(acct.key) !== keyFingerprint(keyFromDirectory(o.borrower.key.publicKey, o.dir))) problems.push(`escrow key is not the key ENS publishes for ${o.dir.parent}`);
   const s = await new ScheduleInfoQuery().setScheduleId(o.scheduleId).execute(client);
-  if (s.adminKey) problems.push("exit has an admin key (could be deleted)");
-  if (!s.waitForExpiry) problems.push("exit does not wait for expiry");
-  if (s.executed || s.deleted) problems.push("exit already executed or deleted");
-  if (s.payerAccountId?.toString() !== o.escrow.toString()) problems.push("exit is not paid by the escrow");
-  if (s.expirationTime?.seconds.toNumber() !== o.expirySec) problems.push("exit expiry differs");
-  if (o.expirySec - Date.now() / 1000 < MIN_EXIT_LEAD_SECONDS) problems.push("exit is due too soon");
-  const body = s.schedulableTransactionBody?.cryptoTransfer;
-  const moves = (body?.transfers?.accountAmounts ?? []).map((x) => `${x.accountID?.accountNum}:${x.amount}`).sort().join(" ");
-  const want = [`${o.escrow.num}:${-o.amount}`, `${o.borrower.id.num}:${o.amount}`].sort().join(" ");
-  if (moves !== want || body?.tokenTransfers?.length) problems.push(`exit moves ${moves}, expected ${want}`);
+  problems.push(...guardianExitProblems(scheduleFacts(s), { escrow: o.escrow.toString(), borrower: o.borrower.id.toString(), amount: o.amount,
+    expirySec: o.expirySec, nowSec: Date.now() / 1000 })); // pure: src/checks.ts, unit-tested in test/guards.test.ts
   // the exit must already carry the lender agent's and a committee threshold's signatures, or it fails at expiry
   const signed = (s.signers?.toArray() ?? []).filter((k): k is PublicKey => k instanceof PublicKey).map((k) => k.toStringRaw());
   problems.push(...exitSignatureProblems(signed, o.dir));
@@ -73,8 +62,10 @@ export async function verifyBeforeOpen(o: { escrow: AccountId; borrower: Party; 
 
 // Open: ONE atomic transfer. Borrower HBAR -> escrow, and each lender's USDC -> borrower through its allowance.
 // The lender agent is the spender, so it must be the payer (a third-party payer gets SPENDER_DOES_NOT_HAVE_ALLOWANCE).
-export function openLoan(o: { usdc: TokenId; escrow: AccountId; borrower: Party; collateral: number; legs: Leg[]; lender: Party }) {
-  const tx = new TransferTransaction().setTransactionId(TransactionId.generate(o.lender.id)).setTransactionMemo("keyring-credit open")
+// `terms`: written into the memo (src/checks.ts openMemo), so the borrower's signature covers them and the oracles compare them.
+export function openLoan(o: { usdc: TokenId; escrow: AccountId; borrower: Party; collateral: number; legs: Leg[]; lender: Party;
+  terms?: { ltv: number; liqLtv: number; aprPct: number; termDays: number } }) {
+  const tx = new TransferTransaction().setTransactionId(TransactionId.generate(o.lender.id)).setTransactionMemo(o.terms ? openMemo(o.terms) : OPEN_MEMO)
     .addHbarTransfer(o.borrower.id, Hbar.fromTinybars(-o.collateral)).addHbarTransfer(o.escrow, Hbar.fromTinybars(o.collateral));
   for (const l of o.legs) tx.addApprovedTokenTransfer(o.usdc, l.lender, -l.amount);
   tx.addTokenTransfer(o.usdc, o.borrower.id, o.legs.reduce((s, l) => s + l.amount, 0));
@@ -110,6 +101,36 @@ export async function scheduleLiquidation(o: LiquidationArgs) {
       .setTransactionId(TransactionId.generate(o.lender.id)), [o.lender.key, o.keeper.key]);
   if (!r.ok) throw new Error(`liquidation schedule failed: ${r.status}`);
   return { scheduleId: r.receipt!.scheduleId!, scheduledTxId: r.receipt!.scheduledTransactionId! };
+}
+
+/** The open transaction as the ledger recorded it (src/checks.ts bindLoan checks the lender agent's open message against it).
+ *  Off-local: the mirror node. Local (no mirror): the node's transaction record, which it keeps only ~3 minutes. */
+export async function openTxFacts(txId: string): Promise<OpenTx | null> {
+  if (mirrorBase) {
+    const t = (await mirrorTx(txId)).find((x: any) => !x.scheduled);
+    return t ? openTxFromMirror(t) : null;
+  }
+  const rec = await new TransactionRecordQuery().setTransactionId(TransactionId.fromString(txId)).setValidateReceiptStatus(false).execute(client);
+  const tokens: OpenTx["tokens"] = [];
+  for (const [token, m] of rec.tokenTransfers) for (const [acct, amt] of m) tokens.push({ token: token.toString(), acct: acct.toString(), amount: Number(amt) });
+  return { txId, result: rec.receipt.status.toString(), memo: rec.transactionMemo, consensus: `${rec.consensusTimestamp.seconds}.${String(rec.consensusTimestamp.nanos).padStart(9, "0")}`,
+    hbar: rec.transfers.map((t) => ({ acct: t.accountId.toString(), amount: t.amount.toTinybars().toNumber() })), tokens };
+}
+
+/** Micro-USDC the borrower has paid its loan's lenders since the open (consensus timestamp "sec.nanos"), from the mirror node's
+ *  record of every transaction the borrower took part in. null where there is no mirror node (local) or it cannot be read. */
+export async function borrowerRepaidUsdc(o: { borrower: string; token: string; owed: Owed; sinceConsensus: string }): Promise<number | null> {
+  if (!mirrorBase) return null;
+  const rows: any[] = [];
+  let path: string | null = `/api/v1/transactions?account.id=${o.borrower}&timestamp=gt:${o.sinceConsensus}&order=asc&limit=100`;
+  for (let page = 0; path && page < 20; page++) {
+    const r: { status: number; body: any } = await mirror<any>(path);
+    if (r.status !== 200 || !r.body) return null;
+    rows.push(...(r.body.transactions ?? []));
+    path = r.body.links?.next ?? null;
+  }
+  if (path) return null; // more than 2000 transactions: do not guess
+  return repaidToLenders(rows, o);
 }
 
 /** Who has signed a schedule and when it ran: the mirror node off-local (free, with timestamps), the network locally. */

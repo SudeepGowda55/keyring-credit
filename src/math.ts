@@ -101,6 +101,18 @@ export function realizedVol(closes: number[]) {
 // A "live" snapshot whose median is further than this from the oracle's own is refused; the same bound limits how far a
 // live liquidation's seizure may sit from the oracle's own plan (a price 3% off moves the seizure by at most 3/97).
 export const PRICE_TOLERANCE = 0.03;
+// Two oracles that each admitted the same live snapshot can sit up to (1+TOL)/(1-TOL) apart (about 6.2%). The lender agent
+// prices the seizure at the HIGHEST price among the oracles that signed (seizurePrice), so the seizure is never more than any
+// signer's own plan; the lowest-priced signer then sees a seizure up to this fraction SMALLER than its own plan, and accepts it.
+export const LIVE_SEIZE_SLACK = (2 * PRICE_TOLERANCE) / (1 + PRICE_TOLERANCE);
+/** The price the lender agent sizes a live seizure at: the highest price among the signers' published votes. A higher price
+ *  means a smaller seizure, so no signer is asked to take more of the borrower's HBAR than its own price implies, whichever way
+ *  the oracles' reads and the lender's own differ. null if any signer did not publish a usable price (then nothing is scheduled). */
+export function seizurePrice(ballots: { label: string; vote: string; price?: unknown }[], signers: string[]): number | null {
+  const ps = signers.map((s) => ballots.find((b) => b.label === s && b.vote === "liquidate")?.price);
+  if (!ps.length || !ps.every((p): p is number => typeof p === "number" && Number.isFinite(p) && p > 0)) return null;
+  return Math.max(...ps);
+}
 
 // Days left on the loan, from the loan.maturity record (unix seconds). Whole days, never negative.
 export const daysToMaturity = (maturitySec: number, nowSec: number) => Math.max(0, Math.ceil((maturitySec - nowSec) / 86_400));
@@ -135,13 +147,16 @@ export function liquidateVoteProblem(votes: Map<string, CastVote>, round: string
 // owed legs in exactly the recorded token. `exact`: an injected scenario (the oracle priced the same numbers as the lender), so
 // the seizure must equal the oracle's own plan. A live round: the lender's price and the oracle's own differ a little, so the
 // seizure may be up to PRICE_TOLERANCE's worth SMALLER than the oracle's own plan, never larger (the borrower never loses more).
+// `slackFraction` widens that lower bound (the oracle passes LIVE_SEIZE_SLACK, so a seizure sized at the highest signer's price
+// is accepted by every signer); the upper bound never moves.
 export function liquidationProblems(o: { hbar: Owed; tokens: { token: string; transfers: Owed; nfts: number }[]; escrow: string; escrowBal: number;
-  keeper: string; borrower: string; seize: number; exact: boolean; usdcToken: string; owed: Owed; debtUsdc: number }) {
+  keeper: string; borrower: string; seize: number; exact: boolean; usdcToken: string; owed: Owed; debtUsdc: number; slackFraction?: number }) {
   const why: string[] = [];
   const get = (legs: Owed, a: string) => legs.filter((l) => l.acct === a).reduce((s, l) => s + l.amount, 0);
   if (new Set(o.hbar.map((l) => l.acct)).size !== o.hbar.length) why.push("an account appears twice in the HBAR legs");
   if (get(o.hbar, o.escrow) !== -o.escrowBal) why.push(`does not empty the escrow (${get(o.hbar, o.escrow)} of ${o.escrowBal})`);
-  const k = get(o.hbar, o.keeper), slack = Math.ceil(o.seize * (PRICE_TOLERANCE / (1 - PRICE_TOLERANCE)));
+  const k = get(o.hbar, o.keeper);
+  const slack = o.slackFraction === undefined ? Math.ceil(o.seize * (PRICE_TOLERANCE / (1 - PRICE_TOLERANCE))) : Math.ceil(o.seize * o.slackFraction) + 1;
   if (o.exact ? k !== o.seize : k > o.seize || k < o.seize - slack)
     why.push(`keeper ${o.keeper} gets ${k}, my plan says ${o.exact ? o.seize : `${o.seize - slack}..${o.seize}`}`);
   if (get(o.hbar, o.borrower) !== o.escrowBal - k) why.push(`borrower ${o.borrower} gets ${get(o.hbar, o.borrower)}, the rest of the escrow is ${o.escrowBal - k}`);
