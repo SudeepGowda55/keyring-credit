@@ -17,6 +17,7 @@ import { castVote, oracleNamed, type Ballot } from "./oracles.ts";
 import { liveSnapshot, marketInputs, median, type Market, type Snapshot } from "../market.ts";
 import { liquidationPlan, MAX_SCHEDULE_SECONDS } from "../math.ts";
 import { KEEPER_BUFFER_BPS } from "./liquidator.ts";
+import { scheduleSignatures } from "../protocol.ts";
 import { model } from "../llm.ts";
 
 const label = process.argv[2], persona = process.argv[3];
@@ -141,7 +142,10 @@ async function watch() {
     const l = await loanFromEns(name);
     if (!l) { if (!(await text(name, "hedera.escrow"))) miss++; else miss = 0; continue; }
     miss = 0;
-    if ((await hbarOf(l.escrow).catch(() => 0)) > 0) open.push(name);
+    // closed once the exit ran (the escrow keeps only fee dust) or the escrow is empty (liquidated)
+    const exitId = await text(name, "hedera.exitSchedule");
+    const exited = exitId ? await scheduleSignatures(exitId).then((s) => !!s.executedAt || s.deleted).catch(() => false) : false;
+    if (!exited && (await hbarOf(l.escrow).catch(() => 0)) > 0) open.push(name);
   }
   if (!open.length) { say("timer: no open loans in ENS"); return; }
   const snap = await liveSnapshot();
