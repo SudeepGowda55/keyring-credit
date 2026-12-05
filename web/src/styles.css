@@ -309,3 +309,23 @@ pre.cmd .c { color: #7e88a3; }
   .rv { opacity: 1; transform: none; }
   * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }
+
+/* ---------- live ENS panel ---------- */
+.ens-live { margin-top: 28px; display: grid; gap: 16px; }
+.ens-state { padding: 18px 20px; border-radius: 14px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); }
+.ens-state.bad { color: var(--seize); }
+.ens-head { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.ens-head .badge { font: 600 12px/1 var(--mono); padding: 8px 10px; border-radius: 6px; color: #fff; }
+.ens-head .badge.good { background: var(--hold); } .ens-head .badge.bad { background: var(--seize); }
+.ens-live a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.ens-committee p { margin: 8px 0 0; }
+.ens-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.ens-agent .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.ens-agent .pill { font: 600 11px/1 var(--mono); padding: 5px 7px; border-radius: 5px; color: #fff; background: var(--muted); }
+.ens-agent .pill.match { background: var(--hold); } .ens-agent .pill.mismatch, .ens-agent .pill.missing { background: var(--seize); }
+.ens-agent.mismatch, .ens-agent.missing { box-shadow: inset 0 0 0 2px var(--seize); }
+.ens-agent .note { font-size: 13px; color: var(--muted); margin: 8px 0 0; }
+.ens-loans { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ens-loans .chip { font: 500 13px/1 var(--mono); padding: 7px 9px; border-radius: 6px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
+.ens-loans .muted { color: var(--muted); font-size: 14px; }
+@media (max-width: 900px) { .ens-grid { grid-template-columns: 1fr; } }

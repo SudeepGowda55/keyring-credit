@@ -1,5 +1,6 @@
 import { chrome, $, $$, esc, KEYS, counters, reveals, engrave, reduced, tags } from "./common";
 import run from "./data/run.json";
+import { mountEnsLive } from "./ensLive";
 
 type Loan = (typeof run.loans)[number];
 const OUTCOME: Record<string, [string, string]> = { "loan-1": ["liquidated", KEYS.seize], "loan-2": ["repaid", KEYS.hold], "loan-3": ["safety exit", KEYS.borrower] };
@@ -43,10 +44,12 @@ chrome("run", `
 </div></section>
 
 <section class="block"><div class="wrap">
-  <span class="label rv">AGENT DIRECTORY · ENS SEAM</span>
-  <h2 class="display" data-engrave style="font-size:clamp(36px,5vw,64px)"><span class="ln">Who signed what.</span></h2>
-  <p class="lede rv">Each agent will get an ENS name whose text records point to its Hedera account and topic, so anyone can find it and check its trail. These are the records from this run; no ENS name is registered yet.</p>
-  <div class="split" style="margin-top:24px">${run.agents.slice(0, 2).map(agentCard).join("")}</div>
+  <span class="label rv">AGENT DIRECTORY · ENS</span>
+  <h2 class="display" data-engrave style="font-size:clamp(36px,5vw,64px)"><span class="ln">ENS is the directory.</span></h2>
+  <p class="lede rv">Nobody is hard-coded. The lender agent, the liquidator and the committee (members and threshold) are ENS names. The escrow key is built from them, lenders approve the account the lender's name points to, and the borrower's guardian refuses to sign if the escrow key differs from what ENS publishes. This panel resolves the names live from Sepolia in your browser and checks every key against the Hedera mirror node.</p>
+  <div id="ens-live" class="ens-live" aria-live="polite"></div>
+  <span class="label rv" style="display:block;margin-top:48px">RECORDED IN THE RUN</span>
+  <div class="split" style="margin-top:16px">${run.agents.slice(0, 2).map(agentCard).join("")}</div>
   <div class="legs" style="margin-top:16px">${run.agents.slice(2).map(agentCard).join("")}</div>
 </div></section>`);
 
@@ -118,3 +121,4 @@ show(0);
 $$(".hcs-table tbody tr:not(.json)").forEach((tr) => tr.addEventListener("click", () => tr.classList.toggle("open")));
 counters();
 void engrave;
+mountEnsLive($("#ens-live") as HTMLElement);
