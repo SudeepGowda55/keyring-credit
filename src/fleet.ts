@@ -41,7 +41,7 @@ export class Fleet extends EnsAdmin {
     this.nameLine(this.parent);
   }
 
-  async publishAgent(label: string, a: { role: string; account: string; topic: string; publicKey: string; network: string }) {
+  async publishAgent(label: string, a: { role: string; account: string; topic: string; publicKey: string; network: string; uaid: string }) {
     const name = `${label}.${this.parent}`;
     await this.subname(this.sub, label, this.agents);
     await this.setTexts(this.agents, name, agentRecords({ ...a, context: `keyring-credit ${a.role} agent: decisions on HCS topic ${a.topic}`,

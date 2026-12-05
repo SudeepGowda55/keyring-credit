@@ -25,6 +25,7 @@ export const KEY = {
   account: "hedera.account",
   publicKey: "hedera.publicKey", // DER hex of the agent's Hedera public key
   topic: "hedera.topic", // HCS topic where the agent publishes every decision
+  uaid: "hcs14.uaid", // HCS-14 universal agent ID; its HCS-11 profile on Hedera points back to this ENS name
   members: "committee.members", // comma-separated labels of the oracles on the committee
   threshold: "committee.threshold", // how many of them must sign
   context: "agent-context", // ENSIP-26
@@ -40,7 +41,7 @@ export const ensParent = () => {
 export const ensPublic = (rpc = ensRpc()) => createPublicClient({ chain: sepolia, transport: http(rpc) }) as PublicClient;
 const dns = (name: string) => toHex(packetToBytes(name));
 
-export type AgentCard = { name: string; account: string; publicKey: string; topic: string; network: string };
+export type AgentCard = { name: string; account: string; publicKey: string; topic: string; network: string; uaid: string };
 export type Directory = { parent: string; block: string; lender: AgentCard; liquidator: AgentCard; committee: { threshold: number; members: AgentCard[] } };
 
 /** Reads the whole agent directory from ENS at one block. Throws if any record is missing or names another network. */
@@ -63,9 +64,10 @@ export async function resolveDirectory(o: { parent?: string; network: string; pu
   };
   const card = async (label: string): Promise<AgentCard> => {
     const name = `${label}.${parent}`;
-    const [account, publicKey, topic, network] = await Promise.all([text(name, KEY.account), text(name, KEY.publicKey), text(name, KEY.topic), text(name, KEY.network)]);
+    const [account, publicKey, topic, network, uaid] = await Promise.all([text(name, KEY.account), text(name, KEY.publicKey), text(name, KEY.topic),
+      text(name, KEY.network), text(name, KEY.uaid)]);
     if (network !== o.network) throw new Error(`ENS: ${name} is an agent on ${network}, not ${o.network}`);
-    return { name, account, publicKey, topic, network };
+    return { name, account, publicKey, topic, network, uaid };
   };
   const members = (await text(`committee.${parent}`, KEY.members)).split(",").map((s) => s.trim()).filter(Boolean);
   const threshold = Number(await text(`committee.${parent}`, KEY.threshold));
@@ -179,11 +181,12 @@ export class EnsAdmin {
   }
 }
 
-export const agentRecords = (a: { role: string; account: string; topic: string; publicKey: string; network: string; context: string; web?: string }) => ({
+export const agentRecords = (a: { role: string; account: string; topic: string; publicKey: string; network: string; context: string; web?: string; uaid?: string }) => ({
   [KEY.network]: a.network,
   [KEY.account]: a.account,
   [KEY.publicKey]: a.publicKey,
   [KEY.topic]: a.topic,
+  ...(a.uaid ? { [KEY.uaid]: a.uaid } : {}),
   [KEY.context]: a.context,
   ...(a.web ? { [KEY.web]: a.web } : {}),
 });

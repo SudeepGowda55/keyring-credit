@@ -22,7 +22,8 @@ ok(`${parent} registered, agents resolver ${agents}, subregistry ${sub}`);
 
 const card = (role: string, n: number) => {
   const k = PrivateKey.generateED25519();
-  return { role, key: k, rec: agentRecords({ role, network: "local", account: `0.0.${1000 + n}`, topic: `0.0.${2000 + n}`, publicKey: k.publicKey.toStringDer(), context: `keyring-credit ${role} agent` }) };
+  return { role, key: k, rec: agentRecords({ role, network: "local", account: `0.0.${1000 + n}`, topic: `0.0.${2000 + n}`, publicKey: k.publicKey.toStringDer(), context: `keyring-credit ${role} agent`,
+    uaid: `uaid:aid:fork-check-${n};uid=0;registry=self;proto=keyring-credit;nativeId=hedera:local:0.0.${1000 + n}` }) };
 };
 const cards = ["lender", "liquidator", "oracle-a", "oracle-b", "oracle-c"].map(card);
 for (const c of cards) {
