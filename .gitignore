@@ -2,3 +2,7 @@ node_modules/
 .env
 runs/
 *.log
+
+# the full 1080p demo video (the <10 MB copy is docs/keyring-credit-demo.mp4)
+docs/1080p/
+__pycache__/
