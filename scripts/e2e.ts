@@ -154,6 +154,7 @@ try {
   const labelOf = (name: string) => name.split(".")[0];
   writeFileSync(`${runDir}/agents.json`, JSON.stringify([dir.lender, dir.liquidator, ...dir.committee.members].map((c) => ({ ens: c.name,
     records: { [KEY.network]: c.network, [KEY.account]: c.account, [KEY.topic]: c.topic, [KEY.publicKey]: c.publicKey, [KEY.uaid]: c.uaid,
+      ...(c.erc8004 ? { [KEY.erc8004]: c.erc8004 } : {}),
       hcs11Profile: profileOf.get(labelOf(c.name)) ?? profileOf.get("lender"),
       description: `keyring-credit ${labelOf(c.name) === "lender" ? "lender" : labelOf(c.name) === "liquidator" ? "liquidator" : personaOf.get(labelOf(c.name)) ?? labelOf(c.name)} agent` } })), null, 1));
 
