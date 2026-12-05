@@ -34,5 +34,6 @@ export async function publish(topic: TopicId, owner: Party, msg: Record<string, 
   const seq = r.receipt?.topicSequenceNumber?.toString();
   const runningHash = r.receipt?.topicRunningHash ? Buffer.from(r.receipt.topicRunningHash).toString("hex") : undefined;
   appendFileSync(auditFile, JSON.stringify({ topic: topic.toString(), seq, runningHash, status: r.status, message: JSON.parse(body) }) + "\n");
-  return { ok: r.ok, seq };
+  if (!r.ok) throw new Error(`audit message not recorded (${r.status}); refusing to continue without the trail`);
+  return { seq };
 }
