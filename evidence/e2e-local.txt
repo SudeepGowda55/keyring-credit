@@ -1,134 +1,137 @@
-06:45:40 network=local model=openai/gpt-oss-120b demoExitSeconds=150
-06:45:43 create lender agent: SUCCESS (local:0.0.2@1796453136.003267206)
-06:45:44 create oracle venue-watcher: SUCCESS (local:0.0.2@1796453135.799823823)
-06:45:44 create oracle trend-reader: SUCCESS (local:0.0.2@1796453139.776629103)
-06:45:45 create oracle risk-officer: SUCCESS (local:0.0.2@1796453138.027312303)
-06:45:46 create liquidator agent: SUCCESS (local:0.0.2@1796453138.116636088)
-06:45:46 create stub DEX market maker: SUCCESS (local:0.0.2@1796453143.017560774)
-06:45:46 create lender L1: SUCCESS (local:0.0.2@1796453138.737157622)
-06:45:47 create lender L2: SUCCESS (local:0.0.2@1796453142.237313041)
-06:45:47 create lender L3: SUCCESS (local:0.0.2@1796453140.968944033)
-06:45:47 create borrower B1: SUCCESS (local:0.0.2@1796453144.139816570)
-06:45:47 create borrower B2: SUCCESS (local:0.0.2@1796453141.977420632)
-06:45:48 create borrower B3: SUCCESS (local:0.0.2@1796453142.385193706)
-06:45:49 create topic "keyring-credit lender agent": SUCCESS (local:0.0.1127@1796453143.340349539)
-06:45:50 create topic "keyring-credit liquidator agent": SUCCESS (local:0.0.1131@1796453143.097202281)
-06:45:51 create topic "keyring-credit oracle venue-watcher": SUCCESS (local:0.0.1128@1796453142.855405440)
-06:45:52 create topic "keyring-credit oracle trend-reader": SUCCESS (local:0.0.1129@1796453146.242696591)
-06:45:52 create topic "keyring-credit oracle risk-officer": SUCCESS (local:0.0.1130@1796453145.378187907)
-06:45:53 create test USDC (6 decimals): SUCCESS (local:0.0.1132@1796453149.549142214)
-06:45:54 associate 0.0.1133: SUCCESS (local:0.0.1133@1796453146.971880722)
-06:45:54 associate 0.0.1134: SUCCESS (local:0.0.1134@1796453147.546378754)
-06:45:55 associate 0.0.1135: SUCCESS (local:0.0.1135@1796453148.120739053)
-06:45:55 associate 0.0.1136: SUCCESS (local:0.0.1136@1796453148.510510792)
-06:45:56 associate 0.0.1137: SUCCESS (local:0.0.1137@1796453151.428732079)
-06:45:56 associate 0.0.1138: SUCCESS (local:0.0.1138@1796453149.732066059)
-06:45:57 associate 0.0.1131: SUCCESS (local:0.0.1131@1796453151.118869953)
-06:45:57 seed lenders 1000 USDC, borrowers 50 USDC: SUCCESS (local:0.0.1132@1796453151.957312994)
-06:45:58 L1 approves lender agent 300 USDC: SUCCESS (local:0.0.1133@1796453150.872263678)
-06:45:58 L2 approves lender agent 200 USDC: SUCCESS (local:0.0.1134@1796453153.465283054)
-06:45:59 L3 approves lender agent 500 USDC: SUCCESS (local:0.0.1135@1796453155.186099581)
-06:45:59 
-===== loan-1: borrower 0.0.1136 asks 100 USDC against 5000 HBAR =====
-06:45:59 lender agent (cache) terms: {"ltv":0.45,"liqLtv":0.6,"aprPct":25,"termDays":30}  | fixed rules would say: {"ltv":0.5,"liqLtv":0.75,"aprPct":10,"termDays":30}
-06:45:59   reasoning: Collateral $224.4 supports $100 loan → LTV≈0.45 (within 0.2‑0.6). 30‑day price fell 33.5% and annualised realised vol 69.8%, so set liquidation buffer 0.10 above LTV → liqLtv=0.60 (≤0.85). High volatility warrants APR 25% (within 1‑40). Term 30 days balances risk vs borrower need.
-06:46:00 HCS 0.0.1139 <- terms: SUCCESS (local:0.0.1127@1796453155.206231939)
-06:46:01 create escrow (2-of-3: borrower, lender agent, oracle committee 2-of-3): SUCCESS (local:0.0.1127@1796453157.774261547)
-06:46:02 schedule safety exit 4999.95 HBAR at 2026-12-05T06:52:31.000Z: SUCCESS (local:0.0.1127@1796453157.949688977)
-06:46:02   exit schedule 0.0.1146 (scheduled tx 0.0.1127@1796453157.949688977?scheduled)
-06:46:03   ok: borrower guardian: escrow key is 2-of-3 and exit is immutable, escrow-paid, waits for expiry 
-06:46:05 OPEN (atomic: collateral in + approved USDC out): SUCCESS (local:0.0.1127@1796453157.882886696)
-06:46:05   ok: open succeeded (SUCCESS)
-06:46:05   ok: exactly 5000 HBAR moved borrower -> escrow
-06:46:05   ok: borrower received 100 USDC
-06:46:05   ok: lenders paid pro-rata to allowance: 0.0.1133=30, 0.0.1134=20, 0.0.1135=50
-06:46:05   escrow 0.0.1145 staking: stakedAccountId=0.0.1136 pendingReward=0 tℏ
-06:46:06 OPEN (atomic: collateral in + approved USDC out): AMOUNT_EXCEEDS_ALLOWANCE
-06:46:06   ok: over-allowance open rejected (AMOUNT_EXCEEDS_ALLOWANCE) and nothing moved
-06:46:06 
+07:17:02 network=local model=openai/gpt-oss-120b demoExitSeconds=150
+07:17:03 create lender agent: SUCCESS (local:0.0.2@1796455015.107418262)
+07:17:03 create oracle venue-watcher: SUCCESS (local:0.0.2@1796455020.072391029)
+07:17:03 create oracle trend-reader: SUCCESS (local:0.0.2@1796455019.538495421)
+07:17:04 create oracle risk-officer: SUCCESS (local:0.0.2@1796455019.334412600)
+07:17:04 create liquidator agent: SUCCESS (local:0.0.2@1796455019.280177711)
+07:17:04 create stub DEX market maker: SUCCESS (local:0.0.2@1796455016.523372705)
+07:17:04 create lender L1: SUCCESS (local:0.0.2@1796455021.227232351)
+07:17:05 create lender L2: SUCCESS (local:0.0.2@1796455017.681314308)
+07:17:05 create lender L3: SUCCESS (local:0.0.2@1796455021.943745217)
+07:17:05 create borrower B1: SUCCESS (local:0.0.2@1796455021.310136000)
+07:17:05 create borrower B2: SUCCESS (local:0.0.2@1796455021.834294958)
+07:17:06 create borrower B3: SUCCESS (local:0.0.2@1796455022.630870070)
+07:17:06 0.0.1184 stakes to node 0: SUCCESS (local:0.0.1184@1796455022.922561989)
+07:17:06 0.0.1185 stakes to node 0: SUCCESS (local:0.0.1185@1796455022.493344398)
+07:17:07 0.0.1186 stakes to node 0: SUCCESS (local:0.0.1186@1796455019.443120080)
+07:17:07 create topic "keyring-credit lender agent": SUCCESS (local:0.0.1175@1796455020.635961367)
+07:17:07 create topic "keyring-credit liquidator agent": SUCCESS (local:0.0.1179@1796455023.011285172)
+07:17:07 create topic "keyring-credit oracle venue-watcher": SUCCESS (local:0.0.1176@1796455023.434204216)
+07:17:08 create topic "keyring-credit oracle trend-reader": SUCCESS (local:0.0.1177@1796455020.846874432)
+07:17:08 create topic "keyring-credit oracle risk-officer": SUCCESS (local:0.0.1178@1796455021.171286477)
+07:17:08 create test USDC (6 decimals): SUCCESS (local:0.0.1180@1796455025.262848607)
+07:17:09 associate 0.0.1181: SUCCESS (local:0.0.1181@1796455025.109818793)
+07:17:09 associate 0.0.1182: SUCCESS (local:0.0.1182@1796455024.429701704)
+07:17:09 associate 0.0.1183: SUCCESS (local:0.0.1183@1796455025.922699913)
+07:17:09 associate 0.0.1184: SUCCESS (local:0.0.1184@1796455023.697456196)
+07:17:10 associate 0.0.1185: SUCCESS (local:0.0.1185@1796455023.500775495)
+07:17:10 associate 0.0.1186: SUCCESS (local:0.0.1186@1796455022.200512754)
+07:17:10 associate 0.0.1179: SUCCESS (local:0.0.1179@1796455022.855805645)
+07:17:10 seed lenders 1000 USDC, borrowers 50 USDC: SUCCESS (local:0.0.1180@1796455025.108527121)
+07:17:11 L1 approves lender agent 300 USDC: SUCCESS (local:0.0.1181@1796455025.166032556)
+07:17:11 L2 approves lender agent 200 USDC: SUCCESS (local:0.0.1182@1796455026.233553414)
+07:17:11 L3 approves lender agent 500 USDC: SUCCESS (local:0.0.1183@1796455025.031476934)
+07:17:11 
+===== loan-1: borrower 0.0.1184 asks 100 USDC against 5000 HBAR =====
+07:17:11 lender agent (cache) terms: {"ltv":0.45,"liqLtv":0.6,"aprPct":25,"termDays":30}  | fixed rules would say: {"ltv":0.5,"liqLtv":0.75,"aprPct":10,"termDays":30}
+07:17:11   reasoning: Collateral $224.4 supports $100 loan → LTV≈0.45 (within 0.2‑0.6). 30‑day price fell 33.5% and annualised realised vol 69.8%, so set liquidation buffer 0.10 above LTV → liqLtv=0.60 (≤0.85). High volatility warrants APR 25% (within 1‑40). Term 30 days balances risk vs borrower need.
+07:17:12 HCS 0.0.1187 <- terms: SUCCESS (local:0.0.1175@1796455028.570426719)
+07:17:12 create escrow (2-of-3: borrower, lender agent, oracle committee 2-of-3): SUCCESS (local:0.0.1175@1796455028.051565345)
+07:17:12 schedule safety exit 4999.95 HBAR at 2026-12-05T07:23:42.000Z: SUCCESS (local:0.0.1175@1796455026.468988384)
+07:17:12   exit schedule 0.0.1194 (scheduled tx 0.0.1175@1796455026.468988384?scheduled)
+07:17:12   ok: borrower guardian: escrow key is 2-of-3 and exit is immutable, escrow-paid, waits for expiry 
+07:17:14 OPEN (atomic: collateral in + approved USDC out): SUCCESS (local:0.0.1175@1796455028.650423891)
+07:17:14   ok: open succeeded (SUCCESS)
+07:17:14   ok: exactly 5000 HBAR moved borrower -> escrow
+07:17:14   ok: borrower received 100 USDC
+07:17:14   ok: lenders paid pro-rata to allowance: 0.0.1181=30, 0.0.1182=20, 0.0.1183=50
+07:17:14   staking: escrow 0.0.1193 stakedAccountId=0.0.1184 | borrower stakedNodeId=0 stakedToMe=5000 ℏ pendingReward=0 tℏ
+07:17:14 OPEN (atomic: collateral in + approved USDC out): AMOUNT_EXCEEDS_ALLOWANCE
+07:17:14   ok: over-allowance open rejected (AMOUNT_EXCEEDS_ALLOWANCE) and nothing moved
+07:17:14 
 --- loan-1 shock "wick": venues {"saucerswap":0.030616,"binance":0.030926,"coinbase":0.044834}  LTV@median=0.660 liqLtv=0.6
-06:46:06   venue-watcher (cache): HOLD conf=0.6 :: Median LTV 0.66>0.6 but breach relies on saucerswap (depth $900, 2 trades) and binance (depth $14k, 5 trades). Coinbase deep market stays at LTV 0.455. Thin liquidity suggests price not realizable.
-06:46:07 HCS 0.0.1141 <- vote: SUCCESS (local:0.0.1128@1796453160.722414816)
-06:46:07   trend-reader (cache): LIQUIDATE conf=0.85 :: LTV 0.66>liqLtv 0.6. Hourly median price plunged to 0.0309 (down ~30% from ~0.045) while daily closes stay ~0.05-0.067, indicating a broad, sharp drop across venues.
-06:46:07 HCS 0.0.1142 <- vote: SUCCESS (local:0.0.1129@1796453160.020949469)
-06:46:07   risk-officer (cache): HOLD conf=0.71 :: Median LTV 0.66 and worst 0.667 exceed typical 0.65 trigger, but 2% depth is $1.1M vs collateral $155, volume 1.05× avg and 30d vol 0.698 indicate deep, active markets; breach likely thin‑print.
-06:46:08 HCS 0.0.1143 <- vote: SUCCESS (local:0.0.1130@1796453164.099277317)
-06:46:08   committee: hold (signers: venue-watcher, risk-officer); code gate (median breach) true; fixed median rule would liquidate
-06:46:09 HCS 0.0.1139 <- committee: SUCCESS (local:0.0.1127@1796453164.131647681)
-06:46:09   ok: wick breaches the median-price rule (a fixed rule would liquidate here)
-06:46:09   ok: committee did not liquidate on the wick (decision: hold)
-06:46:09   ok: escrow untouched after the wick
-06:46:09 
+07:17:14   venue-watcher (cache): HOLD conf=0.6 :: Median LTV 0.66>0.6 but breach relies on saucerswap (depth $900, 2 trades) and binance (depth $14k, 5 trades). Coinbase deep market stays at LTV 0.455. Thin liquidity suggests price not realizable.
+07:17:14 HCS 0.0.1189 <- vote: SUCCESS (local:0.0.1176@1796455029.201860171)
+07:17:14   trend-reader (cache): LIQUIDATE conf=0.85 :: LTV 0.66>liqLtv 0.6. Hourly median price plunged to 0.0309 (down ~30% from ~0.045) while daily closes stay ~0.05-0.067, indicating a broad, sharp drop across venues.
+07:17:15 HCS 0.0.1190 <- vote: SUCCESS (local:0.0.1177@1796455030.852691889)
+07:17:15   risk-officer (cache): HOLD conf=0.71 :: Median LTV 0.66 and worst 0.667 exceed typical 0.65 trigger, but 2% depth is $1.1M vs collateral $155, volume 1.05× avg and 30d vol 0.698 indicate deep, active markets; breach likely thin‑print.
+07:17:15 HCS 0.0.1191 <- vote: SUCCESS (local:0.0.1178@1796455029.167791974)
+07:17:15   committee: hold (signers: venue-watcher, risk-officer); code gate (median breach) true; fixed median rule would liquidate
+07:17:15 HCS 0.0.1187 <- committee: SUCCESS (local:0.0.1175@1796455030.056172437)
+07:17:15   ok: wick breaches the median-price rule (a fixed rule would liquidate here)
+07:17:15   ok: committee did not liquidate on the wick (decision: hold)
+07:17:15   ok: escrow untouched after the wick
+07:17:15 
 --- loan-1 shock "crash": venues {"saucerswap":0.030833,"binance":0.030926,"coinbase":0.030988}  LTV@median=0.660 liqLtv=0.6
-06:46:09   venue-watcher (cache): LIQUIDATE conf=0.93 :: All three deep venues (depth $0.6‑1.3M, volume $3.1‑6.9M, trades 340‑7800) show LTV 0.659‑0.662 > liqLtv 0.6; median LTV 0.66 breaches threshold
-06:46:09 HCS 0.0.1141 <- vote: SUCCESS (local:0.0.1128@1796453161.523288394)
-06:46:09   trend-reader (cache): LIQUIDATE conf=0.85 :: LTV 0.66>0.6. 12h median price fell ~30% (0.0449→0.0309). 30‑day closes dropped from ~0.067 to ~0.045, a broad, sustained decline, not a thin‑venue spike.
-06:46:10 HCS 0.0.1142 <- vote: SUCCESS (local:0.0.1129@1796453163.186114447)
-06:46:10   risk-officer (cache): LIQUIDATE conf=0.85 :: Median LTV 0.66 > breach, worst 0.662; 4.2x avg 24h volume and $2.06M depth at 2% price move indicate deep, high‑volume support for price drop.
-06:46:11 HCS 0.0.1143 <- vote: SUCCESS (local:0.0.1130@1796453163.148019740)
-06:46:11   committee: liquidate (signers: venue-watcher, trend-reader, risk-officer); code gate (median breach) true; fixed median rule would liquidate
-06:46:11 HCS 0.0.1139 <- committee: SUCCESS (local:0.0.1127@1796453167.066465831)
-06:46:11   ok: committee voted 2-of-3 to liquidate on the real crash and the code gate agrees
-06:46:12 LIQUIDATE (escrow -> liquidator, remainder -> borrower): INVALID_SIGNATURE
-06:46:12   ok: lender agent + ONE oracle cannot liquidate (INVALID_SIGNATURE)
-06:46:14 LIQUIDATE (escrow -> liquidator, remainder -> borrower): SUCCESS (local:0.0.1127@1796453168.803754348)
-06:46:14   ok: liquidation transfer signed by lender agent + venue-watcher + trend-reader + risk-officer (SUCCESS)
-06:46:14   ok: liquidator received 3398.96652817 HBAR
-06:46:14   ok: borrower got the unseized 1601.03347183 HBAR back in the same transfer
-06:46:14   ok: escrow empty
-06:46:17 stub DEX: sell 3398.96652817 HBAR @ 0.030926 -> 104.590855 USDC: SUCCESS (local:0.0.1131@1796453172.497061773)
-06:46:18 SETTLE (USDC to lenders, surplus to borrower): SUCCESS (local:0.0.1131@1796453170.546458305)
-06:46:18   ok: lenders repaid 30.616439 + 20.410959 + 51.027397 USDC (owed 30.616439 + 20.410959 + 51.027397)
-06:46:18   ok: surplus 2.53606 USDC to borrower
-06:46:18   ok: liquidator keeps nothing
-06:46:18 HCS 0.0.1140 <- liquidation: SUCCESS (local:0.0.1131@1796453170.979875946)
-06:46:18 
-===== loan-2: borrower 0.0.1137 asks 80 USDC against 5000 HBAR =====
-06:46:18 lender agent (cache) terms: {"ltv":0.357,"liqLtv":0.55,"aprPct":25,"termDays":14}  | fixed rules would say: {"ltv":0.5,"liqLtv":0.75,"aprPct":10,"termDays":30}
-06:46:18   reasoning: LTV=80/224.395≈0.357 (0.2‑0.6). Vol 0.698 and -33.5% 30‑d trend → high risk, liqLtv≥0.457; set 0.55 for safety. 14‑day term, APR 25% balances risk vs borrower need.
-06:46:19 HCS 0.0.1139 <- terms: SUCCESS (local:0.0.1127@1796453171.346071209)
-06:46:19 create escrow (2-of-3: borrower, lender agent, oracle committee 2-of-3): SUCCESS (local:0.0.1127@1796453172.862427164)
-06:46:20 schedule safety exit 4999.95 HBAR at 2026-12-05T06:52:49.000Z: SUCCESS (local:0.0.1127@1796453176.275564359)
-06:46:20   exit schedule 0.0.1148 (scheduled tx 0.0.1127@1796453176.275564359?scheduled)
-06:46:20   ok: borrower guardian: escrow key is 2-of-3 and exit is immutable, escrow-paid, waits for expiry 
-06:46:20 OPEN (atomic: collateral in + approved USDC out): SUCCESS (local:0.0.1127@1796453175.738743571)
-06:46:20   ok: open succeeded (SUCCESS)
-06:46:20   ok: exactly 5000 HBAR moved borrower -> escrow
-06:46:20   ok: borrower received 80 USDC
-06:46:20   ok: lenders paid pro-rata to allowance: 0.0.1133=24, 0.0.1134=16, 0.0.1135=40
-06:46:20   escrow 0.0.1147 staking: stakedAccountId=0.0.1137 pendingReward=0 tℏ
-06:46:47 REPAY (atomic: USDC to lenders + collateral home): SUCCESS (local:0.0.1137@1796453201.842744297)
-06:46:47   ok: repay succeeded (SUCCESS)
-06:46:47   ok: lenders received principal + interest: 0.0.1133=24.230137, 0.0.1134=16.153425, 0.0.1135=40.383562
-06:46:47   ok: borrower paid 80.767124 USDC
-06:46:47   ok: collateral 5000 HBAR home (less the borrower's tx fee)
-06:46:47   ok: escrow empty
-06:46:47 HCS 0.0.1139 <- repaid: SUCCESS (local:0.0.1127@1796453203.881838660)
-06:46:47 
-===== loan-3: borrower 0.0.1138 asks 60 USDC against 4000 HBAR =====
-06:46:47 lender agent (cache) terms: {"ltv":0.334,"liqLtv":0.45,"aprPct":25,"termDays":15}  | fixed rules would say: {"ltv":0.5,"liqLtv":0.75,"aprPct":10,"termDays":30}
-06:46:47   reasoning: LTV=60/179.516≈0.334 (within 0.2‑0.6). Vol 30d annualised 0.698 and 30d price drop –33.5% demand higher safety margin; set liqLtv≥ltv+0.10 →0.45. High volatility warrants APR 25% (≤40). Short 15‑day term limits exposure.
-06:46:48 HCS 0.0.1139 <- terms: SUCCESS (local:0.0.1127@1796453200.897712405)
-06:46:48 create escrow (2-of-3: borrower, lender agent, oracle committee 2-of-3): SUCCESS (local:0.0.1127@1796453203.787818935)
-06:46:48 schedule safety exit 3999.95 HBAR at 2026-12-05T06:49:18.000Z: SUCCESS (local:0.0.1127@1796453203.174636779)
-06:46:48   exit schedule 0.0.1150 (scheduled tx 0.0.1127@1796453203.174636779?scheduled)
-06:46:48   ok: borrower guardian: escrow key is 2-of-3 and exit is immutable, escrow-paid, waits for expiry 
-06:46:49 OPEN (atomic: collateral in + approved USDC out): SUCCESS (local:0.0.1127@1796453205.167274865)
-06:46:49   ok: open succeeded (SUCCESS)
-06:46:49   ok: exactly 4000 HBAR moved borrower -> escrow
-06:46:49   ok: borrower received 59.958344 USDC
-06:46:49   ok: lenders paid pro-rata to allowance: 0.0.1133=17.987503, 0.0.1134=11.991669, 0.0.1135=29.979172
-06:46:49   escrow 0.0.1149 staking: stakedAccountId=0.0.1138 pendingReward=0 tℏ
-06:46:49   lender agent and oracles go OFFLINE; borrower pays lenders directly with only their own key
-06:46:49 borrower pays lenders directly: SUCCESS (local:0.0.1138@1796453206.132317067)
-06:46:49   ok: borrower paid 60.574355 USDC to lenders
-06:46:49   waiting for the exit at 2026-12-05T06:49:18.000Z (no transactions sent meanwhile)
-06:49:27   ok: safety exit returned exactly 3999.95 HBAR with no agent online
-06:49:27   ok: exit ran at 2026-12-05T06:49:18.038Z (expiry 2026-12-05T06:49:18.000Z)
-06:52:58 poke: one unrelated 1-tinybar transfer: SUCCESS (local:0.0.2@1796453574.493940741)
-06:52:58   ok: loan-1 exit came due against the emptied escrow: schedule gone, borrower and escrow balances unchanged
-06:52:58   ok: loan-2 exit came due against the emptied escrow: schedule gone, borrower and escrow balances unchanged
-06:52:58 
-HCS audit copy: runs/2026-12-05T06-45-40-972Z/hcs.jsonl  agents: runs/2026-12-05T06-45-40-972Z/agents.json
-06:52:58 ALL ASSERTIONS PASSED
+07:17:15   venue-watcher (cache): LIQUIDATE conf=0.93 :: All three deep venues (depth $0.6‑1.3M, volume $3.1‑6.9M, trades 340‑7800) show LTV 0.659‑0.662 > liqLtv 0.6; median LTV 0.66 breaches threshold
+07:17:16 HCS 0.0.1189 <- vote: SUCCESS (local:0.0.1176@1796455032.522841764)
+07:17:16   trend-reader (cache): LIQUIDATE conf=0.85 :: LTV 0.66>0.6. 12h median price fell ~30% (0.0449→0.0309). 30‑day closes dropped from ~0.067 to ~0.045, a broad, sustained decline, not a thin‑venue spike.
+07:17:16 HCS 0.0.1190 <- vote: SUCCESS (local:0.0.1177@1796455032.938031678)
+07:17:16   risk-officer (cache): LIQUIDATE conf=0.85 :: Median LTV 0.66 > breach, worst 0.662; 4.2x avg 24h volume and $2.06M depth at 2% price move indicate deep, high‑volume support for price drop.
+07:17:16 HCS 0.0.1191 <- vote: SUCCESS (local:0.0.1178@1796455028.814868229)
+07:17:16   committee: liquidate (signers: venue-watcher, trend-reader, risk-officer); code gate (median breach) true; fixed median rule would liquidate
+07:17:16 HCS 0.0.1187 <- committee: SUCCESS (local:0.0.1175@1796455032.249834027)
+07:17:16   ok: committee voted 2-of-3 to liquidate on the real crash and the code gate agrees
+07:17:17 LIQUIDATE (escrow -> liquidator, remainder -> borrower): INVALID_SIGNATURE
+07:17:17   ok: lender agent + ONE oracle cannot liquidate (INVALID_SIGNATURE)
+07:17:17 LIQUIDATE (escrow -> liquidator, remainder -> borrower): SUCCESS (local:0.0.1175@1796455029.308412651)
+07:17:17   ok: liquidation transfer signed by lender agent + venue-watcher + trend-reader + risk-officer (SUCCESS)
+07:17:17   ok: liquidator received 3398.96652817 HBAR
+07:17:17   ok: borrower got the unseized 1601.03347183 HBAR back in the same transfer
+07:17:17   ok: escrow empty
+07:17:17 stub DEX: sell 3398.96652817 HBAR @ 0.030926 -> 104.590855 USDC: SUCCESS (local:0.0.1179@1796455033.815456656)
+07:17:18 SETTLE (USDC to lenders, surplus to borrower): SUCCESS (local:0.0.1179@1796455032.570620053)
+07:17:18   ok: lenders repaid 30.616439 + 20.410959 + 51.027397 USDC (owed 30.616439 + 20.410959 + 51.027397)
+07:17:18   ok: surplus 2.53606 USDC to borrower
+07:17:18   ok: liquidator keeps nothing
+07:17:18 HCS 0.0.1188 <- liquidation: SUCCESS (local:0.0.1179@1796455032.039170398)
+07:17:18 
+===== loan-2: borrower 0.0.1185 asks 80 USDC against 5000 HBAR =====
+07:17:18 lender agent (cache) terms: {"ltv":0.357,"liqLtv":0.55,"aprPct":25,"termDays":14}  | fixed rules would say: {"ltv":0.5,"liqLtv":0.75,"aprPct":10,"termDays":30}
+07:17:18   reasoning: LTV=80/224.395≈0.357 (0.2‑0.6). Vol 0.698 and -33.5% 30‑d trend → high risk, liqLtv≥0.457; set 0.55 for safety. 14‑day term, APR 25% balances risk vs borrower need.
+07:17:18 HCS 0.0.1187 <- terms: SUCCESS (local:0.0.1175@1796455035.628655820)
+07:17:19 create escrow (2-of-3: borrower, lender agent, oracle committee 2-of-3): SUCCESS (local:0.0.1175@1796455034.943260102)
+07:17:19 schedule safety exit 4999.95 HBAR at 2026-12-05T07:23:49.000Z: SUCCESS (local:0.0.1175@1796455032.420654949)
+07:17:19   exit schedule 0.0.1196 (scheduled tx 0.0.1175@1796455032.420654949?scheduled)
+07:17:19   ok: borrower guardian: escrow key is 2-of-3 and exit is immutable, escrow-paid, waits for expiry 
+07:17:19 OPEN (atomic: collateral in + approved USDC out): SUCCESS (local:0.0.1175@1796455033.439104139)
+07:17:19   ok: open succeeded (SUCCESS)
+07:17:19   ok: exactly 5000 HBAR moved borrower -> escrow
+07:17:19   ok: borrower received 80 USDC
+07:17:19   ok: lenders paid pro-rata to allowance: 0.0.1181=24, 0.0.1182=16, 0.0.1183=40
+07:17:19   staking: escrow 0.0.1195 stakedAccountId=0.0.1185 | borrower stakedNodeId=0 stakedToMe=5000 ℏ pendingReward=0 tℏ
+07:17:20 REPAY (atomic: USDC to lenders + collateral home): SUCCESS (local:0.0.1185@1796455033.502764114)
+07:17:20   ok: repay succeeded (SUCCESS)
+07:17:20   ok: lenders received principal + interest: 0.0.1181=24.230137, 0.0.1182=16.153425, 0.0.1183=40.383562
+07:17:20   ok: borrower paid 80.767124 USDC
+07:17:20   ok: collateral 5000 HBAR home (less the borrower's tx fee)
+07:17:20   ok: escrow empty
+07:17:20 HCS 0.0.1187 <- repaid: SUCCESS (local:0.0.1175@1796455033.137020497)
+07:17:20 
+===== loan-3: borrower 0.0.1186 asks 60 USDC against 4000 HBAR =====
+07:17:20 lender agent (cache) terms: {"ltv":0.334,"liqLtv":0.45,"aprPct":25,"termDays":15}  | fixed rules would say: {"ltv":0.5,"liqLtv":0.75,"aprPct":10,"termDays":30}
+07:17:20   reasoning: LTV=60/179.516≈0.334 (within 0.2‑0.6). Vol 30d annualised 0.698 and 30d price drop –33.5% demand higher safety margin; set liqLtv≥ltv+0.10 →0.45. High volatility warrants APR 25% (≤40). Short 15‑day term limits exposure.
+07:17:20 HCS 0.0.1187 <- terms: SUCCESS (local:0.0.1175@1796455036.995969858)
+07:17:21 create escrow (2-of-3: borrower, lender agent, oracle committee 2-of-3): SUCCESS (local:0.0.1175@1796455036.719522357)
+07:17:21 schedule safety exit 3999.95 HBAR at 2026-12-05T07:19:51.000Z: SUCCESS (local:0.0.1175@1796455035.720144326)
+07:17:21   exit schedule 0.0.1198 (scheduled tx 0.0.1175@1796455035.720144326?scheduled)
+07:17:21   ok: borrower guardian: escrow key is 2-of-3 and exit is immutable, escrow-paid, waits for expiry 
+07:17:21 OPEN (atomic: collateral in + approved USDC out): SUCCESS (local:0.0.1175@1796455034.935631250)
+07:17:21   ok: open succeeded (SUCCESS)
+07:17:21   ok: exactly 4000 HBAR moved borrower -> escrow
+07:17:21   ok: borrower received 59.958344 USDC
+07:17:21   ok: lenders paid pro-rata to allowance: 0.0.1181=17.987503, 0.0.1182=11.991669, 0.0.1183=29.979172
+07:17:21   staking: escrow 0.0.1197 stakedAccountId=0.0.1186 | borrower stakedNodeId=0 stakedToMe=4000 ℏ pendingReward=0 tℏ
+07:17:21   lender agent and oracles go OFFLINE; borrower pays lenders directly with only their own key
+07:17:21 borrower pays lenders directly: SUCCESS (local:0.0.1186@1796455036.155138964)
+07:17:21   ok: borrower paid 60.574355 USDC to lenders
+07:17:21   waiting for the exit at 2026-12-05T07:19:51.000Z (no transactions sent meanwhile)
+07:20:00   ok: safety exit returned exactly 3999.95 HBAR with no agent online
+07:20:00   ok: exit ran at 2026-12-05T07:19:51.046Z (expiry 2026-12-05T07:19:51.000Z)
+07:23:57   exits of loans 1 and 2 processed without any traffic: true
+07:23:57   ok: loan-1 exit came due against the emptied escrow: schedule gone, borrower and escrow balances unchanged
+07:23:57   ok: loan-2 exit came due against the emptied escrow: schedule gone, borrower and escrow balances unchanged
+07:23:57 
+HCS audit copy: runs/2026-12-05T07-17-02-811Z/hcs.jsonl  agents: runs/2026-12-05T07-17-02-811Z/agents.json
+07:23:57 ALL ASSERTIONS PASSED
 EXIT 0
