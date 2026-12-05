@@ -17,7 +17,7 @@ import { castVote, oracleNamed, type Ballot } from "./oracles.ts";
 import { liveSnapshot, marketInputs, median, type Market, type Snapshot } from "../market.ts";
 import { liquidationPlan, MAX_SCHEDULE_SECONDS } from "../math.ts";
 import { KEEPER_BUFFER_BPS } from "./liquidator.ts";
-import { scheduleSignatures } from "../protocol.ts";
+import { EXIT_FEE_RESERVE, scheduleSignatures } from "../protocol.ts";
 import { model } from "../llm.ts";
 
 const label = process.argv[2], persona = process.argv[3];
@@ -141,11 +141,12 @@ async function sign(what: string, r: any, check: (r: any) => Promise<string[]>) 
 const WATCH = Number(process.env.WATCH_SECONDS ?? (network === "local" ? 0 : 300));
 const stagger = Number(process.env.ORACLE_INDEX ?? 0) * 20_000; // the public price API rate-limits; oracles take turns
 let nextWatch = Date.now() + (WATCH ? WATCH * 1000 + stagger : Infinity), watchNo = 0;
-/** Closed once the exit ran (the escrow keeps only fee dust) or the escrow is empty (liquidated). */
+/** Closed once the exit ran or the loan was liquidated. The escrow then holds at most the exit's fee reserve, which is
+ *  checked first because the mirror node can index the exit's execution some seconds after the balance moved. */
 async function isOpen(name: string, escrow: string) {
+  if ((await hbarOf(escrow).catch(() => 0)) <= EXIT_FEE_RESERVE) return false;
   const exitId = await text(name, "hedera.exitSchedule");
-  const exited = exitId ? await scheduleSignatures(exitId).then((s) => !!s.executedAt || s.deleted).catch(() => false) : false;
-  return !exited && (await hbarOf(escrow).catch(() => 0)) > 0;
+  return !(exitId && (await scheduleSignatures(exitId).then((s) => !!s.executedAt || s.deleted).catch(() => false)));
 }
 async function watch() {
   const open: string[] = [];
