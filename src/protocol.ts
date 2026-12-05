@@ -1,7 +1,7 @@
 // The whole "protocol": an escrow account keyed 2-of-3, and four native transactions. No contract, no pool.
 import { AccountCreateTransaction, AccountId, AccountInfoQuery, Hbar, Key, KeyList, PrivateKey, PublicKey, ScheduleCreateTransaction,
   ScheduleInfoQuery, Timestamp, TokenId, TransactionId, TransactionRecordQuery, TransferTransaction } from "@hashgraph/sdk";
-import { client, exec, Party } from "./hedera.ts";
+import { client, exec, log, Party } from "./hedera.ts";
 
 // The escrow pays the exit's own fee at execution, so the exit cannot be for the full balance (probe: full-balance exit fails).
 export const EXIT_FEE_RESERVE = Number(process.env.EXIT_FEE_RESERVE_TINYBAR ?? 5_000_000); // 0.05 HBAR
@@ -31,6 +31,7 @@ export async function createExit(escrow: AccountId, borrower: AccountId, amount:
     .setScheduleMemo("keyring-credit safety exit").setTransactionId(TransactionId.generate(a.lender.id)),
     [a.lender.key, a.oracles[0].key, a.oracles[1].key]);
   if (!r.ok) throw new Error(`exit schedule failed: ${r.status}`);
+  log(`  exit schedule ${r.receipt!.scheduleId} (scheduled tx ${r.receipt!.scheduledTransactionId})`);
   return { scheduleId: r.receipt!.scheduleId!, scheduledTxId: r.receipt!.scheduledTransactionId! };
 }
 
@@ -87,6 +88,6 @@ export function liquidateTransfer(o: { escrow: AccountId; liquidator: AccountId;
 
 // After a schedule runs, ScheduleInfoQuery returns INVALID_SCHEDULE_ID; the record (kept ~3 min on a node) is the evidence.
 export async function scheduledOutcome(scheduledTxId: TransactionId) {
-  const rec = await new TransactionRecordQuery().setTransactionId(scheduledTxId).setValidateReceiptStatus(false).execute(client);
+  const rec = await new TransactionRecordQuery().setTransactionId(scheduledTxId).setValidateReceiptStatus(false).setMaxAttempts(8).execute(client);
   return { status: rec.receipt.status.toString(), consensus: rec.consensusTimestamp.toDate().toISOString() };
 }
