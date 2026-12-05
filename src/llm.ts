@@ -15,7 +15,7 @@ const CACHE = "llm-cache";
 export async function askJson(system: string, user: string): Promise<{ json: Record<string, unknown>; source: "cache" | "live" }> {
   const hash = createHash("sha256").update(JSON.stringify([model, system, user])).digest("hex").slice(0, 24);
   const file = `${CACHE}/${hash}.json`;
-  if (existsSync(file)) return { json: JSON.parse(readFileSync(file, "utf8")).json, source: "cache" };
+  if (existsSync(file) && process.env.LLM_NO_CACHE !== "1") return { json: JSON.parse(readFileSync(file, "utf8")).json, source: "cache" };
   if (process.env.LLM_OFFLINE === "1") throw new Error(`LLM_OFFLINE=1 and no cached answer (${hash})`);
   const key = process.env[p.keyEnv];
   if (!key) throw new Error(`missing ${p.keyEnv}`);
@@ -35,7 +35,7 @@ export async function askJson(system: string, user: string): Promise<{ json: Rec
     const content = ((await r.json()) as any).choices?.[0]?.message?.content ?? "";
     const json = JSON.parse(content); // a non-JSON answer throws; callers treat that as "no proposal" / abstain
     mkdirSync(CACHE, { recursive: true });
-    writeFileSync(file, JSON.stringify({ model, system, user, json }, null, 1));
+    if (process.env.LLM_NO_CACHE !== "1") writeFileSync(file, JSON.stringify({ model, system, user, json }, null, 1)); // sampling runs leave the cache alone
     return { json, source: "live" };
   }
 }
