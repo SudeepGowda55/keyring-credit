@@ -8,7 +8,9 @@ export type Msg = { seq: number; at: string; body: any };
 
 export async function readTopic(topic: string, afterSeq: number): Promise<Msg[]> {
   if (mirrorBase) {
-    const r = await mirror<any>(`/api/v1/topics/${topic}/messages?sequencenumber=gt:${afterSeq}&order=asc&limit=100`).catch(() => ({ body: null }));
+    // the mirror node refuses "gt:0" (sequence numbers start at 1), so ask for gte:after+1; a refused query is an error, not silence
+    const r = await mirror<any>(`/api/v1/topics/${topic}/messages?sequencenumber=gte:${afterSeq + 1}&order=asc&limit=100`);
+    if (r.status !== 200 && r.status !== 404) throw new Error(`mirror topic ${topic} messages: HTTP ${r.status}`);
     return (r.body?.messages ?? []).map((m: any) => {
       let body: any = null;
       try { body = JSON.parse(Buffer.from(m.message, "base64").toString("utf8")); } catch { /* not ours */ }
