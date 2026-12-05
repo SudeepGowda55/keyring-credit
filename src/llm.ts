@@ -3,12 +3,15 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
-const providers: Record<string, { base: string; model: string; keyEnv: string }> = {
-  groq: { base: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b", keyEnv: "GROQ_API_KEY" },
-  custom: { base: process.env.LLM_BASE_URL ?? "", model: process.env.LLM_MODEL ?? "", keyEnv: "LLM_API_KEY" },
+const providers: Record<string, { base: string; model: string; keyEnv: string; temperature?: number }> = {
+  openai: { base: "https://api.openai.com/v1", model: "gpt-5.4", keyEnv: "OPENAI_API_KEY" }, // the committed answers come from this one
+  groq: { base: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b", keyEnv: "GROQ_API_KEY", temperature: 0.2 },
+  custom: { base: process.env.LLM_BASE_URL ?? "", model: process.env.LLM_MODEL ?? "", keyEnv: "LLM_API_KEY", temperature: 0.2 },
 };
-const p = providers[process.env.LLM_PROVIDER ?? "groq"];
-if (!p) throw new Error(`unknown LLM_PROVIDER ${process.env.LLM_PROVIDER}`);
+// Default: OpenAI if its key is set (or nothing is set, so LLM_OFFLINE=1 replays the committed gpt-5.4 answers), else Groq.
+export const provider = process.env.LLM_PROVIDER ?? (process.env.OPENAI_API_KEY || !process.env.GROQ_API_KEY ? "openai" : "groq");
+const p = providers[provider];
+if (!p) throw new Error(`unknown LLM_PROVIDER ${provider}`);
 export const model = process.env.LLM_MODEL ?? p.model;
 const CACHE = "llm-cache";
 
@@ -20,12 +23,12 @@ export async function askJson(system: string, user: string): Promise<{ json: Rec
   const key = process.env[p.keyEnv];
   if (!key) throw new Error(`missing ${p.keyEnv}`);
   for (let attempt = 0; ; attempt++) {
-    // A hung connection must not stall a loan past its safety exit: give up after 45 s and retry.
+    // A hung connection must not stall a loan past its safety exit: give up after 90 s and retry.
     const r = await fetch(`${p.base}/chat/completions`, {
-      signal: AbortSignal.timeout(45_000),
+      signal: AbortSignal.timeout(90_000),
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-      body: JSON.stringify({ model, temperature: 0.2, response_format: { type: "json_object" },
+      body: JSON.stringify({ model, ...(p.temperature !== undefined ? { temperature: p.temperature } : {}), response_format: { type: "json_object" },
         messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
     }).catch((e) => { if (attempt < 3) return null; throw e; });
     if (!r) continue;
