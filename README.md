@@ -221,6 +221,8 @@ Lender HCS topic: [0.0.11744264](https://hashscan.io/testnet/topic/0.0.11744264)
 [0.0.11744219](https://hashscan.io/testnet/token/0.0.11744219). On the wick, all three oracles held (confidence
 0.99 / 0.76 / 0.9), so the lowest-confidence hold (trend-reader) was pruned. The sweep returned 139.97 HBAR and 6.5 USDC
 to the operator, deleted 9 accounts and kept the 5 ENS-named agents so the directory keeps resolving.
+The pruned `oracle-b` (its account deleted in the sweep) then had its ENS records cleared with `scripts/ens-retire.ts`
+([tx](https://sepolia.etherscan.io/tx/0xf8576a4b4bc1cbde70abb7bf8a6a7bfaf3fde7f435b97fe57ebe431461113ae1)), so its name no longer points at a dead account.
 
 `evidence/probe-testnet.txt` is the earlier single-escrow probe: a 2-of-3 KeyList escrow whose `waitForExpiry` exit did
 not run early, then ran 89 ms after expiry with no traffic.

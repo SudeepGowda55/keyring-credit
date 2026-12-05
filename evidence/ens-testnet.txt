@@ -33,3 +33,4 @@ name loan-2.keyring-credit.eth: https://app.ens.domains/loan-2.keyring-credit.et
 register loan-3.keyring-credit.eth (lender agent): https://sepolia.etherscan.io/tx/0x47c283055ff66cab18c8a05bd34b548c85952794d3d902acecdfd30ba98929ad
 records for loan-3.keyring-credit.eth (lender agent): https://sepolia.etherscan.io/tx/0x3f5ab3cc3b7b962305ca2e27f75819cfecf201232a7dafdb54270bf7710f074b
 name loan-3.keyring-credit.eth: https://app.ens.domains/loan-3.keyring-credit.eth
+clear records for oracle-b.keyring-credit.eth (pruned; its Hedera account was deleted in the sweep; scripts/ens-retire.ts): https://sepolia.etherscan.io/tx/0xf8576a4b4bc1cbde70abb7bf8a6a7bfaf3fde7f435b97fe57ebe431461113ae1
