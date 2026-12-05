@@ -1,6 +1,7 @@
 # Keyring Credit
 
 **Live:** [keyring-credit.vercel.app](https://keyring-credit.vercel.app) · [the testnet run, with the live ENS directory check](https://keyring-credit.vercel.app/run.html)
+**Demo video (4 min):** [docs/keyring-credit-demo.mp4](docs/keyring-credit-demo.mp4), a recorded run on Hedera testnet with ENS on Sepolia
 
 > "I want to borrow dollars against my HBAR without handing it to a pool contract that can be drained."
 
