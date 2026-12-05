@@ -11,12 +11,13 @@ import { writeFileSync } from "node:fs";
 import { AccountAllowanceApproveTransaction, AccountId, AccountInfoQuery, AccountUpdateTransaction, Hbar, PrivateKey, TokenAssociateTransaction,
   TokenCreateTransaction, TokenId, TransactionId, TransferTransaction } from "@hashgraph/sdk";
 import type { Hex } from "viem";
-import { client, exec, hbarOf, ledger, link, linkOf, log, mirror, network, newAccount, operator, Party, tokenOf, usdcFromEnv, waitFor } from "../src/hedera.ts";
+import { client, exec, hbarOf, ledger, link, linkOf, log, mirror, network, newAccount, operator, Party, tokenOf, usdcFromEnv, waitFor, waitMirror } from "../src/hedera.ts";
+import { CAPS, identityProblems, publishIdentity } from "../src/identity.ts";
 import { createEscrow, createExit, EXIT_FEE_RESERVE, liquidateTransfer, Leg, openLoan, repayLoan, scheduledOutcome, scheduleDone,
   verifyBeforeOpen } from "../src/protocol.ts";
 import { createTopic, publish, runDir, auditFile } from "../src/hcs.ts";
 import { allocate, exitExpirySeconds, interestFor, isLiquidatable, liquidationPlan, ltvOf, principalFor, tally } from "../src/math.ts";
-import { marketInputs, median, scriptedShock } from "../src/market.ts";
+import { liveSnapshot, marketInputs, median, scriptedShock } from "../src/market.ts";
 import { model } from "../src/llm.ts";
 import { Book, proposeTerms } from "../src/agents/lender.ts";
 import { castVote, ORACLES, SPARE_ORACLES } from "../src/agents/oracles.ts";
@@ -48,7 +49,7 @@ if (fleet.onFork) await fleet.pub.request({ method: "anvil_setBalance" as any, p
 const dirNow = () => resolveDirectory({ network, pub: fleet.pub }); // the only way anyone learns who the agents are
 
 // ---------- preflight: never spend on a run that cannot finish ----------
-if (network === "mainnet") process.env.PRICE_SOURCE ??= "coingecko"; // real prices only
+if (network !== "local") process.env.PRICE_SOURCE ??= "coingecko"; // live prices off-local; local replays a dated snapshot
 const nBorrowers = profile.fullStory ? 3 : 0; // lite: the operator itself is the borrower
 const caps = lenderCaps(U);
 const pocket = micro(profile.loanUsdc * 0.5);
@@ -99,10 +100,23 @@ try {
   topicOf.set("liquidator", profile.fullStory ? await createTopic(keeper, "keyring-credit liquidator agent") : topicOf.get("lender")!);
   for (const c of committee0) topicOf.set(c.label, await createTopic(oracleParty.get(c.label)!, `keyring-credit oracle ${c.persona}`));
 
+  // ---------- HCS-14: each agent gets a universal agent ID and an HCS-11 profile (signed by itself) that names its ENS name ----------
+  const uaidOf = new Map<string, string>(), profileOf = new Map<string, string>();
+  const identity = async (label: string, p: Party, role: string, bio: string, capabilities: number[]) => {
+    const id = await publishIdentity(p, { ensName: `${label}.${parent}`, role, topic: topicOf.get(label)!.toString(), model, bio, capabilities });
+    uaidOf.set(label, id.uaid); profileOf.set(label, id.profileTopic);
+    log(`  HCS-14 ${label}.${parent}: ${id.uaid.split(";")[0]} (profile ${linkOf("topic", id.profileTopic)})`);
+  };
+  await identity("lender", lenderAgent, "lender", "Prices HBAR-backed USDC loans and co-signs every escrow move.", [CAPS.MARKET_INTELLIGENCE, CAPS.TRANSACTION_ANALYTICS, CAPS.MULTI_AGENT_COORDINATION]);
+  if (profile.fullStory) await identity("liquidator", keeper, "liquidator keeper", "Pays lenders from its own USDC float in the same transfer that seizes collateral.", [CAPS.TRANSACTION_ANALYTICS, CAPS.WORKFLOW_AUTOMATION]);
+  else uaidOf.set("liquidator", uaidOf.get("lender")!); // lite: the lender agent's account answers as the liquidator, under its own UAID
+  for (const c of committee0) await identity(c.label, oracleParty.get(c.label)!, `oracle ${c.persona}`, `Oracle committee member (${c.persona}): votes on whether a price breach is real.`,
+    [CAPS.MARKET_INTELLIGENCE, CAPS.FRAUD_DETECTION, CAPS.MULTI_AGENT_COORDINATION]);
+
   // ---------- ENS: publish the directory; from here on nothing about the agents is passed in-process ----------
   await fleet.setup();
   const card = (role: string, p: Party, label: string) => ({ role, account: p.id.toString(), topic: topicOf.get(label)!.toString(),
-    publicKey: p.key.publicKey.toStringDer(), network });
+    publicKey: p.key.publicKey.toStringDer(), network, uaid: uaidOf.get(label)! });
   await fleet.publishAgent("lender", card("lender", lenderAgent, "lender"));
   await fleet.publishAgent("liquidator", card("liquidator", keeper, "liquidator"));
   for (const c of committee0) await fleet.publishAgent(c.label, card(`oracle ${c.persona}`, oracleParty.get(c.label)!, c.label));
@@ -112,11 +126,17 @@ try {
 
   let dir = await dirNow();
   log(`ENS directory @ block ${dir.block}: lender ${dir.lender.account}, committee ${dir.committee.threshold}-of-[${dir.committee.members.map((m) => m.name).join(", ")}]`);
+  {
+    const ids = await identityProblems(dir);
+    check(!ids.problems.length, `every agent's HCS-14 identity links both ways: ENS hcs14.uaid -> account memo -> HCS-11 profile (submit key = the agent) -> same ENS name` +
+      (network === "local" ? " (local: no mirror node, profile bytes not read back)" : ` (${ids.profiles} profiles read from the mirror node and hash-checked)`) + ` ${ids.problems.join("; ")}`);
+  }
   const personaOf = new Map<string, string>(committee0.map((c) => [c.label, c.persona]));
   const partyOfAccount = (acct: string) => [...oracleParty.values()].find((p) => p.id.toString() === acct)!;
   const labelOf = (name: string) => name.split(".")[0];
   writeFileSync(`${runDir}/agents.json`, JSON.stringify([dir.lender, dir.liquidator, ...dir.committee.members].map((c) => ({ ens: c.name,
-    records: { [KEY.network]: c.network, [KEY.account]: c.account, [KEY.topic]: c.topic, [KEY.publicKey]: c.publicKey,
+    records: { [KEY.network]: c.network, [KEY.account]: c.account, [KEY.topic]: c.topic, [KEY.publicKey]: c.publicKey, [KEY.uaid]: c.uaid,
+      hcs11Profile: profileOf.get(labelOf(c.name)) ?? profileOf.get("lender"),
       description: `keyring-credit ${labelOf(c.name) === "lender" ? "lender" : labelOf(c.name) === "liquidator" ? "liquidator" : personaOf.get(labelOf(c.name)) ?? labelOf(c.name)} agent` } })), null, 1));
 
   // ---------- USDC: real token (Circle on mainnet, or USDC_TOKEN_ID), or a self-created "test USDC" with the operator as treasury ----------
@@ -170,6 +190,8 @@ try {
       fixedRulesWouldSay: p.fixed, principalUsdc: principal / U, interestUsdc: interest / U, spot: market.spot, vol30d: market.vol30d,
       reasoning: p.reasoning });
 
+    const lid = await identityProblems(lenderDir); // the lender agent will not key an escrow to agents whose identity does not check out
+    if (lid.problems.length) throw new Error(`lender agent refuses ${label}: ${lid.problems.join("; ")}`);
     const escrow = await createEscrow(borrower, lenderDir, lenderAgent);
     reg.escrow(`escrow ${label}`, escrow, [borrower.key, lenderAgent.key]);
     const now = Math.floor(Date.now() / 1000);
@@ -211,12 +233,14 @@ try {
     return { problems: await verifyBeforeOpen({ escrow, borrower, dir: d, scheduleId, amount, expirySec }), dir: d };
   }
 
-  async function committeeRound(loan: Loan, kind: "wick" | "crash", crashPrice: number) {
+  async function committeeRound(loan: Loan, kind: "wick" | "crash" | "live", crashPrice = 0) {
     const escrowBal = await hbarOf(loan.escrow);
-    const snap = scriptedShock(kind, loan.market.spot, crashPrice);
+    const snap = kind === "live" ? await liveSnapshot() : scriptedShock(kind, loan.market.spot, crashPrice);
     const prices = Object.values(snap.venues), med = median(prices);
     const ltvMedian = ltvOf(loan.debt, escrowBal, med);
-    log(`\n--- ${loan.label} shock "${kind}" (SCRIPTED): venues ${JSON.stringify(snap.venues)}  LTV@median=${ltvMedian.toFixed(3)} liqLtv=${loan.terms.liqLtv}`);
+    log(kind === "live"
+      ? `\n--- ${loan.label} LIVE market data (${snap.source}): venues ${JSON.stringify(snap.venues)}  LTV@median=${ltvMedian.toFixed(3)} liqLtv=${loan.terms.liqLtv}`
+      : `\n--- ${loan.label} INJECTED SHOCK "${kind}" (scripted scenario, not market data): venues ${JSON.stringify(snap.venues)}  LTV@median=${ltvMedian.toFixed(3)} liqLtv=${loan.terms.liqLtv}`);
     const gate = isLiquidatable({ ltvNow: ltvMedian, liqLtv: loan.terms.liqLtv, nowSec: 0, maturitySec: 1 }); // demo clock: before maturity
     const ctx = { snap, market: loan.market, debtUsdc: loan.debt, collateralTinybar: escrowBal, liqLtv: loan.terms.liqLtv, daysToMaturity: loan.terms.termDays };
     const ballots = [];
@@ -226,7 +250,7 @@ try {
       const b = { ...(await castVote(o, ctx)), label: lbl };
       ballots.push(b);
       log(`  ${lbl} ${o.name} (${b.llm ?? "-"}): ${b.vote.toUpperCase()} conf=${b.confidence ?? "-"} :: ${b.reason}`);
-      await publish(topicOf.get(lbl)!, oracleParty.get(lbl)!, { type: "vote", loan: loan.label, shock: kind, model, ens: m.name, oracle: b.oracle, vote: b.vote,
+      await publish(topicOf.get(lbl)!, oracleParty.get(lbl)!, { type: "vote", loan: loan.label, shock: kind, data: kind === "live" ? "live" : "injected scenario", model, ens: m.name, oracle: b.oracle, vote: b.vote,
         confidence: b.confidence, reason: b.reason, llm: b.llm });
     }
     const t = tally(ballots);
@@ -254,29 +278,39 @@ try {
       check(!bad.ok && after.every((x, i) => x === before[i]), `over-allowance open rejected (${bad.status}) and nothing moved`);
     }
 
+    if (process.env.PRICE_SOURCE === "coingecko") { // off-local: the committee first watches the real market
+      const live = await committeeRound(loan1, "live");
+      check(!live.gate && live.t.decision !== "liquidate", `live market: committee ${live.t.decision}s and the code gate agrees (no breach at real prices)`);
+    }
     const crashPrice = (loan1.debt * 100) / (loan1.collateral * (loan1.terms.liqLtv + 0.06)); // the price where LTV = liqLtv + 6 points
     const wick = await committeeRound(loan1, "wick", crashPrice);
     check(wick.gate, "wick breaches the median-price rule (a fixed rule would liquidate here)");
     check(wick.t.decision !== "liquidate", `committee did not liquidate on the wick (decision: ${wick.t.decision})`);
     check((await hbarOf(loan1.escrow)) === loan1.collateral, "escrow untouched after the wick");
 
-    // Evolution: the oracle that called the wick wrong is pruned and a new one is grown, in ENS only.
-    const wrong = wick.ballots.filter((b) => b.vote === "liquidate").map((b) => b.label);
-    if (wrong.length) {
-      const pruned = wrong[0], spare = SPARE_ORACLES[0], newLabel = "oracle-d";
+    // Evolution, in ENS only: the oracle that called the wick wrong is pruned; if every oracle held, the one least sure of the
+    // right call (lowest confidence in its hold, or an abstention) is replaced. A new oracle is grown in its place.
+    const wrong = wick.ballots.filter((b) => b.vote === "liquidate");
+    const weakest = [...wick.ballots].sort((a, b) => (a.vote === "abstain" ? -1 : a.confidence ?? 0) - (b.vote === "abstain" ? -1 : b.confidence ?? 0))[0];
+    const why = wrong.length ? `voted liquidate on a wick the committee held`
+      : weakest.vote === "abstain" ? `abstained on the wick` : `least sure of the right call on the wick (hold at confidence ${weakest.confidence} vs ${wick.ballots.filter((b) => b !== weakest).map((b) => b.confidence).join("/")})`;
+    {
+      const pruned = (wrong[0] ?? weakest).label, spare = SPARE_ORACLES[0], newLabel = "oracle-d";
       const fresh = await mk(`oracle ${newLabel} ${spare.name}`, seed, true);
       oracleParty.set(newLabel, fresh); personaOf.set(newLabel, spare.name);
       topicOf.set(newLabel, await createTopic(fresh, `keyring-credit oracle ${spare.name}`));
+      await identity(newLabel, fresh, `oracle ${spare.name}`, `Oracle committee member (${spare.name}): votes on whether a price breach is real.`,
+        [CAPS.MARKET_INTELLIGENCE, CAPS.FRAUD_DETECTION, CAPS.MULTI_AGENT_COORDINATION]);
       await fleet.publishAgent(newLabel, card(`oracle ${spare.name}`, fresh, newLabel));
       const members = dir.committee.members.map((m) => labelOf(m.name)).filter((l) => l !== pruned).concat(newLabel);
       await fleet.publishCommittee(members, dir.committee.threshold);
       const prunedParty = oracleParty.get(pruned)!;
       reg.list.find((e) => e.id === prunedParty.id.toString())!.keep = false; // no longer named in the committee: delete at sweep
       dir = await dirNow();
-      check(dir.committee.members.map((m) => labelOf(m.name)).join(",") === members.join(","), `committee re-seated in ENS: ${pruned} (${personaOf.get(pruned)}) pruned for calling the wick, ${newLabel} (${spare.name}) grown: [${members.join(", ")}]`);
-      await publish(topicOf.get("lender")!, lenderAgent, { type: "evolution", reason: `${pruned} voted liquidate on a wick the committee held`, pruned: `${pruned}.${parent}`,
+      check(dir.committee.members.map((m) => labelOf(m.name)).join(",") === members.join(","), `committee re-seated in ENS: ${pruned} (${personaOf.get(pruned)}) pruned (${why}), ${newLabel} (${spare.name}) grown: [${members.join(", ")}]`);
+      await publish(topicOf.get("lender")!, lenderAgent, { type: "evolution", reason: `${pruned} ${why}`, pruned: `${pruned}.${parent}`,
         added: `${newLabel}.${parent}`, members: members.map((m) => `${m}.${parent}`), threshold: dir.committee.threshold, ensBlock: dir.block });
-    } else log("  every oracle held on the wick: nobody to prune");
+    }
 
     const crash = await committeeRound(loan1, "crash", crashPrice);
     check(crash.t.decision === "liquidate" && crash.gate, "committee voted 2-of-3 to liquidate on the real crash and the code gate agrees");
@@ -318,6 +352,16 @@ try {
       const m = await guardian(escrow, b2, exit.scheduleId, amt, exp);
       check(m.problems.some((p) => p.includes("cannot resolve the ENS directory")), `committee record removed: guardian refuses ("${m.problems[0]}")`);
       await fleet.setTexts(fleet.agents, `committee.${parent}`, { [KEY.members]: dir.committee.members.map((x) => labelOf(x.name)).join(",") });
+      // Hedera side of the identity link: the oracle's account memo is pointed at another agent's profile
+      const vp = oracleParty.get(lbl)!, own = `hcs-11:hcs://1/${profileOf.get(lbl)}`;
+      const hj = await exec(`  ${victim.name}'s account memo -> the lender's HCS-11 profile`, new AccountUpdateTransaction().setAccountId(vp.id)
+        .setAccountMemo(`hcs-11:hcs://1/${profileOf.get("lender")}`).setTransactionId(TransactionId.generate(vp.id)), [vp.key]);
+      if (network !== "local") await waitMirror(hj.txId ?? null);
+      const h = await guardian(escrow, b2, exit.scheduleId, amt, exp);
+      check(h.problems.some((p) => p.includes(`identity link broken for ${victim.name}`)), `HCS-14 profile hijacked: guardian refuses ("${h.problems.find((p) => p.includes("identity"))}")`);
+      const rs = await exec(`  ${victim.name}'s account memo restored`, new AccountUpdateTransaction().setAccountId(vp.id).setAccountMemo(own)
+        .setTransactionId(TransactionId.generate(vp.id)), [vp.key]);
+      if (network !== "local") await waitMirror(rs.txId ?? null);
       const after = { ...(await snapshot(b2)), escrow: await hbarOf(escrow) };
       check(JSON.stringify(after) === JSON.stringify(before), "nothing moved while ENS was wrong (borrower, lenders, escrow balances unchanged)");
       log("  records restored; the guardian reads ENS again");
@@ -345,6 +389,10 @@ try {
     : await originate("loan-1", b3, collat, ask, "Bridge loan, will repay on time.", DEMO_EXIT);
   check(loan3.dir.committee.members.map((m) => m.name).join(",") === dir.committee.members.map((m) => m.name).join(","),
     `loan-3 escrow keyed to the current ENS committee [${loan3.dir.committee.members.map((m) => labelOf(m.name)).join(", ")}]`);
+  if (!profile.fullStory && process.env.PRICE_SOURCE === "coingecko") { // lite: the committee watches the real market once
+    const live = await committeeRound(loan3, "live");
+    check(!live.gate && live.t.decision !== "liquidate", `live market: committee ${live.t.decision}s and the code gate agrees (no breach at real prices)`);
+  }
   {
     log("  lender agent and oracles go OFFLINE; borrower pays lenders directly with only their own key");
     const pay = new TransferTransaction().setTransactionId(TransactionId.generate(b3.id)).addTokenTransfer(usd, b3.id, -loan3.debt);
