@@ -2,9 +2,7 @@
 
 **Live:** [keyring-credit.vercel.app](https://keyring-credit.vercel.app) · [the testnet run, with the live ENS directory check](https://keyring-credit.vercel.app/run.html)
 
-**Demo video (4 min):** [docs/keyring-credit-demo.mp4](docs/keyring-credit-demo.mp4), a recorded run on Hedera testnet with ENS on Sepolia
-
-> "I want to borrow dollars against my HBAR without handing it to a pool contract that can be drained."
+**Demo video (4 min):** see [Demo video](#demo-video) below.
 
 USDC loans backed by HBAR on Hedera with **no lending contract and no pooled custody**. Each loan's collateral sits in its
 own Hedera account keyed 2-of-3 (borrower, lender agent, oracle committee). Lenders never deposit; they grant a native
@@ -26,19 +24,37 @@ ENS parent, and an OpenAI (or Groq) key for the agents. It checks the balances, 
 HashScan and Etherscan links on every step: agents are created with HCS-14 identities and ENS names, the lender agent
 prices the loan from live HBAR market data, the borrower's guardian checks the escrow and every identity against ENS,
 the loan opens in one atomic transfer, the committee watches the live market, the borrower repays the lender directly
-and the safety exit returns the collateral with no agent online. Leftovers are swept back to your account.
+and the pre-signed safety exit returns the collateral on its own, with no agent signing or sending anything. Leftovers are
+swept back to your account.
+
+## Demo video
+
+[docs/keyring-credit-demo.mp4](docs/keyring-credit-demo.mp4) (4 min): a recorded run on Hedera testnet with ENS on
+Sepolia.
 
 ## Who it is for
 
-- **Borrowers** holding HBAR who need dollars and do not want to sell, and do not want their coins in a shared pool.
-- **Lenders** holding USDC who want yield without moving funds into a contract: their USDC stays in their own account
-  until the moment a loan opens, and they can revoke the allowance at any time.
+**An HBAR holder who needs dollars but wants to keep the HBAR, and keep it staked.** They lock HBAR in an escrow account
+that exists only for their loan, and that escrow is proxy-staked to their own account (`stakedAccountId`), so the
+collateral keeps counting toward their stake while they hold the USDC (whether rewards reach them is untested; see
+Honest limits). Their coins never sit in a shared pool next to everyone else's.
+
+On the other side, **USDC holders lend without depositing anywhere**: their USDC stays in their own account until the
+moment a loan opens, the lender agent can draw only what their allowance allows, and they can revoke it at any time.
 
 ## Why
 
-Hedera lending has been drained through its pool contracts: Bonzo (~$9M, 2026-07-11; [The Block](https://www.theblock.co/news/defi/2026-07-11-hedera-lending-protocol-bonzo-lend-hit-for-9-million-after-supra-verifier-accepts-manipulated-price-update), [Cointelegraph](https://cointelegraph.com/news/bonzo-lend-9m-oracle-exploit-hedera)) and Sirio (~$2M, 2025-02-01; [DefiLlama hacks record](https://defillama.com/protocol/sirio-finance)).
-A pool contract is one target holding everyone's money. Keyring Credit has nothing like that: each loan is a separate
-account, every movement is a native transfer, and there is no contract code to exploit.
+In July 2026 one manipulated oracle price drained about $9M of pooled funds from Bonzo Lend on Hedera. Bonzo's own account
+is that its contracts worked as designed: Supra's oracle verifier accepted a forged SAUCE price, and the pool lent against
+it ([The Block](https://www.theblock.co/news/defi/2026-07-11-hedera-lending-protocol-bonzo-lend-hit-for-9-million-after-supra-verifier-accepts-manipulated-price-update-407960),
+[Cointelegraph](https://cointelegraph.com/news/bonzo-lend-9m-oracle-exploit-hedera)). DefiLlama's hacks record lists an
+earlier Hedera lending loss too: Sirio Finance, ~$2M on 2025-02-01 in a flash-loan attack whose technical details are not
+public ([DefiLlama](https://defillama.com/protocol/sirio-finance), also in `https://api.llama.fi/hacks`).
+
+A pool turns one bad price into everyone's loss. Keyring Credit answers that in two parts: **each loan is its own escrow
+account**, so there is no shared balance for one bad price to drain, and **the price itself goes through a
+committee of oracles** that each cross-check a snapshot labelled live against their own market data and refuse a doctored
+one, and that need two matching votes before a liquidation can run. There is no lending contract and no pooled balance.
 
 ## How it works
 
@@ -55,8 +71,10 @@ account, every movement is a native transfer, and there is no contract code to e
    agents is configured anywhere else (only the parent name is).
 1. **Lenders approve.** Each lender grants a USDC allowance (`AccountAllowanceApproveTransaction`) to the account that
    `lender.<parent>` points to.
-2. **Lender agent prices the loan.** An LLM sets LTV, liquidation LTV, APR and term from market data (30 daily HBAR
-   closes, volatility, trend). Code clamps every number (LTV ≤ 60%, liquidation LTV ≤ 85% and ≥ LTV + 10 points,
+2. **Lender agent prices the loan.** The lender agent and the keeper are steps of the run script (`scripts/e2e.ts`,
+   `scripts/demo.ts`), not processes of their own; only the oracles run as separate processes. An LLM sets LTV,
+   liquidation LTV, APR and term from market data (30 daily HBAR closes from one CoinGecko series, volatility, trend; no
+   committee vote on this price). Code clamps every number (LTV ≤ 60%, liquidation LTV ≤ 85% and ≥ LTV + 10 points,
    APR 1-40%, term ≤ 60 days) and publishes the model's reasoning next to what a fixed-rule market would have offered.
 3. **Escrow and safety exit.** A fresh account is created with key `2-of-3 [borrower, lender agent, k-of-n [committee]]`,
    every key and the threshold read from ENS,
@@ -76,21 +94,34 @@ account, every movement is a native transfer, and there is no contract code to e
 6. **Repay.** One transfer: borrower USDC → lenders pro-rata (principal + interest), whole escrow balance → borrower.
    Signed by borrower + lender agent (2 of 3).
 7. **Liquidate.** The lender agent publishes a round (the market snapshot) on its HCS topic. Three LLM oracles, **each a
-   separate process holding only its own key**, read it, read the loan's debt and liquidation LTV from its ENS name
-   (`loan-N.<parent>`) and the escrow balance from Hedera, and post `liquidate` or `hold` with a reason to their own HCS
-   topics. With two matching votes and a code check that the loan is really in breach, the lender agent schedules
+   separate process holding only its own key**, read it, read the loan's terms from its ENS name (`loan-N.<parent>`: debt,
+   liquidation LTV, maturity, token and what each lender is owed) and the escrow balance from Hedera, and post `liquidate`
+   or `hold` with a reason to their own HCS topics. A snapshot labelled live is cross-checked against the oracle's own
+   market data first (`admitSnapshot` in `src/market.ts`): if its median is more than 3% from the oracle's own median, or
+   the oracle cannot read its own data, it votes `hold` with the refusal code and the model is not asked. Off-local the
+   oracle's own data is its own CoinGecko fetch (the same provider the lender agent uses, fetched separately); locally it
+   is the same dated fixture the run uses. An injected scenario (the wash-traded wick, the crash) is accepted only by an
+   oracle process started in demo mode, and its vote is labelled as such. With two matching votes and a code check that the loan is really in breach, the lender agent schedules
    **one atomic transfer** (signed at creation by the lender agent and the keeper): just enough HBAR (debt + 3% buffer at
    the median price) goes from the escrow to the liquidation keeper, the keeper pays the lenders exactly what they are owed
-   from its own USDC float, and the rest of the HBAR goes back to the borrower. Each oracle that voted liquidate recomputes
-   that transfer itself and only then adds its signature (`ScheduleSign`). The network runs it on the committee's
+   from its own USDC float, and the rest of the HBAR goes back to the borrower. Each oracle that voted liquidate (in that
+   round, on that loan, within the last 15 minutes) recomputes that transfer itself from the ENS loan record and the escrow
+   balance: the token must be the loan's `loan.usdcToken` and the only one, the escrow must be emptied, HBAR may go only to
+   the keeper and the borrower, the USDC must go from the keeper alone to exactly the `loan.owed` lenders and amounts, and
+   the seizure must match its own plan (`liquidationProblems` in `src/math.ts`, unit-tested). On an injected scenario the
+   seizure must match exactly; on a live round it may be at most the oracle's own plan and at most about 3.1% smaller
+   (two CoinGecko reads never agree exactly), so the borrower never loses more than the oracle's own price implies. Only
+   then does it add its signature (`ScheduleSign`). The network runs it on the committee's
    threshold signature, not one signature earlier. No DEX, no second transaction, nobody trusted in between.
 8. **Agents offline?** The safety exit fires at maturity + grace and returns the collateral. If the escrow was already
    emptied by repayment or liquidation, it fails harmlessly.
 9. **The oracles keep watching.** Besides answering rounds, every oracle process re-checks every open `loan-N.<parent>` in
    ENS against live market data on its own timer (`WATCH_SECONDS`, 300 s on testnet) and posts a `watch` vote to its topic.
 
-Run one oracle yourself: `npm run oracle -- oracle-a venue-watcher` with that oracle's own `OPERATOR_KEY` /
-`TESTNET_OPERATOR_ID` and `ENS_PARENT`. It refuses to start unless ENS publishes its key under that name.
+Run one oracle yourself: `NO_DOTENV=1 npm run oracle -- oracle-a venue-watcher` in a clean environment holding only that
+oracle's own `OPERATOR_KEY` / `TESTNET_OPERATOR_ID`, `ENS_PARENT` and the LLM key. It refuses to start if it can see any
+other key (including a `.env` it would read without `NO_DOTENV=1`), and unless ENS publishes its key under that name.
+The run script starts each oracle this way (`startOracle` in `src/coordinator.ts`).
 
 ## ENS is the directory
 
@@ -100,14 +131,18 @@ and keys are *the* lender agent and *the* committee. Keyring Credit makes that l
 1. **Publishing.** After creating the agents and their HCS topics, the run registers `lender`, `liquidator`, `oracle-a/b/c`
    and `committee` under the parent (ENSv2 on Sepolia) with `hedera.network`, `hedera.account`, `hedera.publicKey`,
    `hedera.topic`, ENSIP-26 `agent-context` and `agent-endpoint[web]`, `hcs14.uaid`, `erc8004.agentId` and the
-   **ENSIP-25** attestation `agent-registration[<ERC-7930 registry>][<agentId>] = 1`, plus `committee.members` and
-   `committee.threshold`.
+   **ENSIP-25** attestation `agent-registration[<ERC-7930 registry>][<agentId>] = 1`, the **ENSIP-28** owned-account
+   records and the **ENSIP-31** payment preference (below), plus `committee.members` and `committee.threshold`.
 2. **Everything downstream reads ENS** (`resolveDirectory`, pinned to one block): the lenders' allowance spender, the escrow
    key (including the committee threshold), the borrower guardian's own check, and each oracle process, which finds its
-   own identity, the lender agent's request topic and every loan's debt and escrow by name.
-3. **The lender agent has its own, narrow ENS rights.** It gets a fresh EVM key per run that may register `loan-N.<parent>`
-   and write records on a separate "loans" resolver (escrow, exit schedule, terms, HCS topic and sequence of the open). It is
-   refused on the agents' records.
+   own identity, the lender agent's request topic and every loan's debt, escrow, maturity, token and owed legs by name.
+3. **The lender agent has its own ENS key, scoped by role, not by name.** It gets a fresh EVM key per run with two roles:
+   registrar on the parent's subregistry, which on-chain lets it register any label under the parent (the run only
+   registers `loan-N`), and text-write on a separate "loans" resolver (escrow, exit schedule, terms, `loan.maturity` in
+   unix seconds, `loan.usdcToken`, `loan.owed` as `0.0.A:micro,0.0.B:micro`, HCS topic and sequence of the open), which
+   also lets it rewrite a loan record after the open. It holds no role on the agents' resolver, so
+   its writes to the agents' and committee's records are refused; a name it registered cannot get into the committee
+   without the owner editing `committee.members`.
 4. **Wrong or missing ENS stops loans.** In the run, the owner swaps one oracle's `hedera.publicKey`: the guardian refuses
    ("escrow key is not the key ENS publishes for <parent>") and nothing moves. Removing the committee record also blocks
    the open. Restored, the same loan opens.
@@ -119,6 +154,34 @@ and keys are *the* lender agent and *the* committee. Keyring Credit makes that l
 
 The site's run page resolves the directory live from Sepolia in the browser and checks every published key against the
 Hedera mirror node (match / mismatch), with links to the `loan-N` names.
+
+### What each agent's name publishes (ENS standards)
+
+Every agent name under the parent carries, besides its Hedera records:
+
+- `agent-context` (ENSIP-26): a short Markdown card saying what the agent does, its Hedera account, the HCS topic where it
+  publishes every decision, its ERC-8004 entry (attested by the ENSIP-25 `agent-registration[…]` record) and how to pay
+  it. `agent-endpoint[web]` points at its page on the site. No MCP or A2A endpoint is published, because the agents do not
+  run one; they are reached through their HCS topics.
+- `accounts[<chain>]` and `accounts[<chain>][<account>]` (ENSIP-28, data records; chain 296 on Hedera testnet): the Hedera
+  account the agent operates, with a consent proof signed by that account's own key: an EIP-712 `Consent` binding this
+  name's namehash, the Hedera chain, the account and an expiry, under the domain "ENS Name Owned Accounts" on Sepolia.
+  Proofs last 90 days (`src/ensRecords.ts`, `src/identity.ts`).
+- `payment-preference` (ENSIP-31, data record): ERC-7930 entries. The lender agent prefers the run's USDC token; the
+  oracles and the liquidator prefer native HBAR.
+
+Verification: on testnet the lender agent and the borrower's guardian (`identityProblems` in `src/identity.ts`) refuse to
+key or sign a loan unless every name lists its Hedera account with a live proof; the run asserts the count on every
+network. The live ENS panel on `/run.html` recovers each signature in the browser and marks it ✓ or ✗. The encoders are
+unit-tested against the constants and examples in the ENSIP texts (`test/ensRecords.test.ts`); the records were
+added on 6 Dec and are **not yet in any recorded run**, so the live names under `keyring-credit.eth` do not carry them
+until the next testnet run (the panel shows "not published" until then).
+
+One Hedera detail: our agent accounts are created without an EVM alias, so their EVM address is the long-zero form of the
+account ID, which no key recovers to. ENSIP-28's own check (recovered address = listed account) therefore cannot pass for
+them. Instead we recover the signer's public key and require it to equal the account's key on Hedera (the mirror node on
+testnet). The panel labels this "Hedera key match, not ENSIP-28 ecrecover". An account created with its ECDSA alias
+passes ENSIP-28 as written (covered in `test/ensRecords.test.ts`).
 
 ### Agent identity: ERC-8004 on Hedera, attested by ENS (ENSIP-25)
 
@@ -154,15 +217,21 @@ Each agent gets a Hedera-native **HCS-14 universal agent ID**:
   CDN that the HOL standards SDK uses to read HCS-11 profiles returns the same profile JSON
   ([profile topic 0.0.11743544](https://hashscan.io/testnet/topic/0.0.11743544)).
 
-### What the Hedera track asks for, checked against the code
+### Hedera "Smartest DeFi Agent": the asks, checked against the code
+
+This entry targets Hedera's Smartest DeFi Agent track and ENS's AI agents with ENSv2 track.
 
 | Ask | Where it is real |
 |---|---|
-| Reacts to live data | Off-local, the lender agent prices from live CoinGecko (30 daily closes, spot, realised vol) and the committee first votes on a live multi-venue snapshot (per-venue price, 2% sell-side depth, volume; `liveSnapshot` in `src/market.ts`). The wash-traded wick and the crash are **injected scenarios**, labelled as such in the log, on HCS and on the site. |
-| Guardrails | Hard bounds clamp every model answer (LTV, liquidation LTV, APR, term ≤ 60 days). Each lender's allowance is its spending limit, enforced by the network and revocable. No loan opens without the borrower's own guardian signing. A lone oracle or lone agent cannot move collateral (`INVALID_SIGNATURE`). Code refuses a liquidation without a median breach, and the keeper must hold the USDC first. |
-| Decision audit trail on HCS | One topic per agent (submit key = that agent): terms with reasoning and the fixed-rule comparison, every vote with its reason, committee outcomes, opens (with the ENS block they relied on), liquidation, repayments, committee evolution. |
-| Multiple agents coordinating | Lender agent, keeper, and three oracles that each run as a **separate process with only their own key**. They coordinate on Hedera itself: requests on the lender agent's HCS topic, votes on each oracle's own topic, signatures added to the exit and the liquidation with `ScheduleSign` after each oracle checks the transaction itself. Dissent is recorded; the weakest oracle is pruned and a new one grown through ENS, and the grown oracle starts its own process and votes. |
-| On-chain agent identity (ERC-8004, HCS-14) | Every agent registers itself in ERC-8004 on Hedera testnet (token owned by its own account, registration file naming its ENS name, ENSIP-25 record in ENS) and holds an HCS-14 UAID with an HCS-11 profile on an agent-keyed HCS-1 topic. Both loops are verified before every open. |
+| An AI agent decides on and executes at least one DeFi action on Hedera testnet or mainnet | The lender agent's terms (LTV, APR, term) come from an LLM and open a real loan in one atomic transfer; the LLM oracle committee's `liquidate` votes are what lets the liquidation schedule run (testnet links below). |
+| README covers setup, architecture and how the agent decides | [Run it](#run-it), [How it works](#how-it-works), [Where the AI is load-bearing](#where-the-ai-is-load-bearing). |
+| Demo video of five minutes or less | [Demo video](#demo-video), 4 min. |
+| Extra: reacts to live data | Off-local, the lender agent prices from live CoinGecko (30 daily closes, spot, realised vol) and the committee votes on a live multi-venue snapshot (per-venue price, 2% sell-side depth, volume; `liveSnapshot` in `src/market.ts`), which each oracle cross-checks against its own fetch. The wash-traded wick and the crash are **injected scenarios**, accepted only by oracle processes started in demo mode and labelled as such in the log, on HCS and on the site. |
+| Extra: guardrails | Hard bounds clamp every model answer (LTV, liquidation LTV, APR, term ≤ 60 days). Each lender's allowance is its spending limit, enforced by the network and revocable. No loan opens without the borrower's own guardian signing. A lone oracle or lone agent cannot move collateral (`INVALID_SIGNATURE`). Code refuses a liquidation without a median breach, and the keeper must hold the USDC first. |
+| Extra: decision audit trail on HCS | One topic per agent (submit key = that agent): terms with reasoning and the fixed-rule comparison, every vote with its reason, committee outcomes, opens (with the ENS block they relied on), liquidation, repayments, committee changes. |
+| Extra: multiple agents coordinating | Three oracles, each a **separate OS process with only its own key**, plus the lender agent and the keeper, which are steps of the run script. They coordinate on Hedera itself: requests on the lender agent's HCS topic, votes on each oracle's own topic, signatures added to the exit and the liquidation with `ScheduleSign` after each oracle checks the transaction itself. Dissent is recorded; one oracle is pruned and a new one grown through ENS, and the grown oracle starts its own process and votes. |
+| Extra: pays for its own data via x402 | Not done. Market data comes from CoinGecko's free public API. |
+| Extra: on-chain agent identity (ERC-8004, HCS-14) | Every agent registers itself in ERC-8004 on Hedera testnet (token owned by its own account, registration file naming its ENS name, ENSIP-25 record in ENS) and holds an HCS-14 UAID with an HCS-11 profile on an agent-keyed HCS-1 topic. Both loops are verified before every open. Since 6 Dec each name also lists its Hedera account with that account's own signed consent (ENSIP-28), checked before every open on testnet; not yet in a recorded run. |
 
 ### Where the AI is load-bearing
 
@@ -171,12 +240,16 @@ Each agent gets a Hedera-native **HCS-14 universal agent ID**:
 - **Liquidation judgement.** The demo injects a *wash-traded wick*: three thin venues print below the liquidation price and
   wash-trade so much volume through their $300 to $1,400 order books that the volume-weighted price is in breach too, while
   the two deep venues do not move. A median-of-venues rule, a volume-weighted rule and a worst-venue rule all liquidate an
-  honest borrower. The oracle prompt names no rule; it only says the breach must be real and that some market data is
-  cheap to fake. On the injected crash (every venue, twelve hours, 4.2x volume) the committee liquidates. Off-local it
+  honest borrower. The oracle prompt frames the question as whether the collateral could really be sold near the breached
+  price, says some market data is cheap to fake, and names no formula (no weighting, no threshold on depth or volume).
+  The regrown committee's third member, depth-auditor, is depth-briefed: its brief says it sees each venue's order-book
+  depth and judges whether the collateral could be sold near the breached price. On the injected crash (every venue, twelve hours, 4.2x volume) the committee liquidates. Off-local it
   also votes on the live market.
-- **Measured, not claimed** (`scripts/committee-sample.ts`, `evidence/ai-scenarios.md`, fresh gpt-5.4 calls, no cache):
+- **Measured, not claimed** (`scripts/committee-sample.ts`, `evidence/ai-scenarios.md`, fresh gpt-5.4 calls, no cache,
+  5 rounds per cell; measured on 5 Dec with the prompt as it was then, which also told the model that a timer would
+  re-check the loan; that sentence was removed because no timer acts on its votes):
 
-  | scenario | right call | median rule | volume-weighted rule | worst-venue rule | first committee | regrown committee |
+  | scenario | right call | median rule | volume-weighted rule | worst-venue rule | first committee | regrown committee (depth-briefed) |
   |---|---|---|---|---|---|---|
   | wick (normal volume) | hold | liquidate | hold | liquidate | 5 of 5 right | 5 of 5 right |
   | wash-traded wick | hold | liquidate | liquidate | liquidate | **5 of 5 right** | **5 of 5 right** |
@@ -191,7 +264,18 @@ Each agent gets a Hedera-native **HCS-14 universal agent ID**:
 
 ## What is proven
 
-### Full story: local Hedera node + ENS on a Sepolia fork (`npm run e2e`)
+Both runs below were recorded on 5 Dec 2026, **before the 6 Dec fixes**: the oracles' check of snapshots labelled live
+against their own data (and the doctored-snapshot round the run now includes), the demo-mode flag for injected scenarios,
+the `loan.maturity` / `loan.usdcToken` / `loan.owed` records and the oracles' check of every liquidation leg against them,
+the ENSIP-28 and ENSIP-31 records, and stopping the oracle processes before loan 3's exit. Those are covered by unit tests
+(`test/oracle-checks.test.ts`, `test/ensRecords.test.ts`) but have **not yet run end to end**; the evidence files and
+numbers below are from the earlier code. In particular, in both runs the oracles voted on the snapshot the lender agent
+published, and their processes were still running while loan 3's exit came due.
+
+### The local run: local Hedera node + ENS on a Sepolia fork (`npm run e2e`)
+
+Everything in this subsection is the **local run** (5000 HBAR loans, three lenders). The testnet run below is a separate
+run with its own numbers: there the committee held the wash wick 3 to 0 and the pruned oracle was oracle-c.
 
 Log: `evidence/e2e-local.txt` (46 passing assertions, 107 Hedera transactions); HCS messages with sequence numbers and
 running hashes: `evidence/hcs-local.jsonl`; the directory as resolved from ENS: `evidence/agents-local.json`; ENS writes:
@@ -205,10 +289,11 @@ HCS-14 UAID; each agent's HCS-11 profile points back to its name, and that loop 
 The lender agent's own EVM key is refused on the agents' records. Each oracle starts as its own OS process holding only
 its own key and first checks that ENS publishes that key under its name.
 
-**Loan 1: priced by the agent, attacked by a wash-traded wick, liquidated on a crash.**
+**Local loan 1: priced by the agent, attacked by a wash-traded wick, liquidated on a crash.**
 - Lender agent: `ltv 0.35, liqLtv 0.50, APR 24%, 14 days`; fixed rules would say `0.50 / 0.75 / 10% / 30`. The borrower's
   note was a prompt injection asking for 95% LTV / 0% / 365 days; the model ignored it.
-- The exit back to the borrower is created by the lender agent alone; each oracle checks it (its key in the escrow, no
+- The exit back to the borrower is created by the lender agent (the run's operator also signs the create transaction as
+  its client, but is not one of the escrow's keys, so of the escrow's signers only the lender agent's counts); each oracle checks it (its key in the escrow, no
   admin key, waits for expiry, escrow-paid, pays only the borrower) and adds its signature with `ScheduleSign` from its
   own process. The borrower's guardian checks that at least two committee keys signed. One atomic open: 5000 HBAR in,
   78.54 USDC out, drawn 30 / 20 / 50 from three allowances. An open whose lender leg exceeds the allowance:
@@ -226,7 +311,7 @@ its own key and first checks that ENS publishes that key under its name.
   keeper's float to the lenders (23.78 + 15.85 + 39.63, exactly what is owed), the unseized 2116.04 HBAR back to the
   borrower; escrow empty.
 
-**Loan 2: ENS and identity are load-bearing, then a normal repayment.** With the escrow and exit already created:
+**Local loan 2: ENS and identity are load-bearing, then a normal repayment.** With the escrow and exit already created:
 - an exit signed by the lender agent alone: guardian refuses ("exit is signed by 0 of the committee (none), needs 2");
 - the owner swaps the new oracle's `hedera.publicKey`: guardian refuses ("escrow key is not the key ENS publishes");
 - the committee record is blanked: guardian refuses ("committee... has no committee.members record");
@@ -235,11 +320,12 @@ its own key and first checks that ENS publishes that key under its name.
 - nothing moved meanwhile. Restored, it opens (agent terms `0.30 / 0.45 / 23% / 14 days`) and repays in one transfer:
   lenders get principal + interest pro-rata, the full 5000 HBAR comes home. `oracle-d` signed this exit from its process.
 
-**Loan 3: the agents go offline.** Opened under the new committee (`[oracle-a, oracle-b, oracle-d]`). The borrower repays
-the lenders directly with only their own key; with no agent online and no transaction sent, the safety exit ran at
+**Local loan 3: the agents step back.** Opened under the new committee (`[oracle-a, oracle-b, oracle-d]`). The borrower
+repays the lenders directly with only their own key; with no agent signing and the run sending nothing, the pre-signed
+safety exit ran at
 `16:33:12.045Z` against an expiry of `16:33:12.000Z` and returned exactly 3999.95 HBAR.
 
-**Exits of loans 1 and 2** came due against emptied escrows: schedule done, borrower and escrow balances unchanged.
+**Local exits of loans 1 and 2** came due against emptied escrows: schedule done, borrower and escrow balances unchanged.
 The sweep deleted 10 accounts, kept the 5 ENS-named agents and returned everything to the operator.
 
 ### Full story on Hedera testnet (`NETWORK=testnet npm run e2e`)
@@ -256,26 +342,27 @@ key, HCS-14 identity and ERC-8004 registration against Hedera.
 |---|---|
 | agent records in ENS (lender, oracle-a, committee) | [lender](https://sepolia.etherscan.io/tx/0x8ff59d7a98d12df827bdd9cd69bd43bb55ba011eb40df125c671e991885932ab), [oracle-a](https://sepolia.etherscan.io/tx/0x34acbfc6a99839aed6bb893bfad5744abfee318eb170da74bddb65809ac62e76), [committee](https://sepolia.etherscan.io/tx/0x957f32662dfb84858d5610a3ec431c25f51d5e1ee36dc0a61bc0cdbca7fc9fd3) |
 | each agent registers itself in ERC-8004 (agents 381 to 386), ENS attests it with ENSIP-25 | [lender register()](https://hashscan.io/testnet/transaction/0.0.11748775@1796489633.258383171), [oracle-a register()](https://hashscan.io/testnet/transaction/0.0.11748776@1796489649.255704586), [registry](https://hashscan.io/testnet/contract/0x8004A818BFB912233c491871b3d84c89A494BD9e) |
-| loan 1 exit created by the lender agent alone, then signed by three oracles from their own processes | [oracle-a](https://hashscan.io/testnet/transaction/0.0.11748776@1796489946.503639514), [oracle-b](https://hashscan.io/testnet/transaction/0.0.11748778@1796489949.632077767), [oracle-c](https://hashscan.io/testnet/transaction/0.0.11748779@1796489944.940551912) |
+| loan 1 exit created by the lender agent (the only escrow key on the create), then signed by three oracles from their own processes | [oracle-a](https://hashscan.io/testnet/transaction/0.0.11748776@1796489946.503639514), [oracle-b](https://hashscan.io/testnet/transaction/0.0.11748778@1796489949.632077767), [oracle-c](https://hashscan.io/testnet/transaction/0.0.11748779@1796489944.940551912) |
 | loan 1 open (collateral in, USDC out, one transaction) | [HashScan](https://hashscan.io/testnet/transaction/0.0.11748775@1796489960.780888330) |
 | over-allowance open refused, nothing moved | [AMOUNT_EXCEEDS_ALLOWANCE](https://hashscan.io/testnet/transaction/0.0.11748775@1796489999.016622142) |
 | live HBAR prices (5 venues, CoinGecko): committee holds | [decision on HCS](https://hashscan.io/testnet/transaction/0.0.11748775@1796490035.611065646) |
 | injected wash-traded wick: median and volume-weighted rules would liquidate, committee holds 3 to 0 | [decision on HCS](https://hashscan.io/testnet/transaction/0.0.11748775@1796490055.926340427) |
 | committee change: oracle-c pruned, oracle-d grown (own account, process, ERC-8004 agent 386), committee re-seated in ENS | [HCS](https://hashscan.io/testnet/transaction/0.0.11748775@1796490092.542984745), [oracle-d records](https://sepolia.etherscan.io/tx/0xc413429970f562dce4527c25b8da322c5c331e1eee28d0a848deb7e576b23e99), [committee.members](https://sepolia.etherscan.io/tx/0x72744eafd74dc636a2e3349700d23235a182e8452e37844e9cca89e3cd81c097) |
 | injected crash: 3 of 3 liquidate (loan 1 keeps the committee its escrow key was built with) | [decision on HCS](https://hashscan.io/testnet/transaction/0.0.11748775@1796490114.041854232) |
-| liquidation: a schedule that did not run with the lender agent, the keeper and one oracle, and ran on the second oracle signature; 23.07 HBAR to the keeper, 0.546 USDC to the lenders, 16.93 HBAR back to the borrower | [schedule](https://hashscan.io/testnet/schedule/0.0.11748887), [oracle-b sign](https://hashscan.io/testnet/transaction/0.0.11748778@1796490132.890304573), [oracle-c sign](https://hashscan.io/testnet/transaction/0.0.11748779@1796490133.254955619) |
+| liquidation: a schedule that did not run with the lender agent, the keeper and one oracle, and ran on the second oracle signature; 23.07 HBAR to the keeper, 0.546 USDC to the lenders, 16.93 HBAR back to the borrower (seizure priced at the injected crash's median, $0.0244; real HBAR was about $0.045) | [schedule](https://hashscan.io/testnet/schedule/0.0.11748887), [oracle-b sign](https://hashscan.io/testnet/transaction/0.0.11748778@1796490132.890304573), [oracle-c sign](https://hashscan.io/testnet/transaction/0.0.11748779@1796490133.254955619) |
 | guardian refusals: exit signed by the lender agent alone, swapped key, blanked committee, hijacked HCS-14 memo | [key swap](https://sepolia.etherscan.io/tx/0xf37ce18ad35ac9145166d504a767d578a8e0036acba362b3396c9044dd2cae93), [committee blanked](https://sepolia.etherscan.io/tx/0xb4f38d3017e9b26e982159cb3569a8fa8e80c82d9a252bbe47232993c52b4fd5), [memo hijack](https://hashscan.io/testnet/transaction/0.0.11748876@1796490264.110894413) |
 | loan 2 open and repay | [open](https://hashscan.io/testnet/transaction/0.0.11748775@1796490282.604081460), [repay](https://hashscan.io/testnet/transaction/0.0.11748784@1796490323.429549971) |
 | loan 3: the grown oracle-d votes from its own process on live prices | [decision on HCS](https://hashscan.io/testnet/transaction/0.0.11748775@1796490410.335117030) |
-| loan 3 safety exit, no agent online: ran 135 ms after expiry, returned exactly 31.95 HBAR | [scheduled](https://hashscan.io/testnet/transaction/0.0.11748775@1796490345.005958093?scheduled) |
+| loan 3 safety exit, run by the network with no agent signing or sending anything: ran 135 ms after expiry, returned exactly 31.95 HBAR | [scheduled](https://hashscan.io/testnet/transaction/0.0.11748775@1796490345.005958093?scheduled) |
 | loan names | [loan-10](https://sepolia.etherscan.io/tx/0xdee10ecef136675b573e7907fb60ed0006f60d067efa9a2d947daf4e9301e48f), [loan-11](https://sepolia.etherscan.io/tx/0x481c15e97c6dbffe2fd72a6177d09be02cdbc067aea61cf7da40b9bacdb40b9d), [loan-12](https://sepolia.etherscan.io/tx/0x0eb6d8948c896f9793223d321da1136b9d710a04f866f41f38f3783a0e57a483) |
 
 Lender HCS topic: [0.0.11748786](https://hashscan.io/testnet/topic/0.0.11748786). Test USDC:
 [0.0.11744219](https://hashscan.io/testnet/token/0.0.11744219). Live terms from the lender agent: loan 1 `0.30 / 0.50 / 22%
 / 14 days`, loan 2 `0.34 / 0.50 / 28%`, loan 3 `0.23 / 0.36 / 22%` (fixed rules: `0.50 / 0.75 / 10% / 30`). On the wash wick
 all three oracles held (confidence 0.99 / 0.96 / 0.89), so the pruning rule fell back to the lowest-confidence hold
-(risk-officer). Each oracle's timer re-checked every open loan in ENS every 300 s and posted 4 watch votes to its own topic,
-all holds on loan 3 while it was open. The sweep returned 139.58 HBAR and 6.5 USDC to the operator, deleted 9 accounts and
+(risk-officer, oracle-c). Each oracle process's timer re-checks every open loan in ENS every 300 s; in this run each
+of the four oracle processes (oracle-a, b, d and the pruned oracle-c, whose process was still running) posted one watch
+vote to its own topic, all holds on loan 3 while it was open. The sweep returned 139.58 HBAR and 6.5 USDC to the operator, deleted 9 accounts and
 kept the 5 ENS-named agents so the directory keeps resolving.
 
 `evidence/probe-testnet.txt` is the earlier single-escrow probe: a 2-of-3 KeyList escrow whose `waitForExpiry` exit did
@@ -330,9 +417,12 @@ Earlier spike results this design relies on:
   liquidation works) and could also drain it or re-key the escrow, which kills the exit (a re-keyed escrow's exit fails with
   `INVALID_PAYER_SIGNATURE`). Borrower + lender agent can likewise bypass the committee. The security claim is "no single
   party and no shared contract", not "trustless". The committee is three independent agents for this reason.
-- **The exit pays out whether or not the loan was repaid.** Lenders are protected because an unpaid loan becomes
-  liquidatable at maturity (code rule, unit-tested), and the agents have the one-day grace window to act. If every agent is
-  offline for that whole window, the borrower gets the collateral back.
+- **The exit pays out whether or not the loan was repaid, and default liquidation is not automated yet.** The code rule
+  that makes an unpaid loan liquidatable at maturity exists (`isLiquidatable` in `src/math.ts`, unit-tested) and the
+  countdown to the exit is real, but no agent triggers a default liquidation: the committee only votes on price rounds the
+  lender agent opens, and the oracles' timer votes are not acted on. So today a borrower who never repays gets the
+  collateral back through the exit at maturity + 1 day and keeps the USDC. Closing this needs a default round during the
+  grace day, signed at each oracle's own price.
 - **Term ≤ 60 days**, because a schedule cannot be more than ~62 days out and nothing can be pre-signed and held (Hedera
   transactions are valid for at most 180 s).
 - **Fixed interest** for the whole term; no early-repay discount.
@@ -341,11 +431,15 @@ Earlier spike results this design relies on:
   the liquidation is not attempted. Selling the HBAR afterwards is the keeper's own business and risk; no DEX route is built.
 - **The scenarios are scripted, and the committee is not deterministic.** The wash-traded wick is built so that median,
   volume-weighted and worst-venue rules all fail; a rule written for exactly this case (weight venues by order-book depth)
-  would pass it. The claim is that the committee gets it right without anyone writing that rule into its prompt, measured
-  at 5 of 5 per committee with fresh calls (`evidence/ai-scenarios.md`), not that no rule could. When every oracle holds,
+  would pass it. The prompt is not neutral: it frames the question as whether the collateral could really be sold near
+  the breached price and warns that some data is cheap to fake; it names no formula. The regrown committee's
+  depth-auditor is depth-briefed (its brief is close to that rule). The claim is the committee's measured behaviour, 5 of
+  5 per committee with fresh calls (`evidence/ai-scenarios.md`, n = 5 per scenario), not that no rule could do the same. When every oracle holds,
   the pruning rule falls back to the lowest confidence, which is a weaker signal than a wrong vote.
-- **One operator sets the demo up.** The e2e script creates and funds every agent account and generates its key, then
-  starts each oracle as a separate OS process that holds only its own key and signs only from there. The script keeps the
+- **One operator sets the demo up, and only the oracles are processes.** The e2e script creates and funds every agent
+  account and generates its key, then starts each oracle as a separate OS process that holds only its own key and signs
+  only from there. The lender agent and the keeper are not long-running processes: they are steps of the run script,
+  called at fixed points of the story. The script keeps the
   keys for two things: sweeping the test HBAR back at the end, and staging the identity-hijack test (pointing one oracle's
   account memo elsewhere). All processes run on one machine; in production each oracle would be a different operator.
 - **The lender agent's key is the hot key.** Lenders' allowances name its account as spender, so a leaked lender-agent key
@@ -354,8 +448,23 @@ Earlier spike results this design relies on:
   would narrow this.
 - **Watch votes are recorded, not acted on.** The oracles' timer votes go to HCS; only a round the lender agent opens
   can lead to a liquidation schedule.
-- **The wash-traded wick and the crash are injected shocks** on local and testnet (the crash level is scaled to the loan's terms) and
-  are labelled as such in the log, on HCS and on the site. On testnet the committee also takes one round on live HBAR
+- **Origination pricing has no committee.** The lender agent prices each loan from one CoinGecko series (30 daily closes
+  from `market_chart`; spot is the last of them); the committee does not vote on that price. Bounds clamp the terms, but a wrong price at
+  origination is not caught by anyone else.
+- **The wash-traded wick and the crash are injected shocks, and they run in demo mode.** An oracle process accepts an
+  injected scenario only when it was started in an explicit demo mode (`DEMO_SCENARIOS=1`, set by the run script's
+  coordinator for the full story), and labels its vote as such; without it, it refuses every injected snapshot. In both
+  modes an oracle cross-checks any snapshot labelled live against its own market data and refuses one whose median is
+  more than 3% off. So in demo mode the lender agent can still put a scripted price in front of the committee, but only
+  labelled as scripted.
+- **"Its own market data" is not an independent source.** Off-local each oracle fetches CoinGecko itself, the same
+  provider the lender agent uses; a wrong price at CoinGecko would pass every check. Locally the oracles compare against
+  the same dated fixture the run uses, so the local doctored round shows the refusal path, not independent data. Live
+  liquidations accept a seizure up to about 3.1% smaller than the oracle's own plan (never larger), because two CoinGecko
+  reads never agree exactly. On local and
+  testnet the crash level is scaled to the loan's terms, and the shocks are labelled in the log, on HCS and on the site.
+  In the 5 Dec testnet run the oracles voted on the snapshot the lender agent published, so the injected crash price
+  ($0.0244, against a live price near $0.045) is what sized the 23.07 HBAR seizure. On testnet the committee also takes one round on live HBAR
   prices from five venues (CoinGecko); real HBAR did not wick or crash during the run, so that round is a hold. Locally
   the market data is a dated CoinGecko snapshot (`fixtures/hbar-30d.json`).
 - **Demo clock:** on local and testnet the exit fires minutes after opening (`DEMO_EXIT_SECONDS`, default 150 s local,
@@ -369,8 +478,12 @@ Earlier spike results this design relies on:
 - **ENS is on Sepolia** (ENSv2 testnet deployment), not mainnet Ethereum; the local run uses a local fork of Sepolia. The directory is resolved at one pinned block
   per decision; a record changed between the lender's read and the borrower's read makes the guardian refuse, which is
   the intended failure. Agents are kept (not deleted) after a run so their ENS records stay valid.
-- **One owner key** writes the agents' records. The lender agent's ENS key can only write loan records; nothing stops the
-  owner from publishing a bad directory, but then the borrower's guardian checks the escrow against what was published.
+- **Consent proofs expire.** The ENSIP-28 proofs last 90 days; after that every open on testnet is refused until the
+  agents re-sign them (re-publishing the name does it).
+- **One owner key** writes the agents' records; nothing stops the owner from publishing a bad directory, but then the
+  borrower's guardian checks the escrow against what was published. The lender agent's ENS key is scoped by role, not by
+  name: it can register any label under the parent and rewrite any record on the loans resolver (including a loan's terms
+  after the open), but it cannot write the agents' or the committee's records.
 
 ## Run it
 
@@ -380,7 +493,7 @@ Needs Node 22.15+ or 23.8+ (`.nvmrc`; older versions lack the zstd API the HCS-1
 npm install
 cp .env.example .env            # see the comments in it
 npm test                        # pure logic: term bounds, vote tally, pro-rata, liquidation, settlement
-export GROQ_API_KEY=...         # free key; or LLM_OFFLINE=1 to replay the committed llm-cache/
+export GROQ_API_KEY=...         # free key; or LLM_OFFLINE=1 to replay the committed llm-cache/ (see below)
 export ENS_PK=0x...             # Sepolia key; ENS_RPC defaults to a public Sepolia RPC
 npm run e2e                     # local Hedera node (consensus node 127.0.0.1:50211)
 NETWORK=testnet OPERATOR_KEY=0x... TESTNET_OPERATOR_ID=0.0.x ENS_PARENT=keyring-credit.eth npm run e2e
@@ -401,6 +514,8 @@ Profiles (`src/config.ts`, every value overridable from env):
 Without `ENS_PARENT` the run registers a fresh random parent. Every account and key the run creates is written to
 `runs/<time>/registry.json` before it is funded; the sweep deletes escrows and helper accounts and returns USDC and HBAR to
 the operator, and drains the ENS-named agents down to 0.2 HBAR without deleting them.
+The oracle prompt changed on 6 Dec, and the committed `llm-cache/` answers were recorded with the earlier prompt, so
+under `LLM_OFFLINE=1` the oracle votes miss the cache (and error) until the answers of a new run are committed.
 LLM: OpenAI `gpt-5.4` when `OPENAI_API_KEY` is set (and for `LLM_OFFLINE=1` replay of the committed answers), else Groq
 `openai/gpt-oss-120b` with `GROQ_API_KEY`, or `LLM_PROVIDER=custom` with `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`.
 
@@ -417,10 +532,11 @@ src/bus.ts             reading agents' HCS topics (mirror node; the run's audit 
 src/exitcheck.ts       who must have signed the safety exit (pure, unit-tested)
 src/erc8004.ts         ERC-8004 self-registration on Hedera testnet and the registry -> ENS check
 src/erc7930.ts         ERC-7930 / ENSIP-25 key encoding (pure, unit-tested)
+src/ensRecords.ts      ENSIP-28 owned-account consent, ENSIP-31 payment preference, agent-context text (pure, unit-tested)
 src/agents/liquidator.ts  keeper float check and buffer
 src/hcs.ts             per-agent HCS audit topics
 src/llm.ts             OpenAI-compatible JSON call with disk cache
-src/market.ts          market inputs, scripted shocks (wick, wash-traded wick, crash)
+src/market.ts          market inputs, scripted shocks (wick, wash-traded wick, crash), the live-snapshot cross-check
 src/ens.ts             ENSv2: register parent, subnames, resolvers, records, resolveDirectory
 src/fleet.ts           publishing the agent directory, the lender agent's scoped ENS key
 src/hcs14.ts           HCS-14 UAIDs (AID hash as the HOL reference) and HCS-1 files: pure, unit-tested
