@@ -1,6 +1,5 @@
 import { chrome, $, $$, esc, KEYS, counters, reveals, engrave, reduced, tags } from "./common";
 import run from "./data/run.json";
-import { mountEnsLive } from "./ensLive";
 
 type Loan = (typeof run.loans)[number];
 const OUTCOME: Record<string, [string, string]> = { "loan-1": ["liquidated", KEYS.seize], "loan-2": ["repaid", KEYS.hold], "loan-3": ["safety exit", KEYS.borrower] };
@@ -121,4 +120,4 @@ show(0);
 $$(".hcs-table tbody tr:not(.json)").forEach((tr) => tr.addEventListener("click", () => tr.classList.toggle("open")));
 counters();
 void engrave;
-mountEnsLive($("#ens-live") as HTMLElement);
+import("./ensLive").then((m) => m.mountEnsLive($("#ens-live") as HTMLElement)); // viem loads only on the run page
