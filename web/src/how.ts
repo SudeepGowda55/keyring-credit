@@ -1,0 +1,135 @@
+import { chrome, $, $$, gsap, ScrollTrigger, KEYS, reduced } from "./common";
+
+// Who may sign. The committee is itself 2-of-3, and the escrow needs 2 of [borrower, lender agent, committee].
+const PARTIES = [
+  { id: "b", name: "borrower", col: KEYS.borrower }, { id: "l", name: "lender agent", col: KEYS.lender },
+  { id: "o1", name: "venue-watcher", col: KEYS.oracle }, { id: "o2", name: "trend-reader", col: KEYS.oracle }, { id: "o3", name: "risk-officer", col: KEYS.oracle },
+];
+function verdict(on: Set<string>) {
+  const committee = ["o1", "o2", "o3"].filter((k) => on.has(k)).length >= 2;
+  const top = [on.has("b"), on.has("l"), committee].filter(Boolean).length;
+  const ok = top >= 2;
+  let what = "";
+  if (!ok) what = on.size === 0 ? "Pick signers. Any two of the three top-level keys open the escrow." :
+    `The network refuses: <b>INVALID_SIGNATURE</b>. ${on.has("l") && !committee && ["o1", "o2", "o3"].some((k) => on.has(k)) ? "Recorded in the run: lender agent + one oracle could not liquidate." : "One party alone can neither drain nor re-key the escrow (proved in the spike)."}`;
+  else if (on.has("b") && on.has("l") && !committee) what = "Opens. This is <b>repay</b>: borrower + lender agent send USDC to lenders and the whole collateral home, in one transfer.";
+  else if (on.has("l") && committee && !on.has("b")) what = "Opens. This is <b>liquidation</b>: lender agent + two agreeing oracles. In the run all three oracles voted liquidate on the crash.";
+  else if (on.has("b") && committee && !on.has("l")) what = "Opens. Borrower + committee could also bypass the lender agent. Honest: any two parties together can do anything, including re-keying the escrow, which kills the exit.";
+  else what = "Opens, with more signatures than needed.";
+  return { ok, committee, top, what };
+}
+
+chrome("how", `
+<header class="wrap page-head">
+  <h1 class="display" data-engrave><span class="ln">Two keys</span><span class="ln"><em>of three.</em></span></h1>
+  <p class="lede" style="margin-top:22px">No lending contract, no pool. A loan is one Hedera account with a threshold key, three atomic transfers, one immutable schedule, and agents that are only allowed to propose.</p>
+</header>
+
+<section class="block" style="padding-top:40px"><div class="wrap keytree">
+  <div class="card" aria-label="The escrow key: a 2-of-3 key list of borrower, lender agent and an oracle committee that is itself 2-of-3">
+    <svg viewBox="0 0 560 330" id="tree">
+      <defs><filter id="glow"><feGaussianBlur stdDeviation="3"/></filter></defs>
+      <rect x="170" y="14" width="180" height="56" rx="12" fill="${KEYS.ink}"/>
+      <text x="260" y="40" text-anchor="middle" fill="#fff" font-family="Sono" font-size="13">escrow key · 2 of 3</text>
+      <text x="260" y="58" text-anchor="middle" fill="#8b93aa" font-family="Sono" font-size="11" id="t-top">0 of 2</text>
+      <path id="e-b" d="M220 70 C200 110 100 110 90 150" fill="none" stroke="#cfd5e1" stroke-width="3"/>
+      <path id="e-l" d="M260 70 L260 150" fill="none" stroke="#cfd5e1" stroke-width="3"/>
+      <path id="e-c" d="M300 70 C320 110 420 110 430 150" fill="none" stroke="#cfd5e1" stroke-width="3"/>
+      <g class="k" data-k="b" data-key><rect x="30" y="150" width="120" height="46" rx="10" fill="#fff" stroke="${KEYS.borrower}" stroke-width="2"/><text x="90" y="178" text-anchor="middle" font-family="Sono" font-size="13">borrower</text></g>
+      <g class="k" data-k="l" data-key><rect x="200" y="150" width="120" height="46" rx="10" fill="#fff" stroke="${KEYS.lender}" stroke-width="2"/><text x="260" y="178" text-anchor="middle" font-family="Sono" font-size="13">lender agent</text></g>
+      <rect x="360" y="150" width="140" height="46" rx="10" fill="#fff" stroke="${KEYS.oracle}" stroke-width="2" id="c-box"/><text x="430" y="172" text-anchor="middle" font-family="Sono" font-size="13">committee</text>
+      <text x="430" y="188" text-anchor="middle" font-family="Sono" font-size="11" fill="#586078" id="t-c">2 of 3 · 0</text>
+      ${["o1", "o2", "o3"].map((o, i) => `<path id="e-${o}" d="M430 196 L${290 + i * 100} 250" fill="none" stroke="#cfd5e1" stroke-width="2"/>
+        <g class="k" data-k="${o}" data-key><rect x="${242 + i * 100}" y="250" width="96" height="40" rx="9" fill="#fff" stroke="${KEYS.oracle}" stroke-width="1.5"/>
+        <text x="${290 + i * 100}" y="275" text-anchor="middle" font-family="Sono" font-size="10.5">${PARTIES[2 + i].name}</text></g>`).join("")}
+    </svg>
+  </div>
+  <div>
+    <span class="label">TRY THE KEY</span>
+    <h2 class="display" style="font-size:clamp(36px,4.6vw,60px)">Who can open<br><em>the escrow?</em></h2>
+    <div class="toggles">${PARTIES.map((p) => `<button data-k="${p.id}" data-col="${p.col}" data-tip="sign">${p.name}</button>`).join("")}</div>
+    <div class="verdict" id="verdict" aria-live="polite"></div>
+    <p style="color:var(--muted);font-size:14px">The same threshold logic the network enforces: <span class="mono">KeyList([borrower, lender, KeyList(oracles, 2)], 2)</span>.</p>
+  </div>
+</div></section>
+
+<section class="block"><div class="wrap">
+  <span class="label rv">THE SAFETY EXIT</span>
+  <h2 class="display" data-engrave><span class="ln">Signed at birth.</span><span class="ln"><em>Runs only at expiry.</em></span></h2>
+  <p class="lede rv">Before any money moves, a scheduled transfer returning the collateral to the borrower is created and fully signed by the lender agent and two oracles. It cannot run early, nobody can delete it, and if the escrow was emptied by repayment or liquidation it fails harmlessly.</p>
+  <svg viewBox="0 0 1000 150" style="width:100%;margin-top:30px" aria-label="Timeline: open, maturity, one day grace, exit fires">
+    <line x1="40" y1="80" x2="960" y2="80" stroke="#dfe3ec" stroke-width="10" stroke-linecap="round"/>
+    <line id="tl" x1="40" y1="80" x2="960" y2="80" stroke="${KEYS.borrower}" stroke-width="10" stroke-linecap="round" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="1"/>
+    ${[[40, "open", "exit schedule signed"], [560, "maturity", "unpaid? liquidatable"], [760, "+1 day grace", "agents can still act"], [960, "exit fires", "collateral home"]].map(([x, a, b]) =>
+      `<circle cx="${x}" cy="80" r="11" fill="#fff" stroke="${KEYS.ink}" stroke-width="3"/><text x="${x}" y="42" text-anchor="${x === 960 ? "end" : x === 40 ? "start" : "middle"}" font-family="Rethink Sans" font-weight="600" font-size="17">${a}</text>
+      <text x="${x}" y="122" text-anchor="${x === 960 ? "end" : x === 40 ? "start" : "middle"}" font-family="Sono" font-size="12" fill="#586078">${b}</text>`).join("")}
+  </svg>
+  <div class="props">
+    <div class="rv"><b>waitForExpiry = true</b><span>Pending until expiry even though every signature is present.</span></div>
+    <div class="rv"><b>no admin key</b><span>ScheduleDelete returns SCHEDULE_IS_IMMUTABLE even when every party signs.</span></div>
+    <div class="rv"><b>payer = the escrow</b><span>Fires with nobody online. Leaves a 0.05 HBAR reserve for its own fee.</span></div>
+    <div class="rv"><b>amount fixed at creation</b><span>Collateral minus the reserve; liquidation returns the remainder in the same transfer, so nothing is stranded.</span></div>
+    <div class="rv"><b>≤ 62 days</b><span>A schedule cannot be further out, so a term is at most 60 days plus one day of grace.</span></div>
+    <div class="rv"><b>recorded</b><span>Loan 3's exit ran 46 ms after its expiry with no agent online and no other traffic.</span></div>
+  </div>
+</div></section>
+
+<section class="block"><div class="wrap">
+  <span class="label rv">THREE ATOMIC TRANSFERS</span>
+  <h2 class="display" data-engrave><span class="ln">Every leg, or</span><span class="ln"><em>nothing at all.</em></span></h2>
+  <div class="legs" style="margin-top:30px">
+    <div class="card rv"><span class="label">OPEN · paid by the lender agent</span><h3>One atomic transfer</h3><ul>
+      <li>borrower HBAR → escrow</li><li>each lender's USDC → borrower via <span class="mono">addApprovedTokenTransfer</span></li><li>the spender must be the payer, or the network refuses</li></ul></div>
+    <div class="card rv"><span class="label">REPAY · borrower + lender agent</span><h3>One atomic transfer</h3><ul>
+      <li>borrower USDC → lenders pro-rata, principal + interest</li><li>whole escrow balance → borrower</li></ul></div>
+    <div class="card rv"><span class="label">LIQUIDATE · lender agent + committee</span><h3>One atomic transfer</h3><ul>
+      <li>debt + 3% buffer of HBAR at the median price → liquidator</li><li>the rest → borrower, same transfer</li><li>the liquidator sells and pays lenders first, surplus to the borrower</li></ul></div>
+  </div>
+</div></section>
+
+<section class="block"><div class="wrap">
+  <span class="label rv">HONEST LIMITS</span>
+  <h2 class="display" data-engrave><span class="ln">What this does</span><span class="ln"><em>not promise.</em></span></h2>
+  <div class="limits" style="margin-top:30px">
+    ${[
+      ["Two parties together can do anything", "Lender agent + committee could drain or re-key the escrow before maturity (re-keying kills the exit). The claim is no single party and no shared contract, not trustless."],
+      ["The exit pays whether or not you repaid", "Lenders are protected because an unpaid loan becomes liquidatable at maturity (code rule, unit-tested) and the agents have a day of grace. If every agent is offline that whole day, the borrower keeps the collateral."],
+      ["The committee is not deterministic", "Re-asked live 7 times on the same wick, it held 6 times. A fixed volume-weighted rule would also hold on this scripted wick; the claim is judgement across depth, volume and time, not that no rule could pass."],
+      ["Term ≤ 60 days, fixed interest", "Schedules cap at ~62 days and Hedera transactions live 180 s, so nothing can be pre-signed and held. Interest is fixed for the term."],
+      ["The liquidator is trusted between two transfers", "It sells and settles in a second transfer. Locally the sale is a stub market maker; the mainnet route (SaucerSwap V2 WHBAR/USDC) is not built yet."],
+      ["Local proof, scripted shocks", "The run is on a local Hedera node with a test USDC token; shocks are scripted and scaled to the loan. Staking rewards to the borrower are untested (the local node pays none). ENS names are not registered yet."],
+    ].map(([h, p]) => `<div class="card rv"><h3>${h}</h3><p>${p}</p></div>`).join("")}
+  </div>
+</div></section>
+
+<section class="block"><div class="wrap">
+  <span class="label rv">RUN IT YOURSELF</span>
+  <pre class="cmd rv"><span class="c"># a local Hedera node on 127.0.0.1:50211, Node 22</span>
+npm install
+npm test                 <span class="c"># term bounds, vote tally, pro-rata, liquidation, settlement</span>
+LLM_OFFLINE=1 npm run e2e <span class="c"># replays the committed model answers; ~7 minutes</span></pre>
+</div></section>`);
+
+const on = new Set<string>();
+function paint() {
+  const v = verdict(on);
+  $$(".toggles button").forEach((b) => { const sel = on.has(b.dataset.k!); b.classList.toggle("on", sel); b.style.background = sel ? b.dataset.col! : ""; });
+  $$("#tree .k").forEach((g) => { const sel = on.has(g.dataset.k!); (g.querySelector("rect") as SVGRectElement).setAttribute("fill", sel ? PARTIES.find((p) => p.id === g.dataset.k)!.col : "#fff");
+    (g.querySelector("text") as SVGTextElement).setAttribute("fill", sel ? "#fff" : KEYS.ink); });
+  const edge = (id: string, lit: boolean, col: string) => { const e = $(`#e-${id}`); e.setAttribute("stroke", lit ? col : "#cfd5e1"); };
+  edge("b", on.has("b"), KEYS.borrower); edge("l", on.has("l"), KEYS.lender); edge("c", v.committee, KEYS.oracle);
+  ["o1", "o2", "o3"].forEach((o) => edge(o, on.has(o), KEYS.oracle));
+  $("#c-box").setAttribute("fill", v.committee ? "#efe6ff" : "#fff");
+  $("#t-c").textContent = `2 of 3 · ${["o1", "o2", "o3"].filter((k) => on.has(k)).length}`;
+  $("#t-top").textContent = `${v.top} of 2`;
+  const el = $("#verdict");
+  el.className = `verdict ${on.size ? (v.ok ? "open" : "shut") : ""}`;
+  el.innerHTML = v.what;
+  if (!reduced && on.size) gsap.fromTo(el, { scale: 0.98 }, { scale: 1, duration: 0.4, ease: "back.out(3)" });
+}
+const toggle = (k: string) => { on.has(k) ? on.delete(k) : on.add(k); paint(); };
+$$(".toggles button").forEach((b) => b.addEventListener("click", () => toggle(b.dataset.k!)));
+$$("#tree .k").forEach((g) => g.addEventListener("click", () => toggle(g.dataset.k!)));
+paint();
+gsap.to("#tl", { strokeDashoffset: 0, ease: "none", scrollTrigger: { trigger: "#tl", start: "top 85%", end: "top 35%", scrub: true } });
+void ScrollTrigger;
