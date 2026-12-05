@@ -5,6 +5,7 @@ import { AccountCreateTransaction, AccountId, AccountInfoQuery, Hbar, Key, KeyLi
 import { client, exec, log, mirror, mirrorBase, mirrorTx, Party } from "./hedera.ts";
 import type { Directory } from "./ens.ts";
 import { identityProblems } from "./identity.ts";
+import { exitSignatureProblems } from "./exitcheck.ts";
 
 // The escrow pays the exit's own fee at execution, so the exit cannot be for the full balance (probe: full-balance exit fails).
 export const EXIT_FEE_RESERVE = Number(process.env.EXIT_FEE_RESERVE_TINYBAR ?? 5_000_000); // 0.05 HBAR
@@ -46,7 +47,7 @@ const fingerprint = (k: Key | null): string =>
   : k instanceof PublicKey ? k.toStringRaw() : String(k);
 
 // Borrower guardian: resolves the ENS directory itself and, before signing the open, checks on-chain that the escrow key
-// is exactly the one ENS publishes and that the exit is exactly what was promised.
+// is exactly the one ENS publishes and that the exit is exactly what was promised and already signed by enough agents to run.
 export async function verifyBeforeOpen(o: { escrow: AccountId; borrower: Party; dir: Directory;
   scheduleId: Parameters<ScheduleInfoQuery["setScheduleId"]>[0]; amount: number; expirySec: number }) {
   const problems: string[] = [];
@@ -63,6 +64,9 @@ export async function verifyBeforeOpen(o: { escrow: AccountId; borrower: Party; 
   const moves = (body?.transfers?.accountAmounts ?? []).map((x) => `${x.accountID?.accountNum}:${x.amount}`).sort().join(" ");
   const want = [`${o.escrow.num}:${-o.amount}`, `${o.borrower.id.num}:${o.amount}`].sort().join(" ");
   if (moves !== want || body?.tokenTransfers?.length) problems.push(`exit moves ${moves}, expected ${want}`);
+  // the exit must already carry the lender agent's and a committee threshold's signatures, or it fails at expiry
+  const signed = (s.signers?.toArray() ?? []).filter((k): k is PublicKey => k instanceof PublicKey).map((k) => k.toStringRaw());
+  problems.push(...exitSignatureProblems(signed, o.dir));
   problems.push(...(await identityProblems(o.dir)).problems); // every agent's HCS-14 identity points back to its ENS name
   return problems;
 }
