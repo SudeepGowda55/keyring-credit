@@ -106,7 +106,7 @@ Hedera mirror node (match / mismatch), with links to the `loan-N` names.
 
 ### Agent identity: HCS-14, linked both ways with ENS
 
-ERC-8004 has no deployment on Sepolia or Hedera testnet, so each agent gets a Hedera-native **HCS-14 universal agent ID**:
+Each agent gets a Hedera-native **HCS-14 universal agent ID**:
 
 - `hcs14.uaid` on the agent's ENS name, e.g.
   `uaid:aid:<base58 SHA-384>;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:testnet:0.0.x;domain=oracle-a.<parent>`
