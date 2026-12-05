@@ -1,0 +1,22 @@
+[
+ "We changed one ENS record, and the borrower's guardian refused to sign. Nothing moved. In Keyring Credit, ENS decides who holds the keys.",
+ "Borrowing against h-bar today means handing it to a pooled lending contract. In July, Bonzo, Hedera's largest lending pool, lost about nine million dollars. One pool, one target.",
+ "Keyring Credit has no lending contract and no pool. Each loan's collateral sits in its own Hedera account, keyed two of three: borrower, lender agent, oracle committee. Lenders never deposit; they grant an allowance.",
+ "Any two keys decide. One key alone moves nothing, and every move is a native Hedera transfer. There is no contract code to drain.",
+ "ENS is the directory. Every agent lives under keyring-credit dot eth, with its Hedera account, key and H C S topic, and the escrow key is built from those records.",
+ "This panel resolves it live from Sepolia, and checks every key and H C S fourteen identity against Hedera. Directory verified.",
+ "On testnet, we attacked it: swapped an oracle's key, blanked the committee, hijacked an agent's H C S fourteen profile. Refused, refused, refused. Nothing moved.",
+ "The lender agent, G P T five point four, prices from live market data: zero point three two loan to value, where a fixed table says zero point five. A prompt injection demanding zero point nine five? Ignored.",
+ "Three oracle agents, each with a different view, judge every breach. On live prices from five venues, all three hold, every vote on H C S.",
+ "Then we inject a wick: three thin venues print a crash. Median loan to value hits zero point five two eight, past the zero point four seven line: a median-price rule liquidates here. The committee saw two point four million dollars of depth, and held.",
+ "Then an injected crash on every venue: three of three liquidate. The lender agent plus one oracle alone? Invalid signature.",
+ "With the committee, one atomic transfer: twenty one point eight three h-bar to the keeper, eighteen point one six back to the borrower, and the keeper's USDC repays both lenders.",
+ "And the committee learns: oracle D is grown, with its own account and ENS name, and oracle B, least sure on the wick at zero point seven six, is pruned.",
+ "Then we switched every agent off. The borrower repaid the lenders directly, and the exit, scheduled at birth with no admin key, did the rest.",
+ "Eighty nine milliseconds after expiry, Hedera ran it: thirty one point nine five h-bar home, no agent online.",
+ "Every decision is public, on H C S topics only that agent can write: terms with the model's reasoning, every vote, every outcome.",
+ "It all ran on Hedera testnet, with ENS on Sepolia: forty seven assertions passed, zero lending contracts.",
+ "Fees are measured, not guessed: a hundred and five transactions, thirty five point three four h-bar, about a dollar fifty eight.",
+ "Anyone can rerun it: N P M run demo opens a real loan on testnet, with an explorer link on every step.",
+ "Keyring Credit: dollars for h-bar holders without selling, yield for lenders without depositing. Next: Circle USDC, and agent fleets any wallet finds by name. Any two keys decide."
+]

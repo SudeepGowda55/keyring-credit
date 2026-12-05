@@ -1,0 +1,102 @@
+[
+ {
+  "label": "Hook: the guardian refuses",
+  "text": "We changed one ENS record, and the borrower's guardian refused to sign. Nothing moved. In Keyring Credit, ENS decides who holds the keys.",
+  "say": "We changed one ENS record, and the borrower's guardian refused to sign. Nothing moved. In Keyring Credit, ENS decides who holds the keys."
+ },
+ {
+  "label": "Problem: one pool, one target",
+  "text": "Borrowing against HBAR today means handing it to a pooled lending contract. In July, Bonzo, Hedera's largest lending pool, lost about $9M. One pool, one target.",
+  "say": "Borrowing against h-bar today means handing it to a pooled lending contract. In July, Bonzo, Hedera's largest lending pool, lost about nine million dollars. One pool, one target."
+ },
+ {
+  "label": "What it is",
+  "text": "Keyring Credit has no lending contract and no pool. Each loan's collateral sits in its own Hedera account, keyed 2 of 3: borrower, lender agent, oracle committee. Lenders never deposit; they grant an allowance.",
+  "say": "Keyring Credit has no lending contract and no pool. Each loan's collateral sits in its own Hedera account, keyed two of three: borrower, lender agent, oracle committee. Lenders never deposit; they grant an allowance."
+ },
+ {
+  "label": "Two keys decide",
+  "text": "Any two keys decide. One key alone moves nothing, and every move is a native Hedera transfer. There is no contract code to drain.",
+  "say": "Any two keys decide. One key alone moves nothing, and every move is a native Hedera transfer. There is no contract code to drain."
+ },
+ {
+  "label": "ENS is the directory",
+  "text": "ENS is the directory. Every agent lives under keyring-credit.eth with its Hedera account, key and HCS topic, and the escrow key is built from those records.",
+  "say": "ENS is the directory. Every agent lives under keyring-credit dot eth, with its Hedera account, key and H C S topic, and the escrow key is built from those records."
+ },
+ {
+  "label": "ENS panel verifies",
+  "text": "This panel resolves it live from Sepolia and checks every key and HCS-14 identity against Hedera. Directory verified.",
+  "say": "This panel resolves it live from Sepolia, and checks every key and H C S fourteen identity against Hedera. Directory verified."
+ },
+ {
+  "label": "ENS attacked",
+  "text": "On testnet we attacked it: swapped an oracle's key, blanked the committee, hijacked an agent's HCS-14 profile. Refused, refused, refused. Nothing moved.",
+  "say": "On testnet, we attacked it: swapped an oracle's key, blanked the committee, hijacked an agent's H C S fourteen profile. Refused, refused, refused. Nothing moved."
+ },
+ {
+  "label": "Lender agent prices",
+  "text": "The lender agent, gpt-5.4, prices from live market data: 0.32 loan to value, where a fixed table says 0.5. A prompt injection demanding 0.95? Ignored.",
+  "say": "The lender agent, G P T five point four, prices from live market data: zero point three two loan to value, where a fixed table says zero point five. A prompt injection demanding zero point nine five? Ignored."
+ },
+ {
+  "label": "Committee: live market",
+  "text": "Three oracle agents, each with a different view, judge every breach. On live prices from 5 venues, all three hold, every vote on HCS.",
+  "say": "Three oracle agents, each with a different view, judge every breach. On live prices from five venues, all three hold, every vote on H C S."
+ },
+ {
+  "label": "Committee: the wick",
+  "text": "Then we inject a wick: three thin venues print a crash. Median loan to value hits 0.528, past the 0.47 line: a median-price rule liquidates here. The committee saw $2.4M of depth, and held.",
+  "say": "Then we inject a wick: three thin venues print a crash. Median loan to value hits zero point five two eight, past the zero point four seven line: a median-price rule liquidates here. The committee saw two point four million dollars of depth, and held."
+ },
+ {
+  "label": "Committee: the crash",
+  "text": "Then an injected crash on every venue: 3 of 3 liquidate. The lender agent plus one oracle alone? Invalid signature.",
+  "say": "Then an injected crash on every venue: three of three liquidate. The lender agent plus one oracle alone? Invalid signature."
+ },
+ {
+  "label": "Liquidation on HashScan",
+  "text": "With the committee, one atomic transfer: 21.83 HBAR to the keeper, 18.16 back to the borrower, and the keeper's USDC repays both lenders.",
+  "say": "With the committee, one atomic transfer: twenty one point eight three h-bar to the keeper, eighteen point one six back to the borrower, and the keeper's USDC repays both lenders."
+ },
+ {
+  "label": "Committee evolves",
+  "text": "And the committee learns: oracle-d is grown, with its own account and ENS name, and oracle-b, least sure on the wick at 0.76, is pruned.",
+  "say": "And the committee learns: oracle D is grown, with its own account and ENS name, and oracle B, least sure on the wick at zero point seven six, is pruned."
+ },
+ {
+  "label": "Agents offline",
+  "text": "Then we switched every agent off. The borrower repaid the lenders directly, and the exit, scheduled at birth with no admin key, did the rest.",
+  "say": "Then we switched every agent off. The borrower repaid the lenders directly, and the exit, scheduled at birth with no admin key, did the rest."
+ },
+ {
+  "label": "Safety exit on HashScan",
+  "text": "89 ms after expiry, Hedera ran it: 31.95 HBAR home, no agent online.",
+  "say": "Eighty nine milliseconds after expiry, Hedera ran it: thirty one point nine five h-bar home, no agent online."
+ },
+ {
+  "label": "HCS audit trail",
+  "text": "Every decision is public, on HCS topics only that agent can write: terms with the model's reasoning, every vote, every outcome.",
+  "say": "Every decision is public, on H C S topics only that agent can write: terms with the model's reasoning, every vote, every outcome."
+ },
+ {
+  "label": "Proof",
+  "text": "It all ran on Hedera testnet with ENS on Sepolia: 47 assertions passed, 0 lending contracts.",
+  "say": "It all ran on Hedera testnet, with ENS on Sepolia: forty seven assertions passed, zero lending contracts."
+ },
+ {
+  "label": "Cost",
+  "text": "Fees are measured, not guessed: 105 transactions, 35.34 HBAR, about $1.58.",
+  "say": "Fees are measured, not guessed: a hundred and five transactions, thirty five point three four h-bar, about a dollar fifty eight."
+ },
+ {
+  "label": "Try it",
+  "text": "Anyone can rerun it: npm run demo opens a real loan on testnet, with an explorer link on every step.",
+  "say": "Anyone can rerun it: N P M run demo opens a real loan on testnet, with an explorer link on every step."
+ },
+ {
+  "label": "Close",
+  "text": "Keyring Credit: dollars for HBAR holders without selling, yield for lenders without depositing. Next: Circle USDC and agent fleets any wallet finds by name. Any two keys decide.",
+  "say": "Keyring Credit: dollars for h-bar holders without selling, yield for lenders without depositing. Next: Circle USDC, and agent fleets any wallet finds by name. Any two keys decide."
+ }
+]
