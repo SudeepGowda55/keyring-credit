@@ -18,7 +18,7 @@ const CH: Chapter[] = [
     body: `Two thin venues print a crash price. A median-of-venues rule would liquidate (LTV ${wick.ltvMedian} > ${wick.liqLtv}). Three LLM oracles with different data views vote; two see no money behind the print and hold.`,
     proof: wick.votes.map((v) => `${v.oracle} ${v.vote.toUpperCase()}`).join(" · ") },
   { phase: "crash", side: "right", who: [["lender agent", KEYS.lender], ["oracle committee", KEYS.oracle]], title: "A real crash. Two keys turn.",
-    body: "Every deep venue confirms the drop on 4x volume: 3 of 3 vote liquidate. The lender agent and the committee co-sign one transfer: just enough HBAR to the liquidator, the rest straight back to the borrower. The liquidator sells and pays lenders first.",
+    body: "Every deep venue confirms the drop on 4x volume: 3 of 3 vote liquidate. The lender agent and the committee co-sign one transfer: just enough HBAR to the keeper, the keeper's USDC to the lenders, the rest of the HBAR straight back to the borrower.",
     proof: "3398.97 HBAR seized · 1601.03 HBAR returned · lenders paid in full · 2.54 USDC surplus to borrower" },
   { phase: "exit", side: "left", who: [["borrower", KEYS.borrower]], title: "Agents gone. The exit still fires.",
     body: "At origination a schedule returning the collateral was signed with waitForExpiry and no admin key: nobody can delete it or run it early. In loan three the agents went offline; the borrower repaid the lenders directly and the exit fired on time.",

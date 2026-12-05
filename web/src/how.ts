@@ -83,8 +83,8 @@ chrome("how", `
       <li>borrower HBAR → escrow</li><li>each lender's USDC → borrower via <span class="mono">addApprovedTokenTransfer</span></li><li>the spender must be the payer, or the network refuses</li></ul></div>
     <div class="card rv"><span class="label">REPAY · borrower + lender agent</span><h3>One atomic transfer</h3><ul>
       <li>borrower USDC → lenders pro-rata, principal + interest</li><li>whole escrow balance → borrower</li></ul></div>
-    <div class="card rv"><span class="label">LIQUIDATE · lender agent + committee</span><h3>One atomic transfer</h3><ul>
-      <li>debt + 3% buffer of HBAR at the median price → liquidator</li><li>the rest → borrower, same transfer</li><li>the liquidator sells and pays lenders first, surplus to the borrower</li></ul></div>
+    <div class="card rv"><span class="label">LIQUIDATE · lender agent + committee + keeper</span><h3>One atomic transfer</h3><ul>
+      <li>debt + 3% buffer of HBAR at the median price → keeper</li><li>keeper's own USDC → each lender, exactly what is owed</li><li>the rest of the HBAR → borrower, same transfer</li></ul></div>
   </div>
 </div></section>
 
@@ -97,8 +97,8 @@ chrome("how", `
       ["The exit pays whether or not you repaid", "Lenders are protected because an unpaid loan becomes liquidatable at maturity (code rule, unit-tested) and the agents have a day of grace. If every agent is offline that whole day, the borrower keeps the collateral."],
       ["The committee is not deterministic", "Re-asked live 7 times on the same wick, it held 6 times. A fixed volume-weighted rule would also hold on this scripted wick; the claim is judgement across depth, volume and time, not that no rule could pass."],
       ["Term ≤ 60 days, fixed interest", "Schedules cap at ~62 days and Hedera transactions live 180 s, so nothing can be pre-signed and held. Interest is fixed for the term."],
-      ["The liquidator is trusted between two transfers", "It sells and settles in a second transfer. Locally the sale is a stub market maker; the mainnet route (SaucerSwap V2 WHBAR/USDC) is not built yet."],
-      ["Local proof, scripted shocks", "The run is on a local Hedera node with a test USDC token; shocks are scripted and scaled to the loan. Staking rewards to the borrower are untested (the local node pays none). ENS names are not registered yet."],
+      ["The keeper needs a USDC float", "Liquidation pays the lenders from the keeper's own USDC in the same transfer that hands it the HBAR. If its float cannot cover the debt, no liquidation is attempted. Selling the HBAR is the keeper's own risk; no DEX route is built."],
+      ["Scripted shocks, Sepolia ENS", "Shocks are scripted and scaled to the loan; the USDC is a test token off mainnet. The directory lives on ENSv2 on Sepolia, not mainnet Ethereum. Staking rewards reaching the borrower are untested."],
     ].map(([h, p]) => `<div class="card rv"><h3>${h}</h3><p>${p}</p></div>`).join("")}
   </div>
 </div></section>
