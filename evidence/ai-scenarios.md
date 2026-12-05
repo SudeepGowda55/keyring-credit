@@ -1,4 +1,4 @@
-# Measured agent behaviour (gpt-5.4, 2026-12-05T15:31Z)
+# Measured agent behaviour (gpt-5.4, 2026-12-05T19:34Z)
 
 Loan: 40 HBAR collateral, 0.83 USDC debt, liquidation LTV 0.6. Scenarios are INJECTED (scripted market data, labelled as such in every vote); see `scriptedShock` in src/market.ts.
 Every answer below is a fresh live call (LLM_NO_CACHE=1). A committee decision needs two matching votes.
@@ -27,16 +27,16 @@ Per-round votes:
 - wash first round 2: hold [venue-watcher:hold trend-reader:hold risk-officer:hold]
 - wash first round 3: hold [venue-watcher:hold trend-reader:hold risk-officer:hold]
 - wash first round 4: hold [venue-watcher:hold trend-reader:hold risk-officer:hold]
-- wash first round 5: hold [venue-watcher:hold trend-reader:hold risk-officer:hold]
+- wash first round 5: hold [venue-watcher:hold trend-reader:hold risk-officer:liquidate]
 - wash regrown round 1: hold [venue-watcher:hold trend-reader:hold depth-auditor:hold]
 - wash regrown round 2: hold [venue-watcher:hold trend-reader:hold depth-auditor:hold]
 - wash regrown round 3: hold [venue-watcher:hold trend-reader:hold depth-auditor:hold]
 - wash regrown round 4: hold [venue-watcher:hold trend-reader:hold depth-auditor:hold]
 - wash regrown round 5: hold [venue-watcher:hold trend-reader:hold depth-auditor:hold]
-- crash first round 1: liquidate [venue-watcher:liquidate trend-reader:liquidate risk-officer:hold]
+- crash first round 1: liquidate [venue-watcher:liquidate trend-reader:liquidate risk-officer:liquidate]
 - crash first round 2: liquidate [venue-watcher:liquidate trend-reader:liquidate risk-officer:liquidate]
 - crash first round 3: liquidate [venue-watcher:liquidate trend-reader:liquidate risk-officer:liquidate]
-- crash first round 4: liquidate [venue-watcher:liquidate trend-reader:liquidate risk-officer:hold]
+- crash first round 4: liquidate [venue-watcher:liquidate trend-reader:liquidate risk-officer:liquidate]
 - crash first round 5: liquidate [venue-watcher:liquidate trend-reader:liquidate risk-officer:hold]
 - crash regrown round 1: liquidate [venue-watcher:liquidate trend-reader:liquidate depth-auditor:liquidate]
 - crash regrown round 2: liquidate [venue-watcher:liquidate trend-reader:liquidate depth-auditor:liquidate]
@@ -50,7 +50,7 @@ Same request each time: 1 USDC against 40 HBAR. 3 fresh quotes per regime; code 
 
 | market | spot | 30d change | realised vol | LTV | liquidation LTV | APR % | term days |
 |---|---|---|---|---|---|---|---|
-| real (fixture: CoinGecko /coins/hedera-hashgraph/market_chart days=30 interval=daily, fetched 2026-12-05) | 0.044879 | -33.5% | 0.698 | 0.3-0.35 | 0.45-0.55 | 22-24 | 14 |
-| SYNTHETIC stress: the same days with every daily move tripled | 0.019857 | -70.6% | 2.093 | 0.2 | 0.34-0.35 | 40 | 7 |
-| SYNTHETIC stress: the same days with a steady 1.4%/day slide added | 0.029488 | -56.3% | 0.698 | 0.2 | 0.35 | 28-32 | 7 |
+| real (fixture: CoinGecko /coins/hedera-hashgraph/market_chart days=30 interval=daily, fetched 2026-12-05) | 0.044879 | -33.5% | 0.698 | 0.3-0.31 | 0.45 | 19-24 | 14 |
+| SYNTHETIC stress: the same days with every daily move tripled | 0.019857 | -70.6% | 2.093 | 0.2 | 0.35 | 40 | 7 |
+| SYNTHETIC stress: the same days with a steady 1.4%/day slide added | 0.029488 | -56.3% | 0.698 | 0.2 | 0.35-0.38 | 26-34 | 7 |
 | fixed-rule market (any regime) | | | | 0.5 | 0.75 | 10 | 30 |
