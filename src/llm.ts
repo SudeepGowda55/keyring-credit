@@ -20,12 +20,15 @@ export async function askJson(system: string, user: string): Promise<{ json: Rec
   const key = process.env[p.keyEnv];
   if (!key) throw new Error(`missing ${p.keyEnv}`);
   for (let attempt = 0; ; attempt++) {
+    // A hung connection must not stall a loan past its safety exit: give up after 45 s and retry.
     const r = await fetch(`${p.base}/chat/completions`, {
+      signal: AbortSignal.timeout(45_000),
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
       body: JSON.stringify({ model, temperature: 0.2, response_format: { type: "json_object" },
         messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
-    });
+    }).catch((e) => { if (attempt < 3) return null; throw e; });
+    if (!r) continue;
     if ((r.status === 429 || r.status >= 500) && attempt < 5) {
       const wait = Number(r.headers.get("retry-after") ?? 2 ** attempt * 2);
       await new Promise((res) => setTimeout(res, Math.min(wait, 60) * 1000));
