@@ -47,8 +47,9 @@ const ensAddr = privateKeyToAccount(ensPk as `0x${string}`).address;
 const rpc = process.env.ENS_RPC || "https://ethereum-sepolia-rpc.publicnode.com";
 const eth = Number(formatEther(await createPublicClient({ chain: sepolia, transport: http(rpc) }).getBalance({ address: ensAddr })));
 console.log(`  Sepolia ${ensAddr}: ${bold(eth.toFixed(4) + " ETH")}  ${dim(`https://sepolia.etherscan.io/address/${ensAddr}`)}`);
-let parent = process.env.ENS_PARENT || "";
-if (!parent) parent = (await ask(`ENS parent name (enter for a fresh one): `)) || `kc${Date.now().toString(36)}.eth`;
+// never .env's ENS_PARENT: that is the recorded full-story directory, and a demo would overwrite it with a one-loan cast
+let parent = process.env.DEMO_ENS_PARENT || "";
+if (!parent) parent = (await ask(`ENS parent name for this demo (enter for a fresh one): `)) || `kc${Date.now().toString(36)}.eth`;
 console.log(`  ENS parent: ${bold(parent)}  ${dim(`https://app.ens.domains/${parent}`)}`);
 
 // 3. Model

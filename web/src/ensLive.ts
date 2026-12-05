@@ -93,6 +93,10 @@ export async function mountEnsLive(root: HTMLElement) {
     const [members, threshold] = await Promise.all([text(`committee.${PARENT}`, "committee.members"), text(`committee.${PARENT}`, "committee.threshold")]);
     const labels = (members ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     const rows = await Promise.all([agent("lender", "lender agent"), agent("liquidator", "liquidator"), ...labels.map((l) => agent(l, "committee member"))]);
+    // one Hedera account has one profile: a second name on the lender's account (the one-loan cast) carries the lender's UAID
+    const [lend, liq] = rows;
+    if (liq.status === "mismatch" && lend.status === "match" && liq.account === lend.account && liq.id?.uaid && liq.id.uaid === lend.id?.uaid)
+      Object.assign(liq, { status: "match", note: `same account and HCS-14 identity as ${lend.name} (the lender agent also answers as liquidator)` });
     const loans: string[] = [];
     for (let i = 1; i <= 12; i++) { const n = `loan-${i}.${PARENT}`; if (await text(n, "hedera.escrow")) loans.push(n); else if (i > 3) break; }
     const bad = rows.filter((r) => r.status === "mismatch" || r.status === "missing");
