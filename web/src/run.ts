@@ -36,7 +36,7 @@ chrome("run", `
     <tbody>${run.hcs.map((h) => {
       const m = h.message as Record<string, any>;
       const sum = m.type === "vote" ? `${m.oracle} · ${m.shock} · <b>${m.vote}</b>` : m.type === "terms" ? `${m.loan} · LTV ${m.terms.ltv}, APR ${m.terms.aprPct}%, ${m.terms.termDays} d`
-        : m.type === "committee" ? `${m.loan} · ${m.shock} · <b>${m.decision}</b> (${m.votes})` : m.type === "liquidation" ? `seized ${m.seizedHbar} HBAR, lenders ${m.toLendersUsdc.join(" + ")} USDC` : `${m.loan} · ${m.type}`;
+        : m.type === "committee" ? `${m.loan} · ${m.shock} · <b>${m.decision}</b> (${m.votes})` : m.type === "liquidation" ? `seized ${m.seizedHbar} HBAR, lenders ${(m.paidLendersUsdc ?? m.toLendersUsdc ?? []).join(" + ")} USDC` : `${m.loan} · ${m.type}`;
       return `<tr><td class="mono">${h.topic}</td><td class="mono">${h.seq}</td><td class="mono">${m.type}</td><td>${sum}</td><td class="mono">${short(h.runningHash)}</td></tr>
         <tr class="json"><td colspan="5"><pre>${esc(JSON.stringify(h, null, 1))}</pre></td></tr>`;
     }).join("")}</tbody></table></div>
@@ -47,10 +47,16 @@ chrome("run", `
   <h2 class="display" data-engrave style="font-size:clamp(36px,5vw,64px)"><span class="ln">ENS is the directory.</span></h2>
   <p class="lede rv">Nobody is hard-coded. The lender agent, the liquidator and the committee (members and threshold) are ENS names. The escrow key is built from them, lenders approve the account the lender's name points to, and the borrower's guardian refuses to sign if the escrow key differs from what ENS publishes. This panel resolves the names live from Sepolia in your browser and checks every key against the Hedera mirror node.</p>
   <div id="ens-live" class="ens-live" aria-live="polite"></div>
+  ${(run.ens ?? []).some((l: string) => l.includes("etherscan.io")) ? `<details class="ens-txs rv" style="margin-top:24px"><summary class="label">EVERY SEPOLIA TRANSACTION OF THE RUN (${run.ens.filter((l: string) => l.includes("etherscan.io")).length})</summary>
+    <ol class="mono">${run.ens.filter((l: string) => /https:\/\//.test(l)).map((l: string) => { const i = l.lastIndexOf(": https://"); return `<li>${esc(l.slice(0, i))}: <a href="${esc(l.slice(i + 2))}" target="_blank" rel="noopener">${l.includes("etherscan") ? "etherscan" : "app.ens.domains"}</a></li>`; }).join("")}</ol></details>` : ""}
   <span class="label rv" style="display:block;margin-top:48px">RECORDED IN THE RUN</span>
   <div class="split" style="margin-top:16px">${run.agents.slice(0, 2).map(agentCard).join("")}</div>
   <div class="legs" style="margin-top:16px">${run.agents.slice(2).map(agentCard).join("")}</div>
 </div></section>`);
+
+// transaction ids link to HashScan when the recorded run was on a public network
+const txLink = (id: string) => run.network === "local" ? `<span class="txid">${esc(id)}</span>`
+  : `<a class="txid" href="https://hashscan.io/${run.network}/transaction/${id.split("?")[0]}${id.includes("?scheduled") ? "?scheduled" : ""}" target="_blank" rel="noopener">${esc(id)}</a>`;
 
 function loanView(l: Loan) {
   const [outcome, col] = OUTCOME[l.id];
@@ -59,7 +65,7 @@ function loanView(l: Loan) {
     <div class="card shock rv"><span class="label">${(s as any).injected === false ? `LIVE MARKET · ${esc(String((s as any).source))}` : `INJECTED SHOCK · ${s.kind.toUpperCase()} · scripted scenario`} · LTV at median ${s.ltvMedian} vs line ${s.liqLtv}</span>
       <div class="venues">${Object.entries(s.venues).map(([k, p]) => `<span>${k} $${p}</span>`).join("")}</div>
       <div class="votes">${s.votes.map((v) => `<div class="vote"><span class="who">${v.oracle}</span><span class="v ${v.vote}">${v.vote.toUpperCase()} ${v.confidence}</span><p>${esc(v.reason)}</p></div>`).join("")}</div>
-      <div class="decision"><span>Committee <b>${s.decision}</b> · signers ${s.signers.join(", ")} · fixed median rule would <b>${s.fixedRule}</b></span>
+      <div class="decision"><span>Committee <b>${s.decision}</b> · signers ${(s.signers ?? []).join(", ")} · fixed median rule would <b>${s.fixedRule}</b></span>
       <span class="pill" style="background:${s.decision === "hold" ? KEYS.hold : KEYS.seize}">${s.decision.toUpperCase()}</span></div></div>`).join("");
   return `<div class="loan-grid">
     <div style="display:grid;gap:16px">
@@ -77,7 +83,7 @@ function loanView(l: Loan) {
     <div>
       <div class="player"><button class="tag" id="play" data-tip="replay">Replay this loan</button><span class="label" id="p-n"></span></div>
       <ol class="timeline" data-lenis-prevent>${l.events.map((e) => `<li><span class="t">${e.t}</span><span class="kind ${e.kind}">${e.kind === "assert" ? "ASSERT" : e.kind === "hcs" ? "HCS" : e.kind === "rejected" ? "REJECTED" : e.kind === "tx" ? "TX" : "NOTE"}</span>
-        <div>${esc(e.text)}${e.kind === "rejected" ? ` → <b>${(e as any).status}</b>` : ""}${(e as any).txId ? `<span class="txid">${(e as any).txId}</span>` : ""}</div></li>`).join("")}</ol>
+        <div>${esc(e.text)}${e.kind === "rejected" ? ` → <b>${(e as any).status}</b>` : ""}${(e as any).txId ? txLink((e as any).txId) : ""}</div></li>`).join("")}</ol>
     </div>
   </div>
   <div class="split" style="margin-top:24px">${shocks}</div>`;
