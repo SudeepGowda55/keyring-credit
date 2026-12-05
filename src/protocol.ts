@@ -4,6 +4,7 @@ import { AccountCreateTransaction, AccountId, AccountInfoQuery, Hbar, Key, KeyLi
   ScheduleInfoQuery, Timestamp, TokenId, TransactionId, TransactionRecordQuery, TransferTransaction } from "@hashgraph/sdk";
 import { client, exec, log, mirror, mirrorBase, mirrorTx, Party } from "./hedera.ts";
 import type { Directory } from "./ens.ts";
+import { identityProblems } from "./identity.ts";
 
 // The escrow pays the exit's own fee at execution, so the exit cannot be for the full balance (probe: full-balance exit fails).
 export const EXIT_FEE_RESERVE = Number(process.env.EXIT_FEE_RESERVE_TINYBAR ?? 5_000_000); // 0.05 HBAR
@@ -62,6 +63,7 @@ export async function verifyBeforeOpen(o: { escrow: AccountId; borrower: Party; 
   const moves = (body?.transfers?.accountAmounts ?? []).map((x) => `${x.accountID?.accountNum}:${x.amount}`).sort().join(" ");
   const want = [`${o.escrow.num}:${-o.amount}`, `${o.borrower.id.num}:${o.amount}`].sort().join(" ");
   if (moves !== want || body?.tokenTransfers?.length) problems.push(`exit moves ${moves}, expected ${want}`);
+  problems.push(...(await identityProblems(o.dir)).problems); // every agent's HCS-14 identity points back to its ENS name
   return problems;
 }
 
