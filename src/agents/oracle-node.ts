@@ -59,6 +59,8 @@ const myVotes = new Map<string, { vote: string; median: number }>(); // round id
 async function vote(kind: string, loanName: string, snap: Snapshot, round: string) {
   const loan = await loanFromEns(loanName);
   if (!loan) { say(`no ENS record for ${loanName} on ${network}: not voting`); return null; }
+  // the timer's list can go stale while it works through it: a loan that closed meanwhile gets no watch vote
+  if (kind === "watch" && !(await isOpen(loanName, loan.escrow))) { say(`${loanName} closed since the timer listed it: no watch vote`); return null; }
   const escrowBal = await hbarOf(loan.escrow);
   if (escrowBal <= 0) return null;
   const ctx = { snap, market: await marketNow(), debtUsdc: loan.debtUsdc, collateralTinybar: escrowBal, liqLtv: loan.liqLtv, daysToMaturity: loan.termDays };
@@ -139,6 +141,12 @@ async function sign(what: string, r: any, check: (r: any) => Promise<string[]>) 
 const WATCH = Number(process.env.WATCH_SECONDS ?? (network === "local" ? 0 : 300));
 const stagger = Number(process.env.ORACLE_INDEX ?? 0) * 20_000; // the public price API rate-limits; oracles take turns
 let nextWatch = Date.now() + (WATCH ? WATCH * 1000 + stagger : Infinity), watchNo = 0;
+/** Closed once the exit ran (the escrow keeps only fee dust) or the escrow is empty (liquidated). */
+async function isOpen(name: string, escrow: string) {
+  const exitId = await text(name, "hedera.exitSchedule");
+  const exited = exitId ? await scheduleSignatures(exitId).then((s) => !!s.executedAt || s.deleted).catch(() => false) : false;
+  return !exited && (await hbarOf(escrow).catch(() => 0)) > 0;
+}
 async function watch() {
   const open: string[] = [];
   for (let n = 1, miss = 0; miss < 3 && n < 200; n++) {
@@ -146,10 +154,7 @@ async function watch() {
     const l = await loanFromEns(name);
     if (!l) { if (!(await text(name, "hedera.escrow"))) miss++; else miss = 0; continue; }
     miss = 0;
-    // closed once the exit ran (the escrow keeps only fee dust) or the escrow is empty (liquidated)
-    const exitId = await text(name, "hedera.exitSchedule");
-    const exited = exitId ? await scheduleSignatures(exitId).then((s) => !!s.executedAt || s.deleted).catch(() => false) : false;
-    if (!exited && (await hbarOf(l.escrow).catch(() => 0)) > 0) open.push(name);
+    if (await isOpen(name, l.escrow)) open.push(name);
   }
   if (!open.length) { say("timer: no open loans in ENS"); return; }
   const snap = await liveSnapshot();
