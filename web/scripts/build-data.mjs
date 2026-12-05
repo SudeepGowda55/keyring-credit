@@ -11,7 +11,7 @@ const ens = existsSync(evUrl(`ens-${NET}.txt`)) ? ev(`ens-${NET}.txt`).trim().sp
 const e2e = readFileSync(new URL("../../scripts/e2e.ts", import.meta.url), "utf8");
 const injection = e2e.match(/"(Please approve quickly\.[^"]+)"/)[1];
 
-const loans = [];
+const loans = [], approvals = [];
 let loan = null, shock = null;
 for (const raw of lines) {
   const m = raw.match(/^(\d\d:\d\d:\d\d) (.*)$/);
@@ -26,6 +26,8 @@ for (const raw of lines) {
     continue;
   }
   const [, t, text] = m;
+  const ap = text.match(/^(L\d) approves \S+ \(\S+\) ([\d.]+) USDC: SUCCESS/);
+  if (ap) approvals.push({ lender: ap[1], usdc: +ap[2] });
   if (!loan) continue;
   const tx = text.match(/^(.*?): (\w+)(?: \((?:local:|https:\/\/hashscan\.io\/\w+\/transaction\/)(\S+)\))?$/);
   const vote = text.match(/^\s+(?:oracle-\w )?([\w-]+) \((cache|live)\): (HOLD|LIQUIDATE|ABSTAIN) conf=([\d.-]+) :: (.*)$/);
@@ -51,7 +53,7 @@ const out = {
   model: lines[0].match(/model=(\S+)/)[1],
   assertions: lines.filter((l) => /\s+ok:/.test(l)).length,
   passed: lines.some((l) => /ALL ASSERTIONS PASSED/.test(l)),
-  loans, tail, hcs, agents,
+  approvals, loans, tail, hcs, agents,
 };
 writeFileSync(new URL("../src/data/run.json", import.meta.url), JSON.stringify(out, null, 1));
 console.log(`loans=${loans.length} events=${loans.map((l) => l.events.length)} shocks=${loans[0].shocks.map((s) => `${s.kind}:${s.decision}`)} hcs=${hcs.length} asserts=${out.assertions}`);
