@@ -1,8 +1,10 @@
 // Live ENS panel: the browser itself resolves the agent directory from Sepolia (ENSv2 Universal Resolver) and checks each
-// agent's published Hedera key against the account's key on the Hedera mirror node. Nothing about the agents is baked in:
+// agent's published Hedera key and its HCS-14 identity (UAID hash, HCS-11 profile, link back to the ENS name) against the
+// Hedera mirror node. Nothing about the agents is baked in:
 // the only build-time input is the parent name.
 import { createPublicClient, http, type Address } from "viem";
 import { sepolia } from "viem/chains";
+import { decompress } from "fzstd";
 import { esc } from "./common";
 
 const PARENT: string = import.meta.env.VITE_ENS_PARENT ?? "keyring-credit.eth";
@@ -17,11 +19,57 @@ const text = async (name: string, key: string) => {
 const ensLink = (name: string) => `<a href="https://app.ens.domains/${name}" target="_blank" rel="noopener">${esc(name)}</a>`;
 const hashscan = (net: string, kind: string, id: string) => `<a href="https://hashscan.io/${net}/${kind}/${id}" target="_blank" rel="noopener">${esc(id)}</a>`;
 
-type Row = { name: string; role: string; account: string | null; topic: string | null; publicKey: string | null; network: string | null; status: "match" | "mismatch" | "missing" | "unknown"; note: string };
+type Row = { name: string; role: string; account: string | null; topic: string | null; publicKey: string | null; network: string | null; status: "match" | "mismatch" | "missing" | "unknown"; note: string;
+  id?: { ok: boolean; uaid: string | null; profile?: string; note: string } };
+
+// ---------- HCS-14 in the browser: ENS hcs14.uaid -> AID hash -> account memo -> HCS-1 profile (zstd, SHA-256) -> back to the ENS name ----------
+const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+function base58(bytes: Uint8Array) {
+  let zeros = 0;
+  while (zeros < bytes.length && bytes[zeros] === 0) zeros++;
+  if (zeros === bytes.length) return "1".repeat(zeros);
+  const digits = [0];
+  for (let i = zeros; i < bytes.length; i++) {
+    let carry = bytes[i];
+    for (let j = 0; j < digits.length; j++) { const v = (digits[j] << 8) + carry; digits[j] = v % 58; carry = (v / 58) | 0; }
+    while (carry > 0) { digits.push(carry % 58); carry = (carry / 58) | 0; }
+  }
+  return "1".repeat(zeros) + digits.reverse().map((d) => B58[d]).join("");
+}
+const digest = async (alg: string, data: Uint8Array | string) =>
+  new Uint8Array(await crypto.subtle.digest(alg, (typeof data === "string" ? new TextEncoder().encode(data) : data) as BufferSource));
+const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+const b64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+async function hcs14(name: string, account: string, network: string, publicKey: string, uaid: string | null): Promise<NonNullable<Row["id"]>> {
+  const no = (note: string) => ({ ok: false, uaid, note });
+  if (!uaid) return no("no hcs14.uaid record");
+  const m = uaid.match(/^uaid:aid:([^;]+);(.*)$/);
+  if (!m) return no("not an HCS-14 AID");
+  const p = Object.fromEntries(m[2].split(";").map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)]));
+  if (p.nativeId !== `hedera:${network}:${account}`) return no(`UAID names ${p.nativeId}`);
+  if (p.domain !== name) return no(`UAID belongs to ${p.domain}`);
+  const canonical = JSON.stringify({ skills: [], name, nativeId: p.nativeId, protocol: p.proto, registry: p.registry, version: "1" });
+  if (base58(await digest("SHA-384", canonical)) !== m[1]) return no("UAID hash does not match its fields");
+  const base = MIRROR[network];
+  const acct = await (await fetch(`${base}/api/v1/accounts/${account}`)).json();
+  const topic = String(acct.memo ?? "").match(/^hcs-11:hcs:\/\/1\/(0\.0\.\d+)$/)?.[1];
+  if (!topic) return no(`account memo is not an HCS-11 profile pointer`);
+  const t = await (await fetch(`${base}/api/v1/topics/${topic}`)).json();
+  if (!/^[0-9a-f]{64}:zstd:base64$/.test(t.memo ?? "") || t.admin_key || !publicKey.toLowerCase().endsWith(String(t.submit_key?.key ?? "x").toLowerCase().slice(-64)))
+    return { ok: false, uaid, profile: topic, note: "profile topic is not an agent-keyed HCS-1 file" };
+  const msgs = (await (await fetch(`${base}/api/v1/topics/${topic}/messages?limit=100&order=asc`)).json()).messages ?? [];
+  const joined = msgs.map((x: any) => JSON.parse(atob(x.message))).sort((a: any, b: any) => a.o - b.o).map((x: any) => x.c).join("");
+  const file = decompress(b64(joined.slice(joined.indexOf(",") + 1)));
+  if (hex(await digest("SHA-256", file)) !== t.memo.split(":")[0]) return { ok: false, uaid, profile: topic, note: "profile bytes do not match the topic hash" };
+  const prof = JSON.parse(new TextDecoder().decode(file));
+  if (prof.uaid !== uaid || prof.properties?.ens !== name) return { ok: false, uaid, profile: topic, note: `profile points back to ${prof.properties?.ens}` };
+  return { ok: true, uaid, profile: topic, note: "linked both ways" };
+}
 
 async function agent(label: string, role: string): Promise<Row> {
   const name = `${label}.${PARENT}`;
-  const [account, topic, publicKey, network] = await Promise.all(["hedera.account", "hedera.topic", "hedera.publicKey", "hedera.network"].map((k) => text(name, k)));
+  const [account, topic, publicKey, network, uaid] = await Promise.all(["hedera.account", "hedera.topic", "hedera.publicKey", "hedera.network", "hcs14.uaid"].map((k) => text(name, k)));
   if (!account || !publicKey || !network) return { name, role, account, topic, publicKey, network, status: "missing", note: "record missing: no loan can open" };
   const base = MIRROR[network];
   if (!base) return { name, role, account, topic, publicKey, network, status: "unknown", note: `${network} has no public mirror node to check against` };
@@ -31,8 +79,10 @@ async function agent(label: string, role: string): Promise<Row> {
     const a = await r.json();
     const onChain: string = a.key?.key ?? "";
     const ok = !!onChain && publicKey.toLowerCase().endsWith(onChain.toLowerCase().slice(-64));
-    return { name, role, account, topic, publicKey, network, status: ok ? "match" : "mismatch",
-      note: ok ? `key matches ${account} on ${network}${a.deleted ? " (account deleted)" : ""}` : `ENS key differs from ${account}'s key on ${network}` };
+    const id = await hcs14(name, account, network, publicKey, uaid).catch((e) => ({ ok: false, uaid, note: `identity check failed: ${String(e.message ?? e).slice(0, 60)}` }));
+    return { name, role, account, topic, publicKey, network, status: ok && id.ok ? "match" : "mismatch", id,
+      note: !ok ? `ENS key differs from ${account}'s key on ${network}` : !id.ok ? `HCS-14 identity: ${id.note}`
+        : `key matches ${account} on ${network}${a.deleted ? " (account deleted)" : ""}; HCS-14 profile points back to this name` };
   } catch { return { name, role, account, topic, publicKey, network, status: "unknown", note: "mirror node unreachable" }; }
 }
 
@@ -51,7 +101,7 @@ export async function mountEnsLive(root: HTMLElement) {
     const net = rows.find((r) => r.network)?.network ?? "testnet";
     root.innerHTML = `
       <div class="ens-head">
-        <span class="badge ${bad.length || !committeeOk ? "bad" : "good"}">${bad.length || !committeeOk ? "DIRECTORY BROKEN · loans cannot open" : unchecked ? "DIRECTORY RESOLVED · some keys not checkable" : "DIRECTORY VERIFIED · every key matches Hedera"}</span>
+        <span class="badge ${bad.length || !committeeOk ? "bad" : "good"}">${bad.length || !committeeOk ? "DIRECTORY BROKEN · loans cannot open" : unchecked ? "DIRECTORY RESOLVED · some keys not checkable" : "DIRECTORY VERIFIED · every key and HCS-14 identity matches Hedera"}</span>
         <span class="mono">${ensLink(PARENT)} · Sepolia block ${block}</span>
       </div>
       <div class="ens-committee card">
@@ -66,6 +116,7 @@ export async function mountEnsLive(root: HTMLElement) {
             <tr><td>account</td><td>${r.account && r.network ? hashscan(r.network, "account", r.account) : "—"}</td></tr>
             <tr><td>topic</td><td>${r.topic && r.network ? hashscan(r.network, "topic", r.topic) : "—"}</td></tr>
             <tr><td>key</td><td class="mono">${r.publicKey ? esc(r.publicKey.slice(-16)) : "—"}</td></tr>
+            <tr><td>HCS-14</td><td class="mono">${r.id?.uaid ? `<span title="${esc(r.id.uaid)}">${esc(r.id.uaid.split(";")[0].slice(0, 18))}…</span>${r.id.profile && r.network ? ` · profile ${hashscan(r.network, "topic", r.id.profile)}` : ""}` : "—"}</td></tr>
           </table>
           <p class="note">${esc(r.note)}</p>
         </div>`).join("")}</div>
