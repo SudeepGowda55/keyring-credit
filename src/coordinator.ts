@@ -30,7 +30,7 @@ export async function startOracle(label: string, persona: string, p: Party, inde
   };
   child.stdout!.on("data", onData); child.stderr!.on("data", onData);
   let isUp = false;
-  child.on("exit", (code) => { if (isUp) log(`  ORACLE PROCESS ${label} EXITED (${code})`); else failed(new Error(`oracle ${label} exited (${code}) before it was ready`)); });
+  child.on("exit", (code) => { if (isUp) { if (!child.killed) log(`  ORACLE PROCESS ${label} EXITED (${code})`); } else failed(new Error(`oracle ${label} exited (${code}) before it was ready`)); });
   const timer = setTimeout(() => failed(new Error(`oracle ${label} not ready after 120 s`)), 120_000);
   try { await up; isUp = true; } finally { clearTimeout(timer); }
   log(`  ${label} (${persona}) runs as process ${child.pid} with only its own key (${p.id})`);
