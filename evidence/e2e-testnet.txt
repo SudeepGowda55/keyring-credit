@@ -1,0 +1,244 @@
+11:01:20 network=testnet operator=0.0.11742468 (260.9303885 HBAR) model=gpt-5.4 story=full collateral=40 HBAR loan=1 USDC lenders=2 demoExit=300s (DEMO maturity: real loans use term + 1 day grace, at most 62 days) ENS=keyring-credit.eth
+11:01:22 create lender agent (15 HBAR): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796468478.066198194)
+11:01:23 create oracle oracle-a venue-watcher (2 HBAR): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796468475.954747664)
+11:01:24 create oracle oracle-b trend-reader (2 HBAR): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796468479.282669673)
+11:01:25 create oracle oracle-c risk-officer (2 HBAR): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796468478.264922890)
+11:01:26 create liquidator keeper (4 HBAR): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796468478.099310590)
+11:01:28 create lender L1 (3 HBAR): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796468480.591568791)
+11:01:29 create lender L2 (3 HBAR): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796468484.097372761)
+11:01:31 create borrower B1 (43 HBAR): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796468484.567934091)
+11:01:33 create borrower B2 (43 HBAR): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796468486.250127161)
+11:01:34 create borrower B3 (43 HBAR): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796468489.400363943)
+11:01:35 0.0.11744259 stakes to node 0: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744259@1796468490.450431092)
+11:01:36 0.0.11744260 stakes to node 0: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744260@1796468488.839466727)
+11:01:37 0.0.11744261 stakes to node 0: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744261@1796468489.808583923)
+11:01:39 create topic "keyring-credit lender agent": SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468493.399191460)
+11:01:40 create topic "keyring-credit liquidator agent": SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744253@1796468494.547188622)
+11:01:42 create topic "keyring-credit oracle venue-watcher": SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744250@1796468493.347328118)
+11:01:43 create topic "keyring-credit oracle trend-reader": SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744251@1796468498.368586915)
+11:01:44 create topic "keyring-credit oracle risk-officer": SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744252@1796468497.359438558)
+11:01:46 HCS-11 profile topic for lender.keyring-credit.eth (HCS-1 file, submit key = agent): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468499.186426543)
+11:01:47   profile chunk -> 0.0.11744270: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468499.992264762)
+11:01:48   0.0.11744248 memo = hcs-11:hcs://1/0.0.11744270: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468503.122273800)
+11:01:48   HCS-14 lender.keyring-credit.eth: uaid:aid:8mM3tPTWefDdzxz2orYfCeJ9pZYkL4tcUPvUD5PqzdhBiy7ZWEjkFirYXdtzuUgAxb (profile https://hashscan.io/testnet/topic/0.0.11744270)
+11:01:50 HCS-11 profile topic for liquidator.keyring-credit.eth (HCS-1 file, submit key = agent): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744253@1796468501.729814271)
+11:01:51   profile chunk -> 0.0.11744271: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744253@1796468507.060416185)
+11:01:52   0.0.11744253 memo = hcs-11:hcs://1/0.0.11744271: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744253@1796468507.134682094)
+11:01:52   HCS-14 liquidator.keyring-credit.eth: uaid:aid:8MmCr6kbtje77VGgiYhq9HmQN6mJecJDfFaULi3dRHMNKxrtgRc6ArHvyuVCbU3nv7 (profile https://hashscan.io/testnet/topic/0.0.11744271)
+11:01:53 HCS-11 profile topic for oracle-a.keyring-credit.eth (HCS-1 file, submit key = agent): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744250@1796468505.896563083)
+11:01:54   profile chunk -> 0.0.11744273: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744250@1796468509.593781606)
+11:01:55   0.0.11744250 memo = hcs-11:hcs://1/0.0.11744273: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744250@1796468508.379320292)
+11:01:55   HCS-14 oracle-a.keyring-credit.eth: uaid:aid:7A44i3McAto2BMZdrdsNAifpn4KMPnSMJBHeQwiH64QEEasG4A8H3fmAzQi7jghUTE (profile https://hashscan.io/testnet/topic/0.0.11744273)
+11:01:56 HCS-11 profile topic for oracle-b.keyring-credit.eth (HCS-1 file, submit key = agent): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744251@1796468510.010159921)
+11:01:57   profile chunk -> 0.0.11744274: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744251@1796468508.938464922)
+11:01:59   0.0.11744251 memo = hcs-11:hcs://1/0.0.11744274: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744251@1796468512.062783028)
+11:01:59   HCS-14 oracle-b.keyring-credit.eth: uaid:aid:2GQLcf763hPH3MpzM84wpzmAMZzCHu7jQA2Dpoczrhgtd4ceLR6iLyoxf8N33yAYr8 (profile https://hashscan.io/testnet/topic/0.0.11744274)
+11:02:00 HCS-11 profile topic for oracle-c.keyring-credit.eth (HCS-1 file, submit key = agent): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744252@1796468514.987061293)
+11:02:02   profile chunk -> 0.0.11744276: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744252@1796468514.646211049)
+11:02:03   0.0.11744252 memo = hcs-11:hcs://1/0.0.11744276: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744252@1796468516.730359245)
+11:02:03   HCS-14 oracle-c.keyring-credit.eth: uaid:aid:3es2uK77GnayYCASoJnikRWUgCmqzXBuKherdx8NUhaTwJdu1ndCdcUfHux8JxgY2g (profile https://hashscan.io/testnet/topic/0.0.11744276)
+11:02:04 ENS: keyring-credit.eth owned by 0x5298057429611Bf5606dda6FbF07Cc7B73e602Bc; agents resolver 0xc325525f17066d1bf2C44cd3EA4b15B0FF7b9300, loans resolver 0x08E7CEe82d4FD369c55BaE6daf6778C7f4b9C44A
+11:02:17 ENS: lender.keyring-credit.eth -> 0.0.11744248 (topic 0.0.11744264)
+11:02:35 ENS: liquidator.keyring-credit.eth -> 0.0.11744253 (topic 0.0.11744266)
+11:03:05 ENS: oracle-a.keyring-credit.eth -> 0.0.11744250 (topic 0.0.11744267)
+11:03:14 ENS: oracle-b.keyring-credit.eth -> 0.0.11744251 (topic 0.0.11744268)
+11:03:28 ENS: oracle-c.keyring-credit.eth -> 0.0.11744252 (topic 0.0.11744269)
+11:03:41 ENS: committee.keyring-credit.eth = 2 of [oracle-a, oracle-b, oracle-c]
+11:04:14 ENS: lender agent EVM 0xBCaBa0aB7FFd9E6eC20516259022Adb8B6f9DeDB may register loan names and write on the loans resolver
+11:04:14   ok: lender agent's EVM key is refused on the agents' records (it may only write loans)
+11:04:15 ENS directory @ block 12275562: lender 0.0.11744248, committee 2-of-[oracle-a.keyring-credit.eth, oracle-b.keyring-credit.eth, oracle-c.keyring-credit.eth]
+11:04:16   ok: every agent's HCS-14 identity links both ways: ENS hcs14.uaid -> account memo -> HCS-11 profile (submit key = the agent) -> same ENS name (5 profiles read from the mirror node and hash-checked) 
+11:04:16   USDC token 0.0.11744219 (https://hashscan.io/testnet/token/0.0.11744219)
+11:04:18 associate 0.0.11744256: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744256@1796468651.203590171)
+11:04:19 associate 0.0.11744257: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744257@1796468652.899828771)
+11:04:20 associate 0.0.11744259: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744259@1796468655.176052372)
+11:04:22 associate 0.0.11744260: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744260@1796468653.194012196)
+11:04:23 associate 0.0.11744261: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744261@1796468654.644669324)
+11:04:24 associate 0.0.11744253: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744253@1796468659.598652974)
+11:04:25 seed from operator: lenders 1.8/1.2, borrowers 0.5 each, keeper float 2 USDC: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796468659.746790216)
+11:04:25   ok: USDC seeded from the operator (no minting by any agent)
+11:04:26 L1 approves lender.keyring-credit.eth (0.0.11744248) 1.8 USDC: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744256@1796468662.179297660)
+11:04:28 L2 approves lender.keyring-credit.eth (0.0.11744248) 1.2 USDC: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744257@1796468660.343360786)
+11:04:28 
+===== loan-1: borrower 0.0.11744259 asks 1 USDC against 40 HBAR =====
+11:04:32 lender agent (live) terms: {"ltv":0.32,"liqLtv":0.47,"aprPct":24,"termDays":14}  | fixed rules would say: {"ltv":0.5,"liqLtv":0.75,"aprPct":10,"termDays":30}
+11:04:32   reasoning: HBAR $0.0442; collateral $1.768 for 1 USDC asks 56.6% LTV. But 7d -15.4%, 30d -34.5%, 30d vol 69% ann., and price fell 0.0675->0.0442 (~34.5%). To leave room for gaps/liquidation, prudent terms are 32% LTV, 47% liqLTV, 24% APR, 14d term.
+11:04:34 HCS 0.0.11744264 <- terms: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468668.353581741)
+11:04:36 create escrow (2-of-3: borrower, lender.keyring-credit.eth, committee 2-of-3 from ENS): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468670.981874305)
+11:04:37 schedule safety exit 39.95 HBAR at 2026-12-05T11:24:36.000Z: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468671.742222478)
+11:04:37   exit schedule 0.0.11744301 (scheduled tx 0.0.11744248@1796468671.742222478?scheduled)
+11:04:40   ok: borrower guardian (own ENS read @ 12275564): escrow key is the one ENS publishes and the exit is immutable, escrow-paid, waits for expiry 
+11:04:43 OPEN (atomic: collateral in + approved USDC out): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468675.226506322)
+11:04:47   ok: open succeeded (SUCCESS)
+11:04:47   ok: exactly 40 HBAR moved borrower -> escrow
+11:04:47   ok: borrower received 0.565824 USDC
+11:04:47   ok: lenders paid pro-rata to allowance: 0.0.11744256=0.339494, 0.0.11744257=0.22633
+11:04:48 HCS 0.0.11744264 <- open: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468680.043831783)
+11:05:15   loan-1.keyring-credit.eth recorded by the lender agent (escrow, exit schedule, terms, HCS 0.0.11744264 #2)
+11:05:16   staking: escrow 0.0.11744300 stakedAccountId=0.0.11744259
+11:05:19 OPEN (atomic: collateral in + approved USDC out): AMOUNT_EXCEEDS_ALLOWANCE (https://hashscan.io/testnet/transaction/0.0.11744248@1796468712.303950856)
+11:05:22   ok: over-allowance open rejected (AMOUNT_EXCEEDS_ALLOWANCE) and nothing moved
+11:05:24 
+--- loan-1 LIVE market data (CoinGecko tickers + market_chart, 2026-12-05T11:05Z): venues {"binance":0.044107,"coinbase":0.044143,"kraken":0.044183,"okx":0.044257,"bybit":0.044247}  LTV@median=0.323 liqLtv=0.47
+11:05:26   oracle-a venue-watcher (live): HOLD conf=0.99 :: All 5 venues imply LTV 0.323-0.324, far below liqLtv 0.47. Deep books ($188k-$484k within 2%) and solid 1h volume ($213k-$973k) are tightly aligned; no breach evidence.
+11:05:28 HCS 0.0.11744267 <- vote: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744250@1796468718.622378460)
+11:05:30   oracle-b trend-reader (live): HOLD conf=0.99 :: Latest median LTV 0.323 is far below liq 0.470 (~31% cushion). 12h median price 0.04414 vs needed breach price near 0.03034, so price would need ~31% further drop. Recent 12h median is stable around 0.043-0.045; no real breach.
+11:05:32 HCS 0.0.11744268 <- vote: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744251@1796468726.923718914)
+11:05:34   oracle-c risk-officer (live): HOLD conf=0.99 :: LTV well below liquidation on all references: median 0.323, worst venue 0.324 vs liq 0.470. High 24h volume 3.01x and $1.66m depth within 2% support price quality, but no breach exists to confirm. 14d left.
+11:05:35 HCS 0.0.11744269 <- vote: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744252@1796468726.487279759)
+11:05:35   committee: hold (signers: venue-watcher, trend-reader, risk-officer); code gate (median breach) false; fixed median rule would hold
+11:05:37 HCS 0.0.11744264 <- committee: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468730.358933197)
+11:05:37   ok: live market: committee holds and the code gate agrees (no breach at real prices)
+11:05:39 
+--- loan-1 INJECTED SHOCK "wick" (scripted scenario, not market data): venues {"saucerswap":0.026666,"pangolin":0.026936,"bitmart":0.027043,"binance":0.044161,"coinbase":0.044249}  LTV@median=0.528 liqLtv=0.47
+11:05:42   oracle-a venue-watcher (live): HOLD conf=0.99 :: Hold: breach only on thin venues $0.0267-0.0270 (LTV 0.528-0.535) with just $2.6k depth, 6 trades/15m, $3.6k 1h vol. Deep venues Binance/Coinbase at $0.0442 (LTV 0.323) with $2.4M depth, 9.3k trades/15m, $7.7M 1h vol reject breach.
+11:05:43 HCS 0.0.11744267 <- vote: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744250@1796468738.198566031)
+11:05:46   oracle-b trend-reader (live): HOLD conf=0.76 :: Latest median implies LTV 0.53 > 0.47, but prior 11 hourly medians were stable at 0.04412-0.04429 and latest is 0.026936 (~39% one-hour drop). With only median series and no depth/volume confirmation, treat as likely bad print until sustained.
+11:05:47 HCS 0.0.11744268 <- vote: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744251@1796468742.074960682)
+11:05:50   oracle-c risk-officer (live): HOLD conf=0.9 :: Worst/median venues show breach (LTV 0.535/0.528 > 0.47), but 1h VWAP LTV is only 0.323 with normal volume (1.05x avg) and strong 2% depth ($2.40m). Evidence of a durable sellable breach is weak; likely transient/venue-specific.
+11:05:51 HCS 0.0.11744269 <- vote: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744252@1796468746.025379426)
+11:05:51   committee: hold (signers: venue-watcher, trend-reader, risk-officer); code gate (median breach) true; fixed median rule would liquidate
+11:05:53 HCS 0.0.11744264 <- committee: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468744.050494189)
+11:05:53   ok: wick breaches the median-price rule (a fixed rule would liquidate here)
+11:05:53   ok: committee did not liquidate on the wick (decision: hold)
+11:05:56   ok: escrow untouched after the wick
+11:05:57 create oracle oracle-d depth-auditor (3 HBAR): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796468748.578930255)
+11:05:58 create topic "keyring-credit oracle depth-auditor": SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744313@1796468749.869582980)
+11:05:59 HCS-11 profile topic for oracle-d.keyring-credit.eth (HCS-1 file, submit key = agent): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744313@1796468754.849241334)
+11:06:00   profile chunk -> 0.0.11744316: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744313@1796468756.311285212)
+11:06:02   0.0.11744313 memo = hcs-11:hcs://1/0.0.11744316: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744313@1796468753.019141790)
+11:06:02   HCS-14 oracle-d.keyring-credit.eth: uaid:aid:3aNofSicoCHgYb2vmCvWxtZ249mD6QvNm2DgKN4dC679denbW8gcHpAYhnCsDgGMAf (profile https://hashscan.io/testnet/topic/0.0.11744316)
+11:06:41 ENS: oracle-d.keyring-credit.eth -> 0.0.11744313 (topic 0.0.11744314)
+11:06:51 ENS: committee.keyring-credit.eth = 2 of [oracle-a, oracle-c, oracle-d]
+11:06:51   ok: committee re-seated in ENS: oracle-b (trend-reader) pruned (least sure of the right call on the wick (hold at confidence 0.76 vs 0.99/0.9)), oracle-d (depth-auditor) grown: [oracle-a, oracle-c, oracle-d]
+11:06:52 HCS 0.0.11744264 <- evolution: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468807.803402161)
+11:06:55 
+--- loan-1 INJECTED SHOCK "crash" (scripted scenario, not market data): venues {"saucerswap":0.026855,"pangolin":0.026801,"bitmart":0.027016,"binance":0.026936,"coinbase":0.026989}  LTV@median=0.530 liqLtv=0.47
+11:06:57   oracle-a venue-watcher (live): LIQUIDATE conf=0.99 :: All venues breach 0.47: LTV 0.528-0.533. Deep venues confirm: Binance $1.3M depth, 7.8k trades, $6.9M 1h vol; Coinbase $700k, 4.1k, $3.8M. DEX/CEX prices tightly aligned (~0.02680-0.02702), indicating a real market move.
+11:06:58 HCS 0.0.11744267 <- vote: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744250@1796468814.362984797)
+11:07:00   oracle-b trend-reader (live): LIQUIDATE conf=0.97 :: Median LTV is 0.53 > 0.47. Cross-venue median price fell 39.1% in 12h (0.044205->0.026936) with steady hourly declines, and latest is 38.8% below prior daily close 0.043984. Broad, persistent median breach looks real.
+11:07:02 HCS 0.0.11744268 <- vote: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744251@1796468815.801154907)
+11:07:04   oracle-c risk-officer (live): LIQUIDATE conf=0.96 :: Median LTV 0.530 and 1h VWAP LTV 0.530 are well above liq 0.470; worst venue 0.533. Breach is broad, not isolated. 24h volume is 4.2x avg and 2% depth is $2.11m, supporting executable prices despite 69% vol; 14d left.
+11:07:05 HCS 0.0.11744269 <- vote: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744252@1796468817.530071290)
+11:07:05   committee: liquidate (signers: venue-watcher, trend-reader, risk-officer); code gate (median breach) true; fixed median rule would liquidate
+11:07:06 HCS 0.0.11744264 <- committee: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468820.503928618)
+11:07:06   ok: committee voted to liquidate on the injected crash and the code gate agrees
+11:07:11 LIQUIDATE (escrow HBAR -> keeper, keeper USDC -> lenders, remainder -> borrower): INVALID_SIGNATURE (https://hashscan.io/testnet/transaction/0.0.11744248@1796468823.427169815)
+11:07:11   ok: lender agent + ONE oracle cannot liquidate (INVALID_SIGNATURE)
+11:07:13 LIQUIDATE (escrow HBAR -> keeper, keeper USDC -> lenders, remainder -> borrower): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468825.323677516)
+11:07:13   ok: liquidation signed by lender agent + venue-watcher + trend-reader + risk-officer + keeper (SUCCESS)
+11:07:15   ok: keeper received 21.83560997 HBAR (debt + 3% at 0.026936)
+11:07:15   ok: keeper paid 0.571033 USDC from its float
+11:07:16   ok: lenders repaid in full in the same transfer: 0.342619 + 0.228414 USDC
+11:07:16   ok: borrower got the unseized 18.16439003 HBAR back in the same transfer
+11:07:17   ok: escrow empty
+11:07:18 HCS 0.0.11744266 <- liquidation: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744253@1796468831.403761878)
+11:07:21 
+===== loan-2: borrower 0.0.11744260 asks 0.8 USDC against 40 HBAR =====
+11:07:25 lender agent (live) terms: {"ltv":0.32,"liqLtv":0.5,"aprPct":23,"termDays":14}  | fixed rules would say: {"ltv":0.5,"liqLtv":0.75,"aprPct":10,"termDays":30}
+11:07:25   reasoning: HBAR $0.04418; 7d -15.5%, 30d -34.5%, 30d vol 69% ann. Collateral $1.767 vs request $0.80 implies 45.3% current LTV. Downtrend and a recent ~12% daily drop argue for low starting leverage and liquidation buffer; 14d matches note while limiting exposure.
+11:07:26 HCS 0.0.11744264 <- terms: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468841.523623296)
+11:07:28 create escrow (2-of-3: borrower, lender.keyring-credit.eth, committee 2-of-3 from ENS): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468840.001174601)
+11:07:29 schedule safety exit 39.95 HBAR at 2026-12-05T11:14:28.000Z: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468842.433215970)
+11:07:29   exit schedule 0.0.11744329 (scheduled tx 0.0.11744248@1796468842.433215970?scheduled)
+11:07:56   ok: owner changed oracle-d.keyring-credit.eth's hedera.publicKey: guardian refuses ("escrow key is not the key ENS publishes for keyring-credit.eth")
+11:08:15   ok: committee record removed: guardian refuses ("cannot resolve the ENS directory: ENS: committee.keyring-credit.eth has no "committee.members" record")
+11:08:30   oracle-d.keyring-credit.eth's account memo -> the lender's HCS-11 profile: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744313@1796468902.209559860)
+11:08:36   ok: HCS-14 profile hijacked: guardian refuses ("identity link broken for oracle-d.keyring-credit.eth: profile topic 0.0.11744270 is not writable only by the agent's ENS-published key")
+11:08:38   oracle-d.keyring-credit.eth's account memo restored: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744313@1796468910.670291756)
+11:08:43   ok: nothing moved while ENS was wrong (borrower, lenders, escrow balances unchanged)
+11:08:43   records restored; the guardian reads ENS again
+11:08:47   ok: borrower guardian (own ENS read @ 12275583): escrow key is the one ENS publishes and the exit is immutable, escrow-paid, waits for expiry 
+11:08:49 OPEN (atomic: collateral in + approved USDC out): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468923.258024100)
+11:08:55   ok: open succeeded (SUCCESS)
+11:08:55   ok: exactly 40 HBAR moved borrower -> escrow
+11:08:55   ok: borrower received 0.565478 USDC
+11:08:55   ok: lenders paid pro-rata to allowance: 0.0.11744256=0.339287, 0.0.11744257=0.226191
+11:08:56 HCS 0.0.11744264 <- open: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468928.435327373)
+11:09:36   loan-2.keyring-credit.eth recorded by the lender agent (escrow, exit schedule, terms, HCS 0.0.11744264 #8)
+11:09:37   staking: escrow 0.0.11744328 stakedAccountId=0.0.11744260
+11:09:40 REPAY (atomic: USDC to lenders + collateral home): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744260@1796468972.468423501)
+11:09:42   ok: repay succeeded (SUCCESS)
+11:09:42   ok: lenders received principal + interest: 0.0.11744256=0.34228, 0.0.11744257=0.228187
+11:09:43   ok: borrower paid 0.570467 USDC
+11:09:43   ok: collateral 40 HBAR home (less the borrower's tx fee)
+11:09:43   ok: escrow empty
+11:09:44 HCS 0.0.11744264 <- repaid: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468977.959342811)
+11:09:49 
+===== loan-3: borrower 0.0.11744261 asks 0.6 USDC against 32 HBAR =====
+11:09:53 lender agent (live) terms: {"ltv":0.28,"liqLtv":0.45,"aprPct":24,"termDays":14}  | fixed rules would say: {"ltv":0.5,"liqLtv":0.75,"aprPct":10,"termDays":30}
+11:09:53   reasoning: HBAR $0.04398; 7d -15.9%, 30d -34.8%, 30d vol 68.9% annualized. Requested 0.6/1.40736 = 42.6% LTV is too high for a sharp downtrend and likely gap risk. Price fell ~18.1% from $0.0537 to $0.0440 in 5 days, so set 28% LTV, 45% liq, 24% APR, 14d term.
+11:09:54 HCS 0.0.11744264 <- terms: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468988.058335576)
+11:09:57 create escrow (2-of-3: borrower, lender.keyring-credit.eth, committee 2-of-3 from ENS): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468989.164905463)
+11:09:58 schedule safety exit 31.95 HBAR at 2026-12-05T11:14:57.000Z: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468991.580133223)
+11:09:58   exit schedule 0.0.11744369 (scheduled tx 0.0.11744248@1796468991.580133223?scheduled)
+11:10:01   ok: borrower guardian (own ENS read @ 12275589): escrow key is the one ENS publishes and the exit is immutable, escrow-paid, waits for expiry 
+11:10:04 OPEN (atomic: collateral in + approved USDC out): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796468999.787040815)
+11:10:08   ok: open succeeded (SUCCESS)
+11:10:08   ok: exactly 32 HBAR moved borrower -> escrow
+11:10:08   ok: borrower received 0.39406 USDC
+11:10:08   ok: lenders paid pro-rata to allowance: 0.0.11744256=0.236436, 0.0.11744257=0.157624
+11:10:09 HCS 0.0.11744264 <- open: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796469001.479148986)
+11:10:40   loan-3.keyring-credit.eth recorded by the lender agent (escrow, exit schedule, terms, HCS 0.0.11744264 #11)
+11:10:41   staking: escrow 0.0.11744368 stakedAccountId=0.0.11744261
+11:10:41   ok: loan-3 escrow keyed to the current ENS committee [oracle-a, oracle-c, oracle-d]
+11:10:41   lender agent and oracles go OFFLINE; borrower pays lenders directly with only their own key
+11:10:42 borrower pays lenders directly: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744261@1796469035.748873993)
+11:10:42   ok: borrower paid 0.397688 USDC to lenders
+11:10:47   waiting for the exit at 2026-12-05T11:14:57.000Z (no transactions sent meanwhile)
+11:15:01   ok: safety exit returned exactly 31.95 HBAR with no agent online
+11:15:01   ok: exit ran at 2026-12-05T11:14:57.089Z (expiry 2026-12-05T11:14:57.000Z) https://hashscan.io/testnet/transaction/0.0.11744248@1796468991.580133223?scheduled
+11:15:01   waiting for the earlier exits (until 2026-12-05T11:24:36.000Z)
+11:24:45   ok: loan-1 exit came due against the emptied escrow and failed harmlessly (INSUFFICIENT_PAYER_BALANCE)
+11:24:46   ok: loan-2 exit came due against the emptied escrow and failed harmlessly (INSUFFICIENT_PAYER_BALANCE)
+11:24:46 
+HCS audit copy: runs/2026-12-05T11-01-20-375Z/hcs.jsonl  agents: runs/2026-12-05T11-01-20-375Z/agents.json  ENS log: runs/2026-12-05T11-01-20-375Z/ens.txt
+11:24:46   topic lender: https://hashscan.io/testnet/topic/0.0.11744264
+11:24:46   topic liquidator: https://hashscan.io/testnet/topic/0.0.11744266
+11:24:46   topic oracle-a: https://hashscan.io/testnet/topic/0.0.11744267
+11:24:46   topic oracle-b: https://hashscan.io/testnet/topic/0.0.11744268
+11:24:46   topic oracle-c: https://hashscan.io/testnet/topic/0.0.11744269
+11:24:46   topic oracle-d: https://hashscan.io/testnet/topic/0.0.11744314
+11:24:46 
+===== sweep =====
+11:24:48 delete escrow loan-1 0.0.11744300 (0 HBAR to operator): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796469882.998980723)
+11:24:54 delete escrow loan-2 0.0.11744328 (0 HBAR to operator): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796469888.113454348)
+11:25:00 delete escrow loan-3 0.0.11744368 (0.04775869 HBAR to operator): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796469893.427079277)
+11:25:06 sweep 6.7986646 HBAR from lender agent 0.0.11744248 (kept, ENS-named): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744248@1796469901.408691318)
+11:25:11 sweep 0.82551374 HBAR from oracle oracle-a venue-watcher 0.0.11744250 (kept, ENS-named): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744250@1796469906.668091041)
+11:25:18 delete oracle oracle-b trend-reader 0.0.11744251 (1.04452307 HBAR to operator): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796469909.842891845)
+11:25:22 sweep 0.82508699 HBAR from oracle oracle-c risk-officer 0.0.11744252 (kept, ENS-named): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744252@1796469914.138868671)
+11:25:26 sweep 1.428967 USDC from liquidator keeper 0.0.11744253: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744253@1796469917.381967450)
+11:25:30 sweep 23.53821688 HBAR from liquidator keeper 0.0.11744253 (kept, ENS-named): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744253@1796469922.102264777)
+11:25:34 sweep 1.808295 USDC from lender L1 0.0.11744256: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744256@1796469927.419170685)
+11:25:38 delete lender L1 0.0.11744256 (0.72954805 HBAR to operator): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796469931.218092791)
+11:25:42 sweep 1.205531 USDC from lender L2 0.0.11744257: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744257@1796469934.626509442)
+11:25:45 delete lender L2 0.0.11744257 (0.72954805 HBAR to operator): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796469937.822936991)
+11:25:51 sweep 1.065824 USDC from borrower B1 0.0.11744259: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744259@1796469946.014680355)
+11:25:56 delete borrower B1 0.0.11744259 (20.00966464 HBAR to operator): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796469949.780863406)
+11:26:00 sweep 0.495011 USDC from borrower B2 0.0.11744260: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744260@1796469952.770847167)
+11:26:04 delete borrower B2 0.0.11744260 (41.81389621 HBAR to operator): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796469959.588710832)
+11:26:10 sweep 0.496372 USDC from borrower B3 0.0.11744261: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744261@1796469964.229582799)
+11:26:14 delete borrower B3 0.0.11744261 (41.76837885 HBAR to operator): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796469969.075718722)
+11:26:19 sweep 1.84369618 HBAR from oracle oracle-d depth-auditor 0.0.11744313 (kept, ENS-named): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11744313@1796469973.676402452)
+11:26:19 sweep: 139.97449595 HBAR and 6.5 USDC back to 0.0.11742468; 9 accounts deleted, 5 agents kept
+11:26:24 operator 0.0.11742468: 85.54039732 -> 224.47940586 HBAR during the sweep
+11:27:02 
+MEASURED COST (mirror node charged_tx_fee per transaction):
+| type | count | HBAR | USD | HBAR each |
+|---|---:|---:|---:|---:|
+| CRYPTOCREATEACCOUNT | 14 | 18.3855 | 0.8203 | 1.31325 |
+| TOKENASSOCIATE | 6 | 6.7374 | 0.3006 | 1.12290 |
+| CONSENSUSCREATETOPIC | 12 | 5.4061 | 0.2412 | 0.45050 |
+| CRYPTOAPPROVEALLOWANCE | 2 | 2.2458 | 0.1002 | 1.12290 |
+| CRYPTODELETE | 9 | 1.0355 | 0.0462 | 0.11505 |
+| SCHEDULECREATE | 3 | 0.6926 | 0.0309 | 0.23086 |
+| CRYPTOTRANSFER | 20 | 0.4617 | 0.0206 | 0.02309 |
+| CONSENSUSSUBMITMESSAGE | 27 | 0.2986 | 0.0133 | 0.01106 |
+| CRYPTOUPDATEACCOUNT | 11 | 0.0789 | 0.0035 | 0.00717 |
+| CRYPTOTRANSFER (scheduled exit) | 1 | 0.0022 | 0.0001 | 0.00224 |
+| **total** | 105 | 35.3443 | 1.5769 | |
+(USD at the network exchange rate, $0.04462/HBAR)
+11:27:02 ALL ASSERTIONS PASSED
+11:27:02 transactions submitted: 104
+exit=0
