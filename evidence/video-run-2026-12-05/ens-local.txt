@@ -1,0 +1,47 @@
+# ENS on Sepolia; parent kcmxa7p9v1.eth; owner 0x5298057429611Bf5606dda6FbF07Cc7B73e602Bc
+mint mock USDC: https://sepolia.etherscan.io/tx/0x648f609177161026006f927a0dd8d7ac5f7e33641035a7c6cf848f811cc995fc
+approve: https://sepolia.etherscan.io/tx/0x692f2262a0c35565a46c3d28ed752ec41ac99635eef6143a812967f087f9ad5d
+commit: https://sepolia.etherscan.io/tx/0x08f67f37101c46d635171fb12629f9c3430269a600e376e93c6d6eecfe9933ce
+register: https://sepolia.etherscan.io/tx/0xe479555cf1da6de2e9c58fbbbf605a80dc1a4a329c87cfb3259e4e02a7906788
+deployProxy: https://sepolia.etherscan.io/tx/0x7f3a74928f7a10da19ac5999601ebc64c2159efaa22b0fec334baae0b9dd0550
+setSubregistry: https://sepolia.etherscan.io/tx/0x5e8050a815cb7b0d8ca5686499d637d4c115eddd5552906c0e49982f8eb51159
+name kcmxa7p9v1.eth: https://app.ens.domains/kcmxa7p9v1.eth
+register lender: https://sepolia.etherscan.io/tx/0x4bf19fe5de1f49ed3bc54d0990c48dfc760ebc099dbbb5cd09b5cd3f06526e6f
+records for lender.kcmxa7p9v1.eth: https://sepolia.etherscan.io/tx/0x38c18fcbbcabd99fb422a776477144ac2297bcabb96ca36cdbc38a718d44aaf3
+name lender.kcmxa7p9v1.eth: https://app.ens.domains/lender.kcmxa7p9v1.eth
+register liquidator: https://sepolia.etherscan.io/tx/0x04b75fc7797eb0bcad84b26582f2d143f232a0aba76cb6af6f06596e63bdb5b0
+records for liquidator.kcmxa7p9v1.eth: https://sepolia.etherscan.io/tx/0xaf89a59658d5276a6097fb7f0995849a2bbbbb00d4a1e67a260b5cc2d950fa97
+name liquidator.kcmxa7p9v1.eth: https://app.ens.domains/liquidator.kcmxa7p9v1.eth
+register oracle-a: https://sepolia.etherscan.io/tx/0xc94192f9d2382caa853a0620459ed9038f05337e0e48f6271b30521e6a77300c
+records for oracle-a.kcmxa7p9v1.eth: https://sepolia.etherscan.io/tx/0x884761a647fafe460547940432ca4186a0640c5ebe6cf5b05f0bb7062ebf3f7d
+name oracle-a.kcmxa7p9v1.eth: https://app.ens.domains/oracle-a.kcmxa7p9v1.eth
+register oracle-b: https://sepolia.etherscan.io/tx/0xe3b8892d31a928bfd3defef71adc7fac832218f51a1be0e06d101ae3d62020ed
+records for oracle-b.kcmxa7p9v1.eth: https://sepolia.etherscan.io/tx/0x0fce4662a6d85942116d8a49605b96152b3bce48820bff31de45d2c081ee597b
+name oracle-b.kcmxa7p9v1.eth: https://app.ens.domains/oracle-b.kcmxa7p9v1.eth
+register oracle-c: https://sepolia.etherscan.io/tx/0xa385920ed1cda207c2925d50deac1c6000dd9119e81b5fbe3ca87d3a2e1f4380
+records for oracle-c.kcmxa7p9v1.eth: https://sepolia.etherscan.io/tx/0x3007fee66382a43ac3cdbe6bde143bce01fc212c0c95bc2bde502d9611d0d5cb
+name oracle-c.kcmxa7p9v1.eth: https://app.ens.domains/oracle-c.kcmxa7p9v1.eth
+register committee: https://sepolia.etherscan.io/tx/0x9ee5ec0ca6956cffb638c60f93f4fbef4758dd5f6ab0b9a98c141d968f173d8a
+records for committee.kcmxa7p9v1.eth: https://sepolia.etherscan.io/tx/0x6724eec03f6b4c9b56614aa53711c2c821b47f3ef92ed9ff018877a7b4accd4a
+name committee.kcmxa7p9v1.eth: https://app.ens.domains/committee.kcmxa7p9v1.eth
+fund lender agent 0xC06A857A858bF4bD33270A2D479d41D8F875445c with 0.002 ETH: https://sepolia.etherscan.io/tx/0xf478e878e4472c3b7d3f269746c2d4842c011fea6497c727844d743da1fce30e
+grant registrar: https://sepolia.etherscan.io/tx/0xa7859e6f4b9c59cd1283da678442959f07728512b2034ff65e8bb98009ef2e8d
+grant text: https://sepolia.etherscan.io/tx/0xab9498b1c470264fb6772eb882af8f223fa4426ee325378065a49669d65cb09c
+register loan-1.kcmxa7p9v1.eth (lender agent): https://sepolia.etherscan.io/tx/0xa7359c9a0984648928b2cdc36399ca1bfdb31c1d0ba5e9c00b0b0b2dff223db7
+records for loan-1.kcmxa7p9v1.eth (lender agent): https://sepolia.etherscan.io/tx/0x38dc894a9b5d990f796af4f7014bc385e8194b6fd233093fcca7c4f5da472218
+name loan-1.kcmxa7p9v1.eth: https://app.ens.domains/loan-1.kcmxa7p9v1.eth
+register oracle-d: https://sepolia.etherscan.io/tx/0x948af6c23cf275790cb165b87f9fedbc82d7981cb2212f43e9f7ec47d782c5af
+records for oracle-d.kcmxa7p9v1.eth: https://sepolia.etherscan.io/tx/0xd82039efb500bf6625a2a405b508cc52c3beb136890426f0042bbb3a0f8dfc26
+name oracle-d.kcmxa7p9v1.eth: https://app.ens.domains/oracle-d.kcmxa7p9v1.eth
+records for committee.kcmxa7p9v1.eth: https://sepolia.etherscan.io/tx/0x786d1ecf11457ce4db3a4384a957cb053516377598e43a25ffd0be71ad885cb1
+name committee.kcmxa7p9v1.eth: https://app.ens.domains/committee.kcmxa7p9v1.eth
+records for oracle-d.kcmxa7p9v1.eth: https://sepolia.etherscan.io/tx/0x16f0941da024ed821059277e0e40652f641fc47cc3619fabdfdd6706e3623633
+records for oracle-d.kcmxa7p9v1.eth: https://sepolia.etherscan.io/tx/0x1239799800e03a9905883eb23e58db9dd22bc737840b80ca5ddd8c8c9e271194
+records for committee.kcmxa7p9v1.eth: https://sepolia.etherscan.io/tx/0x7df006a10b7cd847152f0a3f6457b02f249183d4e36c93e7f2a5b7bf523f07b6
+records for committee.kcmxa7p9v1.eth: https://sepolia.etherscan.io/tx/0x501ada17e631c8b4b6046654fac62460189fb3b9aba213fdc7236d62c0573d08
+register loan-2.kcmxa7p9v1.eth (lender agent): https://sepolia.etherscan.io/tx/0x8d4f935688f38f46268a7bf3a1a5e8b5ae4074f57104fbe7e07268e9df6f6a5c
+records for loan-2.kcmxa7p9v1.eth (lender agent): https://sepolia.etherscan.io/tx/0x270e73b289a55719ef93941801905578d6cb88db9f324ecdcd2855d9fed231f4
+name loan-2.kcmxa7p9v1.eth: https://app.ens.domains/loan-2.kcmxa7p9v1.eth
+register loan-3.kcmxa7p9v1.eth (lender agent): https://sepolia.etherscan.io/tx/0xcf4705323e804bc21daf7456bf9735db3bf235088f0e1f38eb4149b2f2ec58a1
+records for loan-3.kcmxa7p9v1.eth (lender agent): https://sepolia.etherscan.io/tx/0x132d2accd249380467cef4721a9eb329f3d22673d8c9ade037e0883c0412a35e
+name loan-3.kcmxa7p9v1.eth: https://app.ens.domains/loan-3.kcmxa7p9v1.eth

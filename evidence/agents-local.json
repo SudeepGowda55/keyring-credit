@@ -1,61 +1,61 @@
 [
  {
-  "ens": "lender.kcmxa7p9v1.eth",
+  "ens": "lender.kcmxamoaxu.eth",
   "records": {
    "hedera.network": "local",
-   "hedera.account": "0.0.1302",
-   "hedera.topic": "0.0.1313",
-   "hedera.publicKey": "302d300706052b8104000a03220002c93562797751bc528e9b153e224221a49383940de91de4a60d686594d1076779",
-   "hcs14.uaid": "uaid:aid:2RXahcSjbBXRSqHTDBcAgPdWH7QsqjLXzCDUcGSfiQNL77zExuW5LGmAyXBLnq7vRU;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:local:0.0.1302;domain=lender.kcmxa7p9v1.eth",
-   "hcs11Profile": "0.0.1318",
+   "hedera.account": "0.0.1492",
+   "hedera.topic": "0.0.1503",
+   "hedera.publicKey": "302d300706052b8104000a03220003d617169d9af1d2e9c294d51b9134b2d0ac5abd40688a9a2a1d62896d16add854",
+   "hcs14.uaid": "uaid:aid:8bPWvjuyFJ9A7LSKXkd5fZfCjZDprkXaka9F6TqomRnnjJKdRTAvw8oePxAfxens1d;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:local:0.0.1492;domain=lender.kcmxamoaxu.eth",
+   "hcs11Profile": "0.0.1508",
    "description": "keyring-credit lender agent"
   }
  },
  {
-  "ens": "liquidator.kcmxa7p9v1.eth",
+  "ens": "liquidator.kcmxamoaxu.eth",
   "records": {
    "hedera.network": "local",
-   "hedera.account": "0.0.1306",
-   "hedera.topic": "0.0.1314",
-   "hedera.publicKey": "302d300706052b8104000a03220003b908d52218daa8e490e112383d7486bd3fcd140165c27e5133c6ec1e3d147565",
-   "hcs14.uaid": "uaid:aid:5v4emkB9C5eNm3kbi5QvwnZVNutRksp9ruYsgnbeRNrf5Bk1XcBgyj8ds6vB5XemKU;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:local:0.0.1306;domain=liquidator.kcmxa7p9v1.eth",
-   "hcs11Profile": "0.0.1319",
+   "hedera.account": "0.0.1496",
+   "hedera.topic": "0.0.1504",
+   "hedera.publicKey": "302d300706052b8104000a032200039f075b24c8ee6b4b20392c293a3cc814fd40882778e58c38bf742b5e1963b964",
+   "hcs14.uaid": "uaid:aid:8zWkJECjWic8Vbmoz9utZ5aj3xVQEwnExtvUAsneaALMn1fzbSycBWMjVxjjcoLBbK;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:local:0.0.1496;domain=liquidator.kcmxamoaxu.eth",
+   "hcs11Profile": "0.0.1509",
    "description": "keyring-credit liquidator agent"
   }
  },
  {
-  "ens": "oracle-a.kcmxa7p9v1.eth",
+  "ens": "oracle-a.kcmxamoaxu.eth",
   "records": {
    "hedera.network": "local",
-   "hedera.account": "0.0.1303",
-   "hedera.topic": "0.0.1315",
-   "hedera.publicKey": "302d300706052b8104000a0322000398752e2638da7b548c4fc1c24a490c7d1eb1e91f5d80229cfd856651fc70f131",
-   "hcs14.uaid": "uaid:aid:84eoDAGD83Pq9wtzHuW28SMrZYbFEjzEB2aviB4Tx3dFqjo3G7s8L2QumLMZbo87AP;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:local:0.0.1303;domain=oracle-a.kcmxa7p9v1.eth",
-   "hcs11Profile": "0.0.1320",
+   "hedera.account": "0.0.1493",
+   "hedera.topic": "0.0.1505",
+   "hedera.publicKey": "302d300706052b8104000a03220002d4bd1e66a6cce62f5be5d724942a82497ed0d881b8d6b56d81f00fca0e61c761",
+   "hcs14.uaid": "uaid:aid:9dxVukeXAJWevU5f6MtpiewNUNiawXMTSSFkH37bscj3F1GMG2ndh1VgKBa9byiwMW;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:local:0.0.1493;domain=oracle-a.kcmxamoaxu.eth",
+   "hcs11Profile": "0.0.1510",
    "description": "keyring-credit venue-watcher agent"
   }
  },
  {
-  "ens": "oracle-b.kcmxa7p9v1.eth",
+  "ens": "oracle-b.kcmxamoaxu.eth",
   "records": {
    "hedera.network": "local",
-   "hedera.account": "0.0.1304",
-   "hedera.topic": "0.0.1316",
-   "hedera.publicKey": "302d300706052b8104000a032200035aded37d5ef8f873c0162ba52e3853658d23461f405ad797f14145cf9d23e3d4",
-   "hcs14.uaid": "uaid:aid:2ZypjoJ3re7fU3G9ounwdEcBcrTdWrdKhMuriP4Ac5bpZsfTfaycXQQDeXP8mXjEBh;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:local:0.0.1304;domain=oracle-b.kcmxa7p9v1.eth",
-   "hcs11Profile": "0.0.1321",
+   "hedera.account": "0.0.1494",
+   "hedera.topic": "0.0.1506",
+   "hedera.publicKey": "302d300706052b8104000a03220003cbf957e83b0b39871ac44cbaec18cadbd36969f959fa5d3cbffdde35e6957ae2",
+   "hcs14.uaid": "uaid:aid:3FrfLzrsofKFRFXm2pSNLjfXqXQWNADGUzp2wGbW1uXmssyLvGRnhCyAkEKkfqQpp8;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:local:0.0.1494;domain=oracle-b.kcmxamoaxu.eth",
+   "hcs11Profile": "0.0.1511",
    "description": "keyring-credit trend-reader agent"
   }
  },
  {
-  "ens": "oracle-c.kcmxa7p9v1.eth",
+  "ens": "oracle-c.kcmxamoaxu.eth",
   "records": {
    "hedera.network": "local",
-   "hedera.account": "0.0.1305",
-   "hedera.topic": "0.0.1317",
-   "hedera.publicKey": "302d300706052b8104000a03220002780afafb379428cd6f73d30601846c9d756c9696976d4b17a0e15b774e473d58",
-   "hcs14.uaid": "uaid:aid:2a9gbt2syV9q8yJyCgeyQNAymyjQZysPwQiQysZCSgNSMtEoA6rcrKdYcxSRRfWN5c;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:local:0.0.1305;domain=oracle-c.kcmxa7p9v1.eth",
-   "hcs11Profile": "0.0.1322",
+   "hedera.account": "0.0.1495",
+   "hedera.topic": "0.0.1507",
+   "hedera.publicKey": "302d300706052b8104000a03220003a9c0def67aac01bdfe67d1726edf72f2d479992fbbbe310a97f4ceb76aaa8452",
+   "hcs14.uaid": "uaid:aid:9LRZT1WHUWgFtacgG2BfSxRH3oQK6ZvvNsGv1WQoWMZQpnuutRQepV8C9CYw1Buh3i;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:local:0.0.1495;domain=oracle-c.kcmxamoaxu.eth",
+   "hcs11Profile": "0.0.1512",
    "description": "keyring-credit risk-officer agent"
   }
  }
