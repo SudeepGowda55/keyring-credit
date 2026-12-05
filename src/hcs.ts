@@ -4,7 +4,8 @@ import { TopicCreateTransaction, TopicId, TopicMessageSubmitTransaction, Transac
 import { exec, Party } from "./hedera.ts";
 
 const MAX_BYTES = 1000; // stay inside one 1024-byte HCS chunk
-export const runDir = `runs/${new Date().toISOString().replace(/[:.]/g, "-")}`;
+// RUN_DIR lets the oracle processes the e2e starts write into the same run folder (and, locally, the same audit file)
+export const runDir = process.env.RUN_DIR ?? `runs/${new Date().toISOString().replace(/[:.]/g, "-")}`;
 mkdirSync(runDir, { recursive: true });
 export const auditFile = `${runDir}/hcs.jsonl`; // local copy; there is no mirror node locally to read topics back
 
