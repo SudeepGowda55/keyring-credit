@@ -194,7 +194,7 @@ The sweep deleted 10 accounts, kept the 5 ENS-named agents (drained to 0.2 HBAR)
 ### Full story on Hedera testnet (`NETWORK=testnet npm run e2e`)
 
 The same command as above, on Hedera testnet with the directory on `keyring-credit.eth` (Sepolia) and gpt-5.4: **47
-passing assertions, 105 Hedera transactions.** Log: `evidence/e2e-testnet.txt`; HCS messages: `evidence/hcs-testnet.jsonl`;
+passing assertions, 104 Hedera transactions submitted** (plus one scheduled exit the network ran on its own). Log: `evidence/e2e-testnet.txt`; HCS messages: `evidence/hcs-testnet.jsonl`;
 directory as resolved: `evidence/agents-testnet.json`; Sepolia transactions: `evidence/ens-testnet.txt`; fees per type
 from the mirror node: `evidence/costs-testnet.md`. The live panel on the site resolves `keyring-credit.eth` in the
 browser and re-checks every key and HCS-14 identity against Hedera (`evidence/ens-panel-testnet.png`).
@@ -207,7 +207,7 @@ browser and re-checks every key and HCS-14 identity against Hedera (`evidence/en
 | live HBAR prices (5 venues, CoinGecko): committee holds | [decision on HCS](https://hashscan.io/testnet/transaction/0.0.11744248@1796468730.358933197) |
 | injected wick: median rule would liquidate, committee holds | [decision on HCS](https://hashscan.io/testnet/transaction/0.0.11744248@1796468744.050494189) |
 | evolution: oracle-b pruned, oracle-d grown, committee re-seated in ENS | [HCS](https://hashscan.io/testnet/transaction/0.0.11744248@1796468807.803402161), [register oracle-d](https://sepolia.etherscan.io/tx/0x8d32f93c3115ea1a625b84ef0a09b817bef9ceda26be0bce27d1f705f56f1782), [committee.members](https://sepolia.etherscan.io/tx/0xc4ca418d78a56554685a84ebf50eb7a9e2638640677acb33ee77b886ba8d99bd) |
-| injected crash: 3 of 3 liquidate | [decision on HCS](https://hashscan.io/testnet/transaction/0.0.11744248@1796468820.503928618) |
+| injected crash: 3 of 3 liquidate (loan 1 keeps the committee its escrow key was built with, so oracle-b still votes on it) | [decision on HCS](https://hashscan.io/testnet/transaction/0.0.11744248@1796468820.503928618) |
 | lender agent + one oracle | [INVALID_SIGNATURE](https://hashscan.io/testnet/transaction/0.0.11744248@1796468823.427169815) |
 | liquidation: 21.84 HBAR to the keeper, 0.571 USDC to the lenders, 18.16 HBAR back to the borrower | [HashScan](https://hashscan.io/testnet/transaction/0.0.11744248@1796468825.323677516) |
 | guardian refusals: swapped key, blanked committee, hijacked HCS-14 memo | [key swap](https://sepolia.etherscan.io/tx/0x4dda39f5f6a5b4725622eea55cee3e4ea1194892dc23348c5558a91134ee4262), [committee blanked](https://sepolia.etherscan.io/tx/0x8e8c6613c3555c168770e49d86ecd51fcf70ae6d9be05a493bc73d99ef004576), [memo hijack](https://hashscan.io/testnet/transaction/0.0.11744313@1796468902.209559860) |
@@ -245,7 +245,8 @@ Fees from the mirror node's `charged_tx_fee`, per type, for the testnet run abov
 Not in that total: the test-USDC token create, **22.105 HBAR**, measured in an earlier aborted attempt whose token this
 run reused (`USDC_TOKEN_ID`). A first run from scratch is therefore ~57.5 HBAR in fees. Up front the run also needs the
 collateral (3 borrowers, 40 HBAR each) and the agents' working balances; the preflight checks the operator's balance
-and refuses to start with less. Everything except the fees comes back in the sweep (operator: 260.93 → 224.48 HBAR).
+and refuses to start with less. Everything except the fees comes back in the sweep, apart from 0.2155 HBAR left in each of the 5 kept agents
+(operator: 260.93 → 224.48 HBAR = 35.34 fees + 1.08 in the agents).
 
 Mainnet lite (one lender, one loan, Circle USDC) is an estimate from these per-type fees, not a measured run: 6 account
 creates, 8 topics, ~12 HCS messages, 1 associate, 1 approve, 1 schedule, ~6 transfers, 4 updates, 2 deletes ≈
