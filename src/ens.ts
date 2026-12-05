@@ -3,7 +3,7 @@
 // account behind each one are read from ENSv2 on Sepolia at a pinned block. The escrow key a borrower signs into is
 // built from those records, lenders approve the account the lender agent's name points to, and the committee can be
 // re-seated by editing one record: the next loan's escrow key changes with no code change.
-import { createPublicClient, createWalletClient, encodeAbiParameters, encodeFunctionData, http, keccak256, labelhash, namehash,
+import { concat, createPublicClient, createWalletClient, encodeAbiParameters, getContractAddress, encodeFunctionData, http, keccak256, labelhash, namehash,
   stringToBytes, toHex, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
@@ -98,12 +98,14 @@ export class EnsAdmin {
 
   /** CREATE2 proxy through ENS's VerifiableFactory; returns the existing one if it is already deployed. */
   private async proxy(impl: Address, salt: bigint, init: Hex) {
-    const data = encodeFunctionData({ abi: FAC.abi, functionName: "deployProxy", args: [impl, salt, init] });
-    const sim = await this.pub.call({ account: this.me, to: FAC.address, data }).catch(() => null);
-    if (!sim?.data) throw new Error("ENS: cannot predict proxy address");
-    const addr = ("0x" + sim.data.slice(-40)) as Address;
+    // same address rule as ENS's VerifiableFactory (and ens-cli): CREATE2 of a minimal proxy keyed by (deployer, salt)
+    const logic = (await this.pub.readContract({ address: FAC.address, abi: FAC.abi, functionName: "proxyLogic" })) as Address;
+    const outer = keccak256(encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [this.me.address, salt]));
+    const bytecode = concat(["0x3d604d80600a3d3981f3363d3d373d3d3d363d73", logic, "0x5af43d82803e903d91602b57fd5bf3", outer]);
+    const addr = getContractAddress({ bytecode, from: FAC.address, opcode: "CREATE2", salt: outer });
     if (((await this.pub.getCode({ address: addr }))?.length ?? 0) > 2) return addr;
-    await this.send(FAC.address, FAC.abi, "deployProxy", [impl, salt, init]);
+    const { result } = await this.send(FAC.address, FAC.abi, "deployProxy", [impl, salt, init]);
+    if ((result as string).toLowerCase() !== addr.toLowerCase()) throw new Error(`ENS: proxy landed at ${result}, expected ${addr}`);
     return addr;
   }
 
