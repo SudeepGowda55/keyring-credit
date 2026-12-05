@@ -31,8 +31,9 @@ log(`  fully signed, escrow still holds ${early / H} HBAR (not run early: ${earl
 log(`  waiting ${LEAD}s with no transactions...`);
 while (Date.now() < expiry * 1000) await new Promise((r) => setTimeout(r, 2000));
 const t0 = Date.now();
-const paid = await waitFor("the exit to pay out", async () => (await hbarOf(operator.id)) - b0 === amount, 180_000);
-log(`  exit paid ${paid ? amount / H : 0} HBAR to the borrower ${((Date.now() - t0) / 1000).toFixed(1)}s after expiry (consensus view)`);
+// the operator pays small query fees too, so judge the payout by the escrow draining to its fee reserve
+const paid = await waitFor("the exit to pay out", async () => (await hbarOf(escrow)) < COLLATERAL - amount + 1, 180_000);
+log(`  escrow drained to its fee reserve ${((Date.now() - t0) / 1000).toFixed(1)}s after expiry; borrower (operator) +${((await hbarOf(operator.id)) - b0) / H} HBAR net of its own query fees`);
 let rec: any = null;
 const t1 = Date.now();
 await waitFor("the mirror node to show the scheduled transfer", async () => !!(rec = (await mirrorTx(stx, true))[0]), 120_000);

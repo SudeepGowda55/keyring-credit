@@ -1,0 +1,25 @@
+09:00:06 probe on testnet: operator 0.0.11742468 has 9.9977768 HBAR (https://hashscan.io/testnet/account/0.0.11742468)
+09:00:07 create escrow (2-of-3) with 0.3 HBAR: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796461200.289906100)
+09:00:08 schedule exit 0.25 HBAR at 2026-12-05T09:01:37.000Z (waitForExpiry, no admin key, escrow pays): SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796461203.984143119)
+09:00:09   schedule 0.0.11742781: waitForExpiry=true executed=no adminKey=none
+09:00:12   fully signed, escrow still holds 0.3 HBAR (not run early: true)
+09:00:12   waiting 90s with no transactions...
+09:04:40   (gave up waiting for the exit to pay out after 180s)
+09:04:40   exit paid 0 HBAR to the borrower 182.1s after expiry (consensus view)
+09:04:40   mirror: SUCCESS at 2026-12-05T09:01:37.089Z, fee 0.00223003 HBAR paid by the escrow; seen 0.4s after payout https://hashscan.io/testnet/transaction/0.0.11742468@1796461203.984143119?scheduled
+09:04:41   mirror schedule: executed_timestamp=1796461297.089082208 wait_for_expiry=true
+09:04:42 delete escrow (operator + lender agent sign), remainder to operator: SUCCESS (https://hashscan.io/testnet/transaction/0.0.11742468@1796461476.678036756)
+09:04:45 operator 9.9977768 -> 7.64285905 HBAR (probe cost 2.35491775 HBAR)
+09:04:51 
+| type | count | HBAR | USD | HBAR each |
+|---|---:|---:|---:|---:|
+| CRYPTOCREATEACCOUNT | 1 | 2.0070 | 0.0900 | 2.00703 |
+| SCHEDULECREATE | 1 | 0.2297 | 0.0103 | 0.22969 |
+| CRYPTODELETE | 1 | 0.1137 | 0.0051 | 0.11373 |
+| CRYPTOTRANSFER (scheduled exit) | 1 | 0.0022 | 0.0001 | 0.00223 |
+| **total** | 4 | 2.3527 | 0.1055 | |
+(USD at the network exchange rate, $0.04484/HBAR)
+09:04:51 PROBE FAILED
+
+# note: the first version of the probe judged the payout by the operator balance, which also pays query fees,
+# so it printed PROBE FAILED although the mirror shows the exit SUCCESS 89 ms after expiry; fixed to check the escrow.

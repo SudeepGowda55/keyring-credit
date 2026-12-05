@@ -8,7 +8,7 @@
 //   Mainnet ("lite", real prices, nothing scripted): loan 2 (open + repay) and loan 3 (open + safety exit).
 // Everything left over is swept back to the operator at the end (also after a crash: `npm run sweep -- runs/<ts>`).
 import { writeFileSync } from "node:fs";
-import { AccountAllowanceApproveTransaction, AccountId, AccountInfoQuery, AccountUpdateTransaction, PrivateKey, TokenAssociateTransaction,
+import { AccountAllowanceApproveTransaction, AccountId, AccountInfoQuery, AccountUpdateTransaction, Hbar, PrivateKey, TokenAssociateTransaction,
   TokenCreateTransaction, TokenId, TransactionId, TransferTransaction } from "@hashgraph/sdk";
 import type { Hex } from "viem";
 import { client, exec, hbarOf, ledger, link, linkOf, log, mirror, network, newAccount, operator, Party, tokenOf, usdcFromEnv, waitFor } from "../src/hedera.ts";
@@ -124,7 +124,7 @@ try {
   if (!usdc) {
     const r = await exec("create TEST USDC token (tUSDC, 6 decimals, not Circle's USDC)", new TokenCreateTransaction().setTokenName("Keyring Credit test USDC")
       .setTokenSymbol("tUSDC").setTokenMemo("test token for the keyring-credit demo, not USDC").setDecimals(6)
-      .setInitialSupply(network === "local" ? 10_000_000 * U : 1_000_000 * U).setTreasuryAccountId(operator.id));
+      .setInitialSupply(network === "local" ? 10_000_000 * U : 1_000_000 * U).setTreasuryAccountId(operator.id).setMaxTransactionFee(new Hbar(60)));
     usdc = r.receipt!.tokenId!;
     writeFileSync(`${runDir}/token.txt`, usdc.toString()); // so `npm run sweep` can return it after a crash
     log(`  test USDC token ${usdc} (${linkOf("token", usdc)})`);

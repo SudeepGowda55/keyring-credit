@@ -33,6 +33,8 @@ export const operatorKey = network === "local" ? PrivateKey.fromStringDer(need("
 export const client = network === "local"
   ? Client.forNetwork({ [process.env.LOCAL_NODE ?? "127.0.0.1:50211"]: "0.0.3" }).setOperator(need("LOCAL_OPERATOR_ID"), operatorKey)
   : Client.forName(network).setOperator(await remoteOperatorId(), operatorKey);
+// A ceiling, not a price: at ~$0.045/HBAR an account create ($0.05) is ~1.1 HBAR, a token create ($1) ~22 HBAR.
+client.setDefaultMaxTransactionFee(new Hbar(Math.min(21, Number(process.env.MAX_TX_FEE_HBAR ?? 20)))); // the SDK checks this as int32 tinybars: max ~21 HBAR
 export const operatorId = client.operatorAccountId!;
 export const operator: Party = { id: operatorId, key: operatorKey };
 
@@ -103,7 +105,15 @@ export async function newAccount(label: string, hbar: number, key: PrivateKey = 
   return { id: r.receipt!.accountId!, key };
 }
 
-export async function hbarOf(id: AccountId) {
+// HBAR balance. Local: the free balance query. Testnet/mainnet: the mirror node, after it has ingested our latest
+// transaction (public testnet nodes answer balance queries with BUSY under load; the mirror node tracks balances live).
+export async function hbarOf(id: AccountId | string) {
+  if (mirrorBase) {
+    await waitMirror(lastTxId);
+    const r = await mirror<{ balance: { balance: number }; deleted: boolean }>(`/api/v1/accounts/${id}`);
+    if (!r.body) throw new Error(`mirror: no account ${id} (HTTP ${r.status})`);
+    return r.body.balance.balance;
+  }
   return (await new AccountBalanceQuery().setAccountId(id).execute(client)).hbars.toTinybars().toNumber();
 }
 
