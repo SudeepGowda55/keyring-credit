@@ -8,3 +8,21 @@
   font: 400 12px/1.5 var(--mono); background: var(--panel); border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line); }
 /* label column: never split a label mid-word ("acco/unt") when the value column is long */
 .ens-agent .terms td:first-child { white-space: nowrap; overflow-wrap: normal; padding-right: 10px; font-size: 12px; }
+/* agent-endpoint[web] anchors (#agent-<label>): land below the page top, and mark the card that was linked */
+.ens-agent { scroll-margin-top: 96px; } /* below the sticky site header */
+.ens-agent:target { box-shadow: inset 0 0 0 2px var(--oracle); }
+/* retired names (committee.retired) */
+.ens-retired { margin-top: 20px; }
+.ens-retired .ens-grid { margin-top: 8px; }
+.ens-agent .pill.retired { background: var(--muted); }
+.ens-retired-note { margin: 8px 0 0; padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 12px/1.5 var(--mono); background: var(--panel); border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line); }
+/* loan directory: this run's loans as cards, earlier runs collapsed */
+.ens-loans-wrap { margin-top: 20px; }
+.ens-loans-wrap > .ens-grid { margin-top: 8px; }
+.ens-loan .ens-loan-head { margin: 8px 0 0; font-size: 15px; }
+.ens-loan .note { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+.ens-earlier { margin-top: 12px; }
+.ens-earlier summary { cursor: pointer; font: 500 13px/1.4 var(--mono); color: var(--muted); }
+.ens-earlier .ens-loans { margin-top: 8px; }
+.ens-loan .ens-loan-label { display: block; margin-bottom: 6px; }
+.ens-loan-foot { font-size: 13px; color: var(--muted); margin: 10px 0 0; }

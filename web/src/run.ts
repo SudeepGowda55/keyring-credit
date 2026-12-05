@@ -2,7 +2,8 @@ import { chrome, $, $$, esc, KEYS, counters, reveals, engrave, reduced, tags } f
 import run from "./data/run.json";
 
 type Loan = (typeof run.loans)[number];
-const OUTCOME: Record<string, [string, string]> = { "loan-1": ["liquidated", KEYS.seize], "loan-2": ["repaid", KEYS.hold], "loan-3": ["safety exit", KEYS.borrower] };
+const OUTCOME: Record<string, [string, string]> = { "loan-1": ["liquidated", KEYS.seize], "loan-2": ["repaid", KEYS.hold], "loan-3": ["safety exit", KEYS.borrower],
+  "loan-4": ["default liquidated", KEYS.seize] }; // loan 4: never repaid, liquidated at maturity (from the next run's data)
 const short = (h: string) => `${h.slice(0, 10)}…${h.slice(-6)}`;
 const label = (n: unknown) => String(n ?? "").replace(/\..*$/, ""); // "oracle-d.keyring-credit.eth" -> "oracle-d"
 // one readable line per HCS message type; anything unknown shows only the fields it has, never "undefined"
@@ -25,6 +26,9 @@ function summary(m: Record<string, any>) {
   }
 }
 const evo = run.hcs.map((h) => h.message as Record<string, any>).find((m) => m.type === "evolution");
+// what the borrower actually received, and the loan-N name the lender agent recorded it under, from the run's own assertions
+const lentOf = (l: (typeof run.loans)[number]) => l.events.map((e: { text: string }) => e.text.match(/^borrower received ([\d.]+) USDC/)?.[1]).find(Boolean);
+const ensOf = (l: (typeof run.loans)[number]) => l.events.map((e: { text: string }) => e.text.match(/^(loan-\d+)\.\S+ recorded by the lender agent/)?.[1]).find(Boolean);
 const agentCard = (a: (typeof run.agents)[number]) => `<div class="card rv agent-card"><span class="label">${esc(a.records.description)}</span>
     <table class="terms">${Object.entries(a.records).filter(([k]) => k !== "description").map(([k, v]) => `<tr><td>${k}</td><td style="word-break:break-all">${esc(String(v).length > 40 ? short(String(v)) : String(v))}</td></tr>`).join("")}</table></div>`;
 
@@ -44,7 +48,7 @@ chrome("run", `
 
 <section class="block" style="padding-top:60px"><div class="wrap">
   <span class="label">THE THREE LOANS</span>
-  <div class="loan-tabs" role="tablist">${run.loans.map((l, i) => `<button role="tab" aria-selected="${i === 0}" data-loan="${i}">${l.id.replace("-", " ")} · ${OUTCOME[l.id][0]}<small>${l.askUsdc} USDC against ${l.collateralHbar} HBAR</small></button>`).join("")}</div>
+  <div class="loan-tabs" role="tablist">${run.loans.map((l, i) => `<button role="tab" aria-selected="${i === 0}" data-loan="${i}">${l.id.replace("-", " ")} · ${OUTCOME[l.id][0]}<small>asked ${l.askUsdc} · lent ${lentOf(l) ?? "?"} USDC against ${l.collateralHbar} HBAR · ${ensOf(l) ?? ""}</small></button>`).join("")}</div>
   <div id="loan"></div>
 </div></section>
 

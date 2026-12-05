@@ -330,7 +330,9 @@ export function createWorld(canvas: HTMLCanvasElement, labelRoot: HTMLElement) {
     composer.render();
     for (const l of labels) {
       v.copy(l.at).setY(l.at.y + (l.at === A.liquidator || l.at === A.borrower || l.at === A.lenders[1] ? 1.45 : 0)).project(camera);
-      l.el.style.transform = `translate(${(v.x * 0.5 + 0.5) * w - l.el.offsetWidth / 2}px, ${(-v.y * 0.5 + 0.5) * h}px)`;
+      // kept inside the frame: on a phone the side labels (borrower, lenders) would otherwise be cut off at the screen edge
+      const lw = l.el.offsetWidth, lx = Math.min(Math.max((v.x * 0.5 + 0.5) * w - lw / 2, 6), w - lw - 6);
+      l.el.style.transform = `translate(${lx}px, ${(-v.y * 0.5 + 0.5) * h}px)`;
     }
     if (firstFrame) { firstFrame = false; canvas.classList.add("ready"); }
     requestAnimationFrame(frame);

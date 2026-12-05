@@ -36,11 +36,11 @@ const CH: Chapter[] = [
     body: `An injected crash: every venue, deep ones included, falls on 4.2x volume and ${crash.votes.filter((v) => v.vote === "liquidate").length} of ${crash.votes.length} vote liquidate. The lender agent schedules one transfer; each oracle that voted liquidate checks it and signs from its own process, and the network runs it on the second signature: just enough HBAR to the keeper, the keeper's USDC to the lenders, the rest straight back to the borrower.`,
     proof: `${seized ? fmt(+seized[1]) : "?"} HBAR to the keeper · ${paid ? fmt(+paid[1]) : "?"} USDC to the lenders · ${back ? fmt(+back[1]) : "?"} HBAR back to the borrower` },
   { phase: "exit", side: "left", who: [["borrower", KEYS.borrower]], title: "No agent signs. The exit still fires.",
-    body: "At origination a schedule returning the collateral was signed with waitForExpiry and no admin key: nobody can delete it or run it early. In loan three the agents step back: the borrower repays the lenders directly, nobody signs anything for the escrow, and the network runs the exit on time.",
+    body: "At origination a schedule returning the collateral was signed with waitForExpiry and no admin key: the exit itself cannot be deleted or run early. In loan three the agents step back: the borrower repays the lenders directly, nobody signs anything for the escrow, and the network runs the exit on time.",
     proof: `exit ran ${late ?? "?"} ms after expiry · ${home ? fmt(+home[1]) : "?"} HBAR home · no agent signature` },
 ];
 const HUD: Record<Phase, [string, string]> = {
-  approve: ["Lenders approve", `${nLenders[0].toUpperCase()}${nLenders.slice(1)} lenders grant allowances to the lender agent. Their USDC never leaves their accounts.`],
+  approve: ["Lenders approve", `${nLenders[0].toUpperCase()}${nLenders.slice(1)} lenders grant allowances to the lender agent. Their USDC stays in their accounts until a loan opens.`],
   open: ["One atomic open", `${L1.collateralHbar} HBAR into the escrow and ${got ? fmt(+got[1]) : L1.askUsdc} USDC from ${nLenders} allowances, in one transfer.`],
   wick: [`Injected ${washed ? "wash-traded " : ""}wick · committee holds ${holds}–${wick.votes.length - holds}`, `Thin venues print a crash${washed ? " on faked volume" : ""}. ${wick.votes.map((v) => `${v.oracle} ${v.vote}s`).join(", ")}.`],
   crash: [`Injected crash · ${crash.votes.filter((v) => v.vote === "liquidate").length} of ${crash.votes.length} liquidate`, `Lender agent + keeper schedule it, two oracles sign: ${seized ? fmt(+seized[1]) : "?"} HBAR to the keeper, ${back ? fmt(+back[1]) : "?"} HBAR back to the borrower.`],
@@ -96,7 +96,7 @@ chrome("home", `
       <h3 style="margin-top:10px">Is the breach real?</h3>
       <div class="venues">${Object.entries(wick.venues).map(([k, p]) => `<span>${k} $${p}</span>`).join("")}</div>
       ${voteCard(wick)}
-      <p style="color:var(--muted);font-size:14px;margin:14px 0 0">Measured with fresh gpt-5.4 calls, 5 rounds per committee: held the wash-traded wick 5 of 5 (median, volume-weighted and worst-venue rules all liquidate) and liquidated the injected crash 5 of 5. <a href="https://github.com/SudeepGowda55/keyring-credit/blob/main/evidence/ai-scenarios.md" target="_blank" rel="noopener">The rounds</a>.</p>
+      <p style="color:var(--muted);font-size:14px;margin:14px 0 0">Measured with fresh calls, 10 rounds per scenario on seven scripted scenarios: no committee liquidated the wick or the wash-traded wick (0 of 20 rounds; median and worst-venue rules liquidate both), and the gpt-5.4 committee liquidated the crash 10 of 10. The cost is false holds: 24% to 34% of the rounds where liquidating was right, and every committee held a crash that only the deep venues showed. <a href="https://github.com/SudeepGowda55/keyring-credit/blob/main/evidence/ai-scenarios.md" target="_blank" rel="noopener">The rounds</a>.</p>
     </div>
   </div>
 </div></section>

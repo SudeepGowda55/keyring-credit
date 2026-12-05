@@ -2,13 +2,16 @@
 // agent's published Hedera key, its HCS-14 identity (UAID hash, HCS-11 profile, link back to the ENS name) and its ERC-8004
 // token (owner = the ENS-named account, registration file names the ENS name, ENSIP-25 record present) against the
 // Hedera mirror node, its ENSIP-28 owned account (the consent signature is recovered here) and its ENSIP-31 payment
-// preference. Nothing about the agents is baked in: the only build-time input is the parent name.
+// preference. Nothing about the agents is baked in: the only build-time input is the parent name. The recorded run log
+// (data/run.json) is used only to label this run's loan-N names with the loan numbers this page uses, and for the ask and amount
+// lent of loans recorded before those were written to ENS.
 import { bytesToHex, createPublicClient, decodeAbiParameters, decodeFunctionResult, encodeFunctionData, hashTypedData, hexToBytes, http, keccak256, namehash,
   parseAbi, recoverPublicKey, sliceHex, toHex, type Address, type Hex } from "viem";
 import { packetToBytes } from "viem/ens";
 import { sepolia } from "viem/chains";
 import { decompress } from "fzstd";
 import { esc } from "./common";
+import run from "./data/run.json";
 import "./ensLive.css";
 
 const PARENT: string = import.meta.env.VITE_ENS_PARENT ?? "keyring-credit.eth";
@@ -122,11 +125,17 @@ async function payTo(name: string, network: string, evm: string): Promise<Mark> 
     ? { ok: true, text: `${esc(got.slice(0, 10))}… = the agent's account · coin type ${coinType} (chain ${chain})` }
     : { ok: false, text: `${esc(got.slice(0, 10))}… is not the agent's account` };
 }
+// ---------- ENSIP-11 addr(60): set only for an agent whose Hedera account carries its ECDSA key's EVM alias (same key, same address on Ethereum) ----------
+async function ethAddr(name: string, evm: string): Promise<Mark | undefined> {
+  const got = await pub.getEnsAddress({ name, universalResolverAddress: UR }).catch(() => null);
+  if (!got) return undefined;
+  return got.toLowerCase() === evm.toLowerCase() ? { ok: true, text: `${esc(got.slice(0, 10))}… = the agent key's EVM alias` } : { ok: false, text: `${esc(got.slice(0, 10))}… is not the agent's alias` };
+}
 const mark = (m?: Mark) => !m ? "—" : `${m.ok === true ? `<span class="ens-ok">✓</span> ` : m.ok === false ? `<span class="ens-no">✗</span> ` : ""}${m.ok === null ? `<span class="muted">${esc(m.text)}</span>` : m.text}`;
 
 type Row = { name: string; role: string; account: string | null; topic: string | null; publicKey: string | null; network: string | null; status: "match" | "mismatch" | "missing" | "unknown"; note: string;
   id?: { ok: boolean; uaid: string | null; profile?: string; note: string }; erc?: { ok: boolean; id: string | null; note: string };
-  owned?: Mark; pay?: Mark; to?: Mark; context?: string | null };
+  owned?: Mark; pay?: Mark; to?: Mark; eth?: Mark; a2a?: string | null; context?: string | null };
 
 // ---------- HCS-14 in the browser: ENS hcs14.uaid -> AID hash -> account memo -> HCS-1 profile (zstd, SHA-256) -> back to the ENS name ----------
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -188,15 +197,64 @@ async function agent(label: string, role: string): Promise<Row> {
     const id = await hcs14(name, account, network, publicKey, uaid).catch((e) => ({ ok: false, uaid, note: `identity check failed: ${String(e.message ?? e).slice(0, 60)}` }));
     const erc = network === "testnet" ? await erc8004(name, base, a.evm_address ?? "").catch((e) => ({ ok: false, id: null, note: `ERC-8004 check failed: ${String(e.message ?? e).slice(0, 60)}` })) : undefined;
     const ecdsa = a.key?._type === "ECDSA_SECP256K1" ? onChain : "";
-    const [own, pay, context, to] = await Promise.all([owned(name, network, account, a.evm_address ?? "", ecdsa).catch(() => ({ ok: false, text: "consent check failed" })),
-      payment(name), text(name, "agent-context"), payTo(name, network, a.evm_address ?? "").catch(() => ({ ok: false, text: "addr check failed" }))]);
+    const [own, pay, context, to, eth, a2a] = await Promise.all([owned(name, network, account, a.evm_address ?? "", ecdsa).catch(() => ({ ok: false, text: "consent check failed" })),
+      payment(name), text(name, "agent-context"), payTo(name, network, a.evm_address ?? "").catch(() => ({ ok: false, text: "addr check failed" })),
+      ethAddr(name, a.evm_address ?? ""), text(name, "agent-endpoint[a2a]")]);
     // a missing ENSIP-28 / ENSIP-31 record is shown as not published; a published consent that does not verify breaks the row
-    return { name, role, account, topic, publicKey, network, status: ok && id.ok && (!erc || erc.ok) && own.ok !== false && to.ok !== false ? "match" : "mismatch", id, erc, owned: own, pay, to, context,
+    return { name, role, account, topic, publicKey, network, status: ok && id.ok && (!erc || erc.ok) && own.ok !== false && to.ok !== false && eth?.ok !== false ? "match" : "mismatch", id, erc, owned: own, pay, to, eth, a2a, context,
       note: !ok ? `ENS key differs from ${account}'s key on ${network}` : !id.ok ? `HCS-14 identity: ${id.note}` : erc && !erc.ok ? erc.note
         : own.ok === false ? `ENSIP-28 owned account: ${own.text}`
         : to.ok === false ? `ENSIP-11 addr: ${to.text}`
+        : eth?.ok === false ? `ENSIP-11 addr(60): ${eth.text}`
         : `key matches ${account} on ${network}${a.deleted ? " (account deleted)" : ""}; HCS-14 profile${erc ? " and ERC-8004 token" : ""}${own.ok ? " and the account's signed consent" : ""} point back to this name` };
   } catch { return { name, role, account, topic, publicKey, network, status: "unknown", note: "mirror node unreachable" }; }
+}
+
+// ---------- retired agents: committee.retired lists names that left the directory; each must point at nothing live any more ----------
+type Retired = { name: string; label: string; ok: boolean; context: string | null; left: string[] };
+async function retired(label: string): Promise<Retired> {
+  const name = `${label}.${PARENT}`;
+  const keys = ["hedera.account", "hedera.publicKey", "hedera.topic", "hcs14.uaid", "erc8004.agentId", "agent-endpoint[a2a]"];
+  const [context, ...vals] = await Promise.all([text(name, "agent-context"), ...keys.map((k) => text(name, k))]);
+  const [accounts, pay, hedAddr] = await Promise.all([data(name, "accounts[296]"), data(name, "payment-preference"),
+    pub.getEnsAddress({ name, coinType: BigInt((0x80000000 | 296) >>> 0), universalResolverAddress: UR }).catch(() => null)]);
+  const left = [...keys.filter((_, i) => vals[i]), ...(accounts !== "0x" ? ["accounts[296]"] : []), ...(pay !== "0x" ? ["payment-preference"] : []), ...(hedAddr ? ["addr(Hedera)"] : [])];
+  return { name, label, context, left, ok: !left.length && !!context?.includes("RETIRED") };
+}
+
+// ---------- loan directory: loan-N names grouped by run (a run = the lender agent's HCS topic its open message is on) ----------
+type LoanRow = { name: string; topic: string | null; seq: string | null; escrow: string; debt?: string | null; ask?: string | null; lent?: string | null; maturity?: string | null; net?: string | null };
+// the recorded run (web/src/data/run.json): which loan-N name each of its loans got, the ask and what the borrower received
+const RUN_LOANS = (run.loans as { id: string; askUsdc: number; events: { text: string }[] }[]).map((l) => ({
+  id: l.id, ask: l.askUsdc,
+  ens: l.events.map((e) => e.text.match(/^(loan-\d+\.\S+) recorded by the lender agent/)?.[1]).find(Boolean) ?? null,
+  lent: l.events.map((e) => e.text.match(/^borrower received ([\d.]+) USDC/)?.[1]).find(Boolean) ?? null }));
+const usdc = (micro?: string | null) => (micro && /^\d+$/.test(micro) ? String(Number(micro) / 1e6) : null);
+async function loanRow(name: string, escrow: string, full: boolean): Promise<LoanRow> {
+  const topic = await text(name, "hcs.topic");
+  if (!full) return { name, topic, seq: null, escrow };
+  const [seq, debt, ask, lent, maturity, net] = await Promise.all(["hcs.sequence", "loan.debtUsdc", "loan.askUsdc", "loan.principalUsdc", "loan.maturity", "hedera.network"].map((k) => text(name, k)));
+  return { name, topic, seq, escrow, debt: usdc(debt), ask: usdc(ask), lent: usdc(lent), maturity, net };
+}
+function loanCard(l: LoanRow) {
+  const r = RUN_LOANS.find((x) => x.ens === l.name);
+  // ask and lent come from ENS (loan.askUsdc / loan.principalUsdc) when the run recorded them; earlier runs only from the run log
+  const ask = l.ask ?? (r ? String(r.ask) : null), lent = l.lent ?? r?.lent ?? null;
+  const fromLog = (!l.ask && r) || (!l.lent && r?.lent);
+  const net = l.net ?? "testnet";
+  return `<div class="card ens-loan">
+    <span class="label ens-loan-label">this run${r ? ` · ${esc(r.id.replace("-", " "))} on this page` : ""}</span>
+    <b>${r ? `${esc(r.id.replace("-", " "))} = ` : ""}${ensLink(l.name)}</b>
+    <p class="ens-loan-head">asked <b>${ask ? esc(ask) : "?"}</b> · lent <b>${lent ? esc(lent) : "?"}</b> USDC${l.debt ? ` · owes ${esc(l.debt)}` : ""}</p>
+    <p class="mono note">escrow ${hashscan(net, "account", l.escrow)}${l.topic && l.seq ? ` · open = HCS ${hashscan(net, "topic", l.topic)} #${esc(l.seq)}` : ""}${l.maturity ? ` · matures ${new Date(Number(l.maturity) * 1000).toISOString().slice(0, 10)}` : ""}${fromLog ? ` · ask/lent from the run log` : ""}</p>
+  </div>`;
+}
+
+const cardId = (name: string) => `agent-${name.slice(0, -(PARENT.length + 1))}`;
+// agent-endpoint[web] records point at run.html#agent-<label>: scroll there once the cards exist (and on later hash changes)
+function goToHash() {
+  const id = decodeURIComponent(location.hash.slice(1));
+  if (id.startsWith("agent-")) document.getElementById(id)?.scrollIntoView({ block: "start" });
 }
 
 export async function mountEnsLive(root: HTMLElement) {
@@ -211,12 +269,24 @@ export async function mountEnsLive(root: HTMLElement) {
     if (liq.status === "mismatch" && lend.status === "match" && liq.account === lend.account && liq.id?.uaid && liq.id.uaid === lend.id?.uaid)
       Object.assign(liq, { status: "match", note: `same account and HCS-14 identity as ${lend.name} (the lender agent also answers as liquidator)` });
     // loan-N names: read in batches until 10 numbers in a row are free (runs skip numbers an earlier run took), at most 400
-    const loans: string[] = [];
+    const loans: { name: string; escrow: string }[] = [];
     for (let from = 1, misses = 0; misses < 10 && from <= 400; from += 10) {
       const batch = Array.from({ length: 10 }, (_, i) => `loan-${from + i}.${PARENT}`);
       const found = await Promise.all(batch.map((n) => text(n, "hedera.escrow")));
-      found.forEach((v, i) => { if (v) { loans.push(batch[i]); misses = 0; } else misses++; });
+      found.forEach((v, i) => { if (v) { loans.push({ name: batch[i], escrow: v }); misses = 0; } else misses++; });
     }
+    // this run's loans: opened on the HCS topic the lender agent's name publishes now; every other loan-N belongs to an earlier run
+    const lenderTopic = lend.topic;
+    const topics = await Promise.all(loans.map((l) => text(l.name, "hcs.topic")));
+    const mine = loans.filter((_, i) => lenderTopic && topics[i] === lenderTopic);
+    const thisRun = await Promise.all(mine.map((l) => loanRow(l.name, l.escrow, true)));
+    // per-loan EAC: a loan-N with a resolver of its own (the lender agent's role on it revoked once written), or the older shared one
+    const loanResolvers = await Promise.all(mine.map((l) => pub.getEnsResolver({ name: l.name, universalResolverAddress: UR }).catch(() => null)));
+    const ownResolvers = loanResolvers.length > 0 && loanResolvers.every(Boolean) && new Set(loanResolvers.map((x) => x!.toLowerCase())).size === loanResolvers.length;
+    const earlier = new Map<string, string[]>();
+    loans.forEach((l, i) => { if (!mine.includes(l)) earlier.set(topics[i] ?? "", [...(earlier.get(topics[i] ?? "") ?? []), l.name]); });
+    const retiredLabels = ((await text(`committee.${PARENT}`, "committee.retired")) ?? "").split(",").map((x) => x.trim()).filter((x) => x && !labels.includes(x));
+    const gone = await Promise.all(retiredLabels.map(retired));
     const bad = rows.filter((r) => r.status === "mismatch" || r.status === "missing");
     const unchecked = rows.some((r) => r.status === "unknown");
     const committeeOk = labels.length > 0 && Number(threshold) >= 1 && Number(threshold) <= labels.length;
@@ -231,7 +301,7 @@ export async function mountEnsLive(root: HTMLElement) {
         <p>${committeeOk ? `Any <b>${threshold}</b> of <b>${labels.length}</b> sign: ${labels.map((l) => ensLink(`${l}.${PARENT}`)).join(", ")}` : "committee record missing or invalid: no escrow key can be built, so no loan can open"}</p>
       </div>
       <div class="ens-grid">${rows.map((r) => `
-        <div class="card ens-agent ${r.status}">
+        <div class="card ens-agent ${r.status}" id="${esc(cardId(r.name))}">
           <div class="top"><span class="label">${esc(r.role)}</span><span class="pill ${r.status}">${r.status.toUpperCase()}</span></div>
           <b>${ensLink(r.name)}</b>
           <table class="terms">
@@ -243,13 +313,26 @@ export async function mountEnsLive(root: HTMLElement) {
             <tr><td title="ENSIP-28 owned account, consent signed by the account">account consent</td><td class="mono">${mark(r.owned)}</td></tr>
             <tr><td title="ENSIP-31 payment-preference">paid in</td><td class="mono">${mark(r.pay)}</td></tr>
             <tr><td title="ENSIP-11 addr record on the agent's Hedera chain">pay to</td><td class="mono">${mark(r.to)}</td></tr>
+            ${r.eth ? `<tr><td title="ENSIP-11 addr(60): the agent key's address on Ethereum">ETH addr</td><td class="mono">${mark(r.eth)}</td></tr>` : ""}
+            <tr><td title="ENSIP-26 agent-endpoint[a2a]: static A2A agent card (discovery; the agent speaks on HCS)">A2A card</td><td class="mono">${r.a2a && /^https:\/\//.test(r.a2a) ? `<a href="${esc(r.a2a)}" target="_blank" rel="noopener">agent-card.json</a>` : `<span class="muted">not published</span>`}</td></tr>
           </table>
           ${r.context ? `<details class="ens-context"><summary>agent-context (ENSIP-26)</summary><pre>${esc(r.context)}</pre></details>` : ""}
           <p class="note">${esc(r.note)}</p>
         </div>`).join("")}</div>
-      <div class="ens-loans"><span class="label">LOANS RECORDED BY THE LENDER AGENT</span>
-        ${loans.length ? loans.map((n) => `<span class="chip">${ensLink(n)}</span>`).join("") : `<span class="muted">none yet</span>`}
-        <span class="muted"> · Hedera ${esc(net)}</span></div>`;
+      ${gone.length ? `<div class="ens-retired"><span class="label">RETIRED FROM THE DIRECTORY (committee.retired)</span><div class="ens-grid">${gone.map((g) => `
+        <div class="card ens-agent retired" id="${esc(cardId(g.name))}">
+          <div class="top"><span class="label">former committee member</span><span class="pill ${g.ok ? "retired" : "mismatch"}">${g.ok ? "RETIRED" : "STALE RECORDS"}</span></div>
+          <b>${ensLink(g.name)}</b>
+          ${g.context ? `<pre class="ens-retired-note">${esc(g.context.replace(/^# .*\n+/, ""))}</pre>` : ""}
+          <p class="note">${g.ok ? "account, key, topic, HCS-14, ERC-8004, ENSIP-28, payment and addr records all read empty: the name points at nothing live" : `still resolves: ${esc(g.left.join(", "))}`}</p>
+        </div>`).join("")}</div></div>` : ""}
+      <div class="ens-loans-wrap"><span class="label">LOANS RECORDED BY THE LENDER AGENT · this run (opened on ${lenderTopic ? `HCS ${hashscan(net, "topic", lenderTopic)}` : "the lender's topic"})</span>
+        ${thisRun.length ? `<div class="ens-grid">${thisRun.map(loanCard).join("")}</div>` : `<p class="muted">none on the lender agent's current topic</p>`}
+        ${earlier.size ? `<details class="ens-earlier"><summary>earlier runs · ${[...earlier.values()].flat().length} loan names</summary>${[...earlier.entries()].map(([t, names]) => `
+          <div class="ens-loans"><span class="muted">${t ? `lender topic ${hashscan(net, "topic", t)}:` : "older record format (no HCS topic):"}</span>${names.map((n) => `<span class="chip">${ensLink(n)}</span>`).join("")}</div>`).join("")}</details>` : ""}
+        <p class="muted ens-loan-foot">Hedera ${esc(net)} · ${ownResolvers ? "each of this run's loan names is served by its own resolver; the lender agent's write role on it was revoked once the record was final" : "this run's loan names share one loans resolver the lender agent can write (later runs give each loan its own resolver and revoke the role once written)"}</p></div>`;
+    goToHash();
+    window.addEventListener("hashchange", goToHash);
   } catch (e) {
     root.innerHTML = `<div class="ens-state bad">Could not reach Sepolia to resolve ${esc(PARENT)} (${esc(String((e as Error).message).slice(0, 120))}). The recorded directory below is from the run.</div>`;
   }
