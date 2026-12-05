@@ -6,21 +6,24 @@ import { runDir } from "./hcs.ts";
 import { readTopic, lastSeq } from "./bus.ts";
 import { scheduleSignatures } from "./protocol.ts";
 import { PublicKey } from "@hashgraph/sdk";
-import { provider } from "./llm.ts";
+import { oracleLlmEnv, provider, PROVIDERS } from "./llm.ts";
+import { isSecretEnv } from "./agents/lender-policy.ts";
 
 // What the oracle process must not inherit: every signing key and secret in this process's env (the ENS owner key, the operator
 // keys, any *_KEY / *_PK), and the operator ids. It gets back only its own account and key, and the one LLM key its model needs.
+// Each oracle runs on its own provider and model (src/llm.ts ORACLE_MODELS), so the one key differs per oracle.
 const STRIP = ["OPERATOR_EVM", "TESTNET_OPERATOR_ID", "MAINNET_OPERATOR_ID", "LOCAL_OPERATOR_ID", "OPERATOR_ID", "HEDERA_OPERATOR_ID"];
-export const isSecretEnv = (k: string) => /(_PK|_KEY|PRIVATE_KEY|SECRET|MNEMONIC|PASSWORD|TOKEN)$/i.test(k) && k !== "USDC_TOKEN_ID";
-export const LLM_KEY_ENV = ({ openai: "OPENAI_API_KEY", groq: "GROQ_API_KEY", custom: "LLM_API_KEY" } as Record<string, string>)[provider];
+export { isSecretEnv }; // defined in the pure ./agents/lender-policy.ts so the test checks the real predicate
+export const LLM_KEY_ENV = PROVIDERS[provider].keyEnv; // in an oracle process: the key of the provider it was started on
 export const OWN_KEY_ENV = { local: "LOCAL_OPERATOR_KEY", testnet: "OPERATOR_KEY", mainnet: "MAINNET_OPERATOR_KEY" }[network];
 
 /** `demoScenarios`: the oracle accepts injected price scenarios (the scripted wick/wash/crash), and says so on its topic.
  *  Without it, it refuses them; a snapshot labelled live is always checked against the oracle's own market data. */
 export async function startOracle(label: string, persona: string, p: Party, index: number, o: { demoScenarios: boolean }): Promise<ChildProcess> {
+  const llm = oracleLlmEnv(label); // its provider and model; LLM_NO_CACHE=1 on live data (no replayed answers)
   const env: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(process.env)) if (!STRIP.includes(k) && (!isSecretEnv(k) || k === LLM_KEY_ENV)) env[k] = v;
-  Object.assign(env, { RUN_DIR: runDir, ORACLE_INDEX: String(index), NETWORK: network, LLM_PROVIDER: provider, NO_DOTENV: "1" });
+  for (const [k, v] of Object.entries(process.env)) if (!STRIP.includes(k) && (!isSecretEnv(k) || k === llm.keyEnv)) env[k] = v;
+  Object.assign(env, { RUN_DIR: runDir, ORACLE_INDEX: String(index), NETWORK: network, NO_DOTENV: "1" }, llm.vars);
   delete env.DEMO_SCENARIOS;
   if (o.demoScenarios) env.DEMO_SCENARIOS = "1";
   if (network === "local") { env.LOCAL_OPERATOR_ID = p.id.toString(); env.LOCAL_OPERATOR_KEY = p.key.toStringDer(); }
@@ -42,8 +45,41 @@ export async function startOracle(label: string, persona: string, p: Party, inde
   let isUp = false;
   child.on("exit", (code) => { if (isUp) { if (!child.killed) log(`  ORACLE PROCESS ${label} EXITED (${code})`); } else failed(new Error(`oracle ${label} exited (${code}) before it was ready`)); });
   const timer = setTimeout(() => failed(new Error(`oracle ${label} not ready after 120 s`)), 120_000);
-  try { await up; isUp = true; } finally { clearTimeout(timer); }
-  log(`  ${label} (${persona}) runs as process ${child.pid} with only its own key (${p.id})`);
+  try { await up; isUp = true; } catch (e) { child.kill(); throw e; } finally { clearTimeout(timer); } // a node that never got ready is not left running
+  log(`  ${label} (${persona}) runs as process ${child.pid} with only its own key (${p.id}), on ${llm.vars.LLM_PROVIDER}:${llm.vars.LLM_MODEL}` +
+    `${llm.vars.LLM_NO_CACHE ? " (no LLM cache)" : ""}${llm.note ? ` [${llm.note}]` : ""}`);
+  return child;
+}
+
+/** The lender agent + liquidation keeper as one long-running process (src/agents/lender-node.ts), with a clean env: the lender
+ *  agent's account and key as its client operator, the keeper's id and key, NO_DOTENV=1, and no other secret. Resolves once the
+ *  node has checked ENS names both keys and logged its start decision ("READY"). `env`: LENDER_* tunables, RUN_DIR, LENDER_ONCE. */
+export async function startLenderNode(lender: Party, keeper: Party, env: Record<string, string> = {}): Promise<ChildProcess> {
+  const e: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(process.env)) if (!STRIP.includes(k) && !isSecretEnv(k)) e[k] = v;
+  Object.assign(e, { NETWORK: network, NO_DOTENV: "1", RUN_DIR: runDir, PRICE_SOURCE: process.env.PRICE_SOURCE ?? (network === "local" ? "fixture" : "coingecko"),
+    KEEPER_ID: keeper.id.toString(), KEEPER_KEY: keeper.key.toStringRaw() }, env);
+  if (network === "local") Object.assign(e, { LOCAL_OPERATOR_ID: lender.id.toString(), LOCAL_OPERATOR_KEY: lender.key.toStringDer() });
+  else if (network === "mainnet") throw new Error("the lender node runs on testnet or local only");
+  else Object.assign(e, { TESTNET_OPERATOR_ID: lender.id.toString(), OPERATOR_KEY: lender.key.toStringRaw() });
+  const child = spawn(process.execPath, ["--import", "tsx", "src/agents/lender-node.ts"], { env: e, stdio: ["ignore", "pipe", "pipe"] });
+  let ready: () => void, failed: (err: Error) => void;
+  const up = new Promise<void>((res, rej) => { ready = res; failed = rej; });
+  let buf = "";
+  const onData = (d: Buffer) => {
+    buf += d.toString();
+    for (let i; (i = buf.indexOf("\n")) >= 0; buf = buf.slice(i + 1)) {
+      const line = buf.slice(0, i);
+      if (line === "READY") ready();
+      else if (line.trim()) console.log(line);
+    }
+  };
+  child.stdout!.on("data", onData); child.stderr!.on("data", onData);
+  let isUp = false;
+  child.on("exit", (code) => { if (isUp) log(`  LENDER NODE EXITED (${code ?? child.signalCode})`); else failed(new Error(`lender node exited (${code}) before it was ready`)); });
+  const timer = setTimeout(() => failed(new Error("lender node not ready after 180 s")), 180_000);
+  try { await up; isUp = true; } catch (e) { child.kill(); throw e; } finally { clearTimeout(timer); } // not left running with the lender agent's key
+  log(`  lender node runs as process ${child.pid} with only the lender agent's (${lender.id}) and the keeper's (${keeper.id}) keys`);
   return child;
 }
 

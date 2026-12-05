@@ -101,9 +101,14 @@ export async function waitFor(what: string, cond: () => Promise<boolean>, timeou
   return false;
 }
 
-export async function newAccount(label: string, hbar: number, key: PrivateKey = PrivateKey.generateECDSA(), onKey?: (k: PrivateKey) => void): Promise<Party> {
+/** `alias`: give an ECDSA account its key's EVM address as alias (agents do: their ENSIP-28 consent then passes ecrecover as written,
+ *  and the same address is the key's address on every EVM chain). Otherwise the account has only its long-zero address. */
+export async function newAccount(label: string, hbar: number, key: PrivateKey = PrivateKey.generateECDSA(), onKey?: (k: PrivateKey) => void, alias = false): Promise<Party> {
   onKey?.(key); // persist the key before any HBAR is sent, so a crash never strands funds
-  const r = await exec(`create ${label} (${hbar} HBAR)`, new AccountCreateTransaction().setKeyWithoutAlias(key.publicKey).setInitialBalance(new Hbar(hbar)));
+  const tx = new AccountCreateTransaction().setInitialBalance(new Hbar(hbar));
+  if (alias && key.type !== "secp256k1") throw new Error(`${label}: an EVM alias needs an ECDSA (secp256k1) key`);
+  if (alias) tx.setECDSAKeyWithAlias(key.publicKey); else tx.setKeyWithoutAlias(key.publicKey);
+  const r = await exec(`create ${label} (${hbar} HBAR${alias ? `, EVM alias 0x${key.publicKey.toEvmAddress()}` : ""})`, tx);
   if (!r.ok) throw new Error(`could not create ${label}: ${r.status}`);
   return { id: r.receipt!.accountId!, key };
 }

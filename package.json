@@ -9,7 +9,9 @@
     "sweep": "tsx scripts/sweep.ts",
     "ens:fork-check": "tsx scripts/ens-fork-check.ts",
     "demo": "tsx scripts/demo.ts",
-    "oracle": "tsx src/agents/oracle-node.ts"
+    "oracle": "tsx src/agents/oracle-node.ts",
+    "watch": "tsx scripts/watch.ts",
+    "ens:cards": "tsx scripts/ens-agent-cards.ts"
   },
   "engines": { "node": "^22.15 || >=23.8" },
   "author": "",
