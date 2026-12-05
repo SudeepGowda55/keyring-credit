@@ -53,7 +53,7 @@ if (network !== "local") process.env.PRICE_SOURCE ??= "coingecko"; // live price
 const nBorrowers = profile.fullStory ? 3 : 0; // lite: the operator itself is the borrower
 const caps = lenderCaps(U);
 const pocket = micro(profile.loanUsdc * 0.5);
-const keeperFloat = micro(profile.loanUsdc * profile.keeperFloat);
+const keeperFloat = profile.fullStory ? micro(profile.loanUsdc * profile.keeperFloat) : 0; // lite has no liquidation, so no keeper float
 const usdcNeed = caps.reduce((a, b) => a + b, 0) + nBorrowers * pocket + keeperFloat; // lite: the operator-borrower pays interest from its own USDC
 const seed = profile.seedHbar;
 // operator-paid fees off-local: every account create (~1.2 HBAR incl. extras), the test-token create (~22.3), seeding and slack
@@ -158,7 +158,9 @@ try {
   lenders.forEach((l, i) => seedTx.addTokenTransfer(usd, l.id, caps[i]));
   for (const b of borrowers.filter((x) => x !== operator)) seedTx.addTokenTransfer(usd, b.id, pocket); // pocket money to pay interest
   if (keeperFloat) seedTx.addTokenTransfer(usd, keeper.id, keeperFloat);
-  check((await exec(`seed from operator: lenders ${caps.map((c) => c / U).join("/")}, borrowers ${pocket / U}, keeper float ${keeperFloat / U} USDC`, seedTx)).ok, "USDC seeded from the operator (no minting by any agent)");
+  const seeded = (await exec(`seed from operator: lenders ${caps.map((c) => c / U).join("/")}${nBorrowers ? `, borrowers ${pocket / U} each` : ""}${keeperFloat ? `, keeper float ${keeperFloat / U}` : ""} USDC`, seedTx)).ok;
+  check(seeded, "USDC seeded from the operator (no minting by any agent)");
+  if (!seeded) throw new Error("seeding failed; nothing else can work");
 
   // Lenders never deposit: each grants an allowance to the account ENS names as the lender agent (HIP-336).
   const spender = AccountId.fromString(dir.lender.account);
@@ -212,6 +214,7 @@ try {
     const r = await openLoan({ usdc: usd, escrow, borrower, collateral, legs, lender: lenderAgent });
     const b1 = { ...(await snapshot(borrower)), escrow: await hbarOf(escrow) };
     check(r.ok, `open succeeded (${r.status})`);
+    if (!r.ok) throw new Error(`${label} did not open (${r.status}); nothing is recorded in ENS`);
     check(b0.hbar - b1.hbar === collateral && b1.escrow - b0.escrow === collateral, `exactly ${collateral / H} HBAR moved borrower -> escrow`);
     check(b1.usdc - b0.usdc === principal, `borrower received ${principal / U} USDC`);
     check(lenders.every((l, i) => b0.lenders[i] - b1.lenders[i] === (legs.find((x) => x.lender.equals(l.id))?.amount ?? 0)),
@@ -405,7 +408,10 @@ try {
     log(`  waiting for the exit at ${new Date(loan3.expirySec * 1000).toISOString()} (no transactions sent meanwhile)`);
     while (Date.now() < loan3.expirySec * 1000) await new Promise((r) => setTimeout(r, 2000));
     await waitFor("the exit to pay out", async () => (await hbarOf(b3.id)) !== b0, 180_000);
-    check((await hbarOf(b3.id)) - b0 === loan3.exitAmount, `safety exit returned exactly ${loan3.exitAmount / H} HBAR with no agent online`);
+    const dh = (await hbarOf(b3.id)) - b0, left = await hbarOf(loan3.escrow);
+    if (b3 === operator) // the operator also pays for this script's queries, so its delta is exact only up to query fees
+      check(dh <= loan3.exitAmount && dh > loan3.exitAmount - FEE_TOL && left < EXIT_FEE_RESERVE, `safety exit returned ${loan3.exitAmount / H} HBAR to the borrower (the operator; delta ${dh / H} after its own query fees) with no agent online; escrow keeps ${left / H} of its fee reserve`);
+    else check(dh === loan3.exitAmount, `safety exit returned exactly ${loan3.exitAmount / H} HBAR with no agent online`);
     const out = await scheduledOutcome(loan3.exit.scheduledTxId, loan3.exit.scheduleId);
     check(out.status === "SUCCESS" && Date.parse(out.consensus) >= loan3.expirySec * 1000, `exit ran at ${out.consensus} (expiry ${new Date(loan3.expirySec * 1000).toISOString()}) ${link(loan3.exit.scheduledTxId.toString())}`);
   }
