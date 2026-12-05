@@ -6,6 +6,7 @@
 import { AccountInfoQuery, AccountUpdateTransaction, PublicKey, TopicCreateTransaction, TopicInfoQuery, TopicMessageSubmitTransaction,
   TransactionId } from "@hashgraph/sdk";
 import { client, exec, mirror, network, type Party } from "./hedera.ts";
+import { verifyErc8004 } from "./erc8004.ts";
 import { aidDataFor, aidOf, hcs1Assemble, hcs1Chunks, nativeIdOf as nid, parseUaid, uaidOf, type AidData } from "./hcs14.ts";
 
 export const UAID_KEY = "hcs14.uaid";
@@ -36,7 +37,7 @@ export async function publishIdentity(agent: Party, o: { ensName: string; role: 
   return { uaid, profileTopic: topicId };
 }
 
-type Card = { name: string; account: string; publicKey: string; uaid: string };
+type Card = { name: string; account: string; publicKey: string; uaid: string; erc8004?: string };
 const sameKey = (der: string, raw: string | undefined) => !!raw && PublicKey.fromString(der).toStringRaw().endsWith(raw.slice(-64));
 
 /** Walk ENS -> UAID -> Hedera account memo -> HCS-11 profile -> back to the same ENS name. Returns problems (empty = linked both ways). */
@@ -87,5 +88,8 @@ export async function identityProblems(dir: { lender: Card; liquidator: Card; co
     else if (first.name !== c.name && first.uaid !== c.uaid) alias.push(`identity link broken for ${c.name}: same account as ${first.name} but a different UAID`);
   }
   const res = await Promise.all(distinct.map(verifyIdentity));
-  return { problems: [...alias, ...res.flatMap((r) => r.problems)], profiles: res.filter((r) => r.checkedProfile).length, linked: res.filter((r) => !r.problems.length).length };
+  // testnet: each agent's ERC-8004 token must be owned by its ENS-named account and its registration file must name it back
+  const erc = network === "testnet" ? await Promise.all(distinct.map(verifyErc8004)) : [];
+  return { problems: [...alias, ...res.flatMap((r) => r.problems), ...erc.flat()], profiles: res.filter((r) => r.checkedProfile).length,
+    linked: res.filter((r) => !r.problems.length).length, erc8004: network === "testnet" ? erc.filter((p) => !p.length).length : 0 };
 }

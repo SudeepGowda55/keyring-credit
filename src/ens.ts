@@ -9,6 +9,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
 import { packetToBytes } from "viem/ens";
 import { readFileSync } from "node:fs";
+import { AGENT_REGISTRY, ensip25Key } from "./erc7930.ts";
 
 const load = (n: string) => JSON.parse(readFileSync(new URL(`./ens-abi/${n}.json`, import.meta.url), "utf8")) as { address: Address; abi: any[] };
 const REG = load("ETHRegistrar"), ETHREG = load("ETHRegistry"), RES = load("PermissionedResolverImpl"), USER = load("UserRegistryImpl"),
@@ -26,6 +27,8 @@ export const KEY = {
   publicKey: "hedera.publicKey", // DER hex of the agent's Hedera public key
   topic: "hedera.topic", // HCS topic where the agent publishes every decision
   uaid: "hcs14.uaid", // HCS-14 universal agent ID; its HCS-11 profile on Hedera points back to this ENS name
+  erc8004: "erc8004.agentId", // the agent's ERC-8004 token on Hedera testnet; ENSIP-25's agent-registration[...] key attests it
+  erc8004Registry: "erc8004.registry",
   members: "committee.members", // comma-separated labels of the oracles on the committee
   threshold: "committee.threshold", // how many of them must sign
   context: "agent-context", // ENSIP-26
@@ -41,7 +44,7 @@ export const ensParent = () => {
 export const ensPublic = (rpc = ensRpc()) => createPublicClient({ chain: sepolia, transport: http(rpc) }) as PublicClient;
 const dns = (name: string) => toHex(packetToBytes(name));
 
-export type AgentCard = { name: string; account: string; publicKey: string; topic: string; network: string; uaid: string };
+export type AgentCard = { name: string; account: string; publicKey: string; topic: string; network: string; uaid: string; erc8004?: string };
 export type Directory = { parent: string; block: string; lender: AgentCard; liquidator: AgentCard; committee: { threshold: number; members: AgentCard[] } };
 
 /** Reads the whole agent directory from ENS at one block. Throws if any record is missing or names another network. */
@@ -67,7 +70,11 @@ export async function resolveDirectory(o: { parent?: string; network: string; pu
     const [account, publicKey, topic, network, uaid] = await Promise.all([text(name, KEY.account), text(name, KEY.publicKey), text(name, KEY.topic),
       text(name, KEY.network), text(name, KEY.uaid)]);
     if (network !== o.network) throw new Error(`ENS: ${name} is an agent on ${network}, not ${o.network}`);
-    return { name, account, publicKey, topic, network, uaid };
+    if (o.network !== "testnet") return { name, account, publicKey, topic, network, uaid };
+    // testnet agents also hold an ERC-8004 identity, and the ENS owner attests it with the ENSIP-25 record
+    const erc8004 = await text(name, KEY.erc8004);
+    await text(name, ensip25Key(erc8004));
+    return { name, account, publicKey, topic, network, uaid, erc8004 };
   };
   const members = (await text(`committee.${parent}`, KEY.members)).split(",").map((s) => s.trim()).filter(Boolean);
   const threshold = Number(await text(`committee.${parent}`, KEY.threshold));
@@ -181,7 +188,7 @@ export class EnsAdmin {
   }
 }
 
-export const agentRecords = (a: { role: string; account: string; topic: string; publicKey: string; network: string; context: string; web?: string; uaid?: string }) => ({
+export const agentRecords = (a: { role: string; account: string; topic: string; publicKey: string; network: string; context: string; web?: string; uaid?: string; erc8004?: string }) => ({
   [KEY.network]: a.network,
   [KEY.account]: a.account,
   [KEY.publicKey]: a.publicKey,
@@ -189,6 +196,7 @@ export const agentRecords = (a: { role: string; account: string; topic: string; 
   ...(a.uaid ? { [KEY.uaid]: a.uaid } : {}),
   [KEY.context]: a.context,
   ...(a.web ? { [KEY.web]: a.web } : {}),
+  ...(a.erc8004 ? { [KEY.erc8004]: a.erc8004, [KEY.erc8004Registry]: AGENT_REGISTRY, [ensip25Key(a.erc8004)]: "1" } : {}),
 });
 
 // kept for scripts/e2e.ts until it reads the directory from ENS

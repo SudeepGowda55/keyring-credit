@@ -41,13 +41,13 @@ export class Fleet extends EnsAdmin {
     this.nameLine(this.parent);
   }
 
-  async publishAgent(label: string, a: { role: string; account: string; topic: string; publicKey: string; network: string; uaid: string }) {
+  async publishAgent(label: string, a: { role: string; account: string; topic: string; publicKey: string; network: string; uaid: string; erc8004?: string }) {
     const name = `${label}.${this.parent}`;
     await this.subname(this.sub, label, this.agents);
     await this.setTexts(this.agents, name, agentRecords({ ...a, context: `keyring-credit ${a.role} agent: decisions on HCS topic ${a.topic}`,
       web: `${SITE}/run.html#agent-${label}` }));
     this.nameLine(name);
-    log(`ENS: ${name} -> ${a.account} (topic ${a.topic})`);
+    log(`ENS: ${name} -> ${a.account} (topic ${a.topic}${a.erc8004 ? `, ERC-8004 agent ${a.erc8004} attested by ENSIP-25` : ""})`);
   }
 
   async publishCommittee(members: string[], threshold: number) {
