@@ -17,7 +17,7 @@ npm run demo      # one real loan on Hedera testnet; asks for what it needs
 ```
 
 `npm run demo` reads `.env` and asks for anything missing (keys are typed hidden and never written): a Hedera testnet
-account and its ECDSA key (~45 test HBAR from portal.hedera.com), a Sepolia key with ~0.02 ETH that owns or registers the
+account and its ECDSA key (~50 test HBAR from portal.hedera.com), a Sepolia key with ~0.02 ETH that owns or registers the
 ENS parent, and an OpenAI (or Groq) key for the agents. It checks the balances, then runs one loan end to end with
 HashScan and Etherscan links on every step: agents are created with HCS-14 identities and ENS names, the lender agent
 prices the loan from live HBAR market data, the borrower's guardian checks the escrow and every identity against ENS,
