@@ -12,7 +12,7 @@ import { BaseError, ContractFunctionRevertedError, bytesToHex, createPublicClien
 import { packetToBytes } from "viem/ens";
 import { sepolia } from "viem/chains";
 import { decompress } from "fzstd";
-import { esc, tags } from "./common";
+import { REPO, esc, tags } from "./common";
 import { committeeProblems } from "./committee";
 import run from "./data/run.json";
 import { loanOutcome, type Outcome } from "../api/_lib/outcome.mjs";
@@ -503,6 +503,9 @@ async function topicTail(base: string, topic: string, limit: number): Promise<To
     return { at: new Date(Number(String(m.consensus_timestamp).split(".")[0]) * 1000), seq: Number(m.sequence_number), topic, body };
   }).filter((e: TopupEvent) => e.body);
 }
+// loan-26's first top-up (lender #103/#104, borrower's answer #2) came from the model misreading a percentage (README, loan-26 bullet)
+const MISREAD = new Set(["0.0.11754887#103", "0.0.11754887#104", "0.0.11760844#2"]);
+const MISREAD_TAG = `<a href="${REPO}#:~:text=early%20top-up%20request" target="_blank" rel="noopener"><b>known misread: drift was 0.0056%, not 0.56%; trigger rule tightened 11:25 UTC (f0c871d)</b></a> · `;
 async function topups(lender: LiveRow): Promise<string> {
   if (!lender.topic || !lender.network || !MIRROR[lender.network]) return "";
   const base = MIRROR[lender.network], net = lender.network;
@@ -526,7 +529,7 @@ async function topups(lender: LiveRow): Promise<string> {
         : b.type === "topup-expired" ? [`<b>request #${n(b.requestSeq)} expired</b> · ${loan}`, "no transfer reached the escrow in time"]
         : [`<b>lender agent's model: no top-up</b> · ${loan}`, `LTV ${n(b.ltv)} vs agreed ${n(b.termsLtv)} · ${n(b.sigmasToLine)} daily sigmas to the line`];
       return `<div class="live-row"><span class="mono">${msgLink(e)} · <span title="${esc(utc(e.at))}">${ago(now - e.at.getTime())}</span></span><span>${what}</span>` +
-        `<span class="mono">${facts}</span><span class="muted">${esc(String(b.reason ?? b.why ?? "").slice(0, 220))}</span></div>`;
+        `<span class="mono">${facts}</span><span class="muted">${MISREAD.has(`${e.topic}#${e.seq}`) ? MISREAD_TAG : ""}${esc(String(b.reason ?? b.why ?? "").slice(0, 220))}</span></div>`;
     };
     return `<div class="live-head"><span class="label">COLLATERAL TOP-UPS · the lender agent's model asks from live risk, the borrower's agent answers and pays the escrow (operator-run live loan: the operator funds the borrower and sets both agents' policies)</span></div>
       ${all.length ? `<div class="live-rows">${all.map(line).join("")}</div>` : `<p class="muted live-foot">No top-up request on ${esc(lender.name)}'s topic yet: the lender node asks its model only once live risk crosses its threshold on an open loan.</p>`}`;
