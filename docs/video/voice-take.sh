@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Joins the cloned-voice lines (clone.py output, NN.mp3) into one narration take: 0.5 s lead, 1.0 s between lines.
+# Joins the narration lines (NN.mp3) into one narration take: 0.5 s lead, 1.0 s between lines.
 # Each line is trimmed of its own leading/trailing silence first, so build-voice.py splits the take on the real breaks.
 #   zsh docs/video/voice-take.sh VOICE_DIR OUT.m4a
 set -e

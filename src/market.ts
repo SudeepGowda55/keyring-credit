@@ -156,7 +156,7 @@ export function sourcesAgree(cexMedian: number, dex: Pick<DexRead, "price" | "us
 /** An oracle's own live read: CoinGecko's per-venue snapshot, admitted only if the SaucerSwap pool (read independently,
  *  in parallel) agrees with its venue median. Throws OwnDataRefused otherwise; the snapshot's prices stay CoinGecko's. */
 // PAID DATA (x402). With MARKET_X402_URL set (e.g. https://<site>/api/x402/market?pair=HBAR-USD), an oracle BUYS the CoinGecko
-// half of its own read from the team's x402 data desk (web/api/x402/market.ts), paying from its OWN Hedera testnet account:
+// half of its own read from the project's x402 data desk (web/api/x402/market.ts), paying from its OWN Hedera testnet account:
 // TESTNET_OPERATOR_ID / OPERATOR_KEY, which startOracle sets to the oracle's own id and key. The desk caches upstream ~60 s, so
 // four oracles no longer hit the public API's rate limit one by one. The SaucerSwap half is still read by the oracle itself,
 // straight from the mirror node, so its two sources stay independent of each other and of the desk. Any x402 failure (no

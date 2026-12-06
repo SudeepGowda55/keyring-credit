@@ -1,6 +1,6 @@
 """edit-live.py PLAN.json OUT_1080.mp4 OUT_720.mp4: the live video, cut from the live takes (record-live.mjs, record-now.mjs) by a plan.
 
-Each line's voice is measured from its own clone (TAKE_DIR/voice/NN.mp3, Sudeep's cloned voice); each scene plays from its cue for
+Each line's voice is measured from its own line (TAKE_DIR/voice/NN.mp3); each scene plays from its cue for
 LEAD + voice + pause, footage never sped up. Look (Keyring's own, unlike the paper/serif, hard-cut Public Plan cut): short wipes and
 slides between scenes (xfade; the voice timing does not move), the live terminal box blown up full-bleed for the trigger, light
 punch-ins on the key values, and a full-width dark status bar in the site's green over the recorder's chip. No music."""
@@ -24,7 +24,7 @@ n = len(shots)
 work = P["work"]
 D, GAP, TAIL, LEAD = 0.4, 0.1, 1.0, 0.05  # transition; lines run back to back (gap 0.1 s); short tail
 
-# 1. the voice: each clone trimmed of its own leading/trailing silence (as voice-take.sh), then measured
+# 1. the voice: each line trimmed of its own leading/trailing silence (as voice-take.sh), then measured
 os.makedirs(work, exist_ok=True)
 speech = []
 for i in range(n):

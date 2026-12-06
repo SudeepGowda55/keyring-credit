@@ -1,6 +1,6 @@
 """build-voice.py VOICE [--out OUT.mp4] [--force]
 
-Takes the one-take narration (voice-take.sh joins the cloned-voice lines into one m4a), splits it on its silences into
+Takes the one-take narration (voice-take.sh joins the narration lines into one m4a), splits it on its silences into
 the lines of script.json, re-times every scene to the measured lines (edit.py), lays the voice in with no music,
 loudnorms to -16 LUFS and writes docs/1080p/keyring-credit-demo.mp4 (git-ignored) plus the 720p copy under 10 MB,
 docs/keyring-credit-demo.mp4.

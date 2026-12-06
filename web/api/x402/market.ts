@@ -1,6 +1,6 @@
 // GET /api/x402/market?pair=HBAR-USD: a paid HBAR market snapshot behind real x402 (protocol v2, HTTP transport), settled
 // on Hedera testnet in HBAR through a public x402 facilitator (default https://x402.org/facilitator, Hedera "exact" scheme,
-// cryptoTransfer method). Team-run: the payTo account is the project's testnet operator, not any agent's.
+// cryptoTransfer method). Founder-run: the payTo account is the project's testnet operator, not any agent's.
 //   no PAYMENT-SIGNATURE header -> 402 + base64 PAYMENT-REQUIRED header (the same PaymentRequired object as the JSON body)
 //   PAYMENT-SIGNATURE header    -> facilitator /verify (against THIS server's requirements, never the client's echo) ->
 //                                  read the snapshot (cached ~60 s) -> facilitator /settle (the facilitator co-signs as fee
@@ -13,7 +13,7 @@
 // X402_FACILITATOR.
 
 const NETWORK = "hedera:testnet", ASSET = "0.0.0";
-const PAY_TO = process.env.X402_PAY_TO || "0.0.11742468"; // the team's Hedera testnet operator (receives the data fees)
+const PAY_TO = process.env.X402_PAY_TO || "0.0.11742468"; // the founder's Hedera testnet operator (receives the data fees)
 const PRICE_TINYBAR = String(Number(process.env.X402_PRICE_TINYBAR || 100_000)); // 0.001 HBAR per read
 const FACILITATOR = (process.env.X402_FACILITATOR || "https://x402.org/facilitator").replace(/\/$/, "");
 const FALLBACK_FEE_PAYER: Record<string, string> = { "https://x402.org/facilitator": "0.0.9185802", "https://api.testnet.blocky402.com": "0.0.7162784" };
@@ -134,6 +134,6 @@ export async function GET(req: Request): Promise<Response> {
     return reply(pr, 402, { ...ph, "payment-required": b64(pr) }); }
   return reply({ pair, ...data, payment: { ...settled, payer: v.payer ?? settled.payer, amountTinybar: Number(reqs.amount), payTo: reqs.payTo,
     facilitator: FACILITATOR, hashscan: `https://hashscan.io/testnet/transaction/${settled.transaction}` },
-    label: "team-run data desk on Hedera testnet; prices are live public market data" }, 200, ph);
+    label: "founder-run data desk on Hedera testnet; prices are live public market data" }, 200, ph);
 }
 export function OPTIONS(): Response { return new Response(null, { status: 204, headers: HEADERS }); }
