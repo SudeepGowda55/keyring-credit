@@ -95,7 +95,9 @@ export async function POST(req: Request): Promise<Response> {
   let body: Record<string, unknown>;
   if (p.decision === "decline") body = { decision: "decline", reasoning: p.reasoning };
   else {
-    const principal = principalFor(usdcMicro, tinybar, m.spot, p.terms.ltv);
+    let principal = principalFor(usdcMicro, tinybar, m.spot, p.terms.ltv);
+    // the model rounds LTV (0.202 for a 0.2019 need): within that rounding of the required LTV, lend the required minimum
+    if (principal < minUsdc && p.terms.ltv >= minUsdc / valueMicro - 0.005) principal = minUsdc;
     // the borrower walks away from terms outside its hard requirements (as scripts/live-loan.ts does)
     const misses = [...(p.terms.termDays !== termDays ? [`term ${p.terms.termDays} d, not the ${termDays} d required`] : []),
       ...(principal < minUsdc ? [`principal ${principal / 1e6} USDC is under the ${minUsdc / 1e6} required`] : [])];
