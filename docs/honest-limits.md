@@ -17,24 +17,27 @@ is in the repo and covered by `npm test`, but has not yet run on Hedera testnet.
   built with. Not built: a timelock on committee or key changes, a lender/committee overlap check, borrower-side key
   pinning, a multisig parent owner.
 - **Default liquidation has run once on testnet, on a demo clock.** A loan past maturity whose lenders the ledger shows
-  unpaid is liquidated before its safety exit: the lender node opens a live round, each oracle checks maturity and
-  non-payment itself and votes liquidate by rule (no model call), and the seizure is priced at the highest signer's own
-  live price. In the testnet run of 5 Dec 22:56 UTC loan 4 (`loan-18.keyring-credit.eth`) matured 240 s after its open,
-  unpaid; the lender node opened the round itself ([log line 320](../evidence/e2e-testnet.txt#L320)), oracle-a, -b and -d voted liquidate by rule,
-  and the seizure (5.20 HBAR at $0.051971) ran before the exit ([log line 361](../evidence/e2e-testnet.txt#L361)). That is one loan, once.
-- **Repayment: in the recorded run any repayment blocked a liquidation; fixed in code, not yet run on testnet.** The
-  recorded run's rule counted every USDC payment from the borrower to the loan's lenders since the open (per borrower, not
-  per loan), and any amount above zero made the oracles refuse to liquidate, at maturity and on a price breach; a borrower
-  could block the default with a tiny payment and the exit then returned all the collateral. Now (**unit-tested; runs in
-  the next testnet run**): a payment counts for a loan only if its memo is exactly `keyring-credit repay <escrow>` or it
-  moves HBAR out of that escrow (the atomic repay); an untagged payment, or one tagged to another loan, counts for nothing
-  (a borrower who repays in full without the memo is still in default at maturity, and the liquidation pays the lenders a
-  second time out of its collateral). Credit per lender is capped at its owed leg. Only a full repayment blocks a liquidation; a partial or dust repayment
-  shrinks it: the oracles measure LTV on what is still owed, vote liquidate by rule at maturity, and the lender node pays
-  each lender only its unpaid rest. Two remaining gaps: the oracles accept any leg from their own reading of a lender's
-  unpaid rest up to its full owed leg (so a payment landing between the lender's and an oracle's ledger reads does not
-  fail the liquidation), which means if the lender agent schedules the full owed legs, the lenders are paid the repaid part
-  twice, out of the borrower's collateral, and the committee signs it; and if an oracle cannot read the ledger at maturity it
+  not fully repaid is liquidated before its safety exit: the lender node opens a live round, each oracle checks maturity
+  and what was repaid itself and votes liquidate by rule (no model call), and the seizure is priced at the highest
+  signer's own live price. In the testnet run of 6 Dec 01:47 UTC loan 4 (`loan-23.keyring-credit.eth`) matured 240 s
+  after its open with only a 0.01 USDC dust repayment; the lender node opened the round itself
+  ([log line 426](../evidence/e2e-testnet.txt#L426)), oracle-a, -b and -d voted liquidate by rule, and the seizure (1.91 HBAR at $0.050523) ran
+  before the exit and paid the lenders only the unpaid 0.093498 USDC ([log lines 461-471](../evidence/e2e-testnet.txt#L461)). That is one loan,
+  once.
+- **Repayment is counted per loan; two gaps remain.** Before the 6 Dec code the rule counted every USDC payment from the
+  borrower to the loan's lenders since the open (per borrower, not per loan), and any amount above zero made the oracles
+  refuse to liquidate; a borrower could block the default with a tiny payment and the exit then returned all the
+  collateral. Now a payment counts for a loan only if its memo is exactly `keyring-credit repay <escrow>` or it moves HBAR
+  out of that escrow (the atomic repay); one tagged to another loan counts for nothing there (run: loan 4 ignored 0.02
+  USDC tagged to the closed loan 2, [log line 410](../evidence/e2e-testnet.txt#L410)), and so does an untagged payment (**unit-tested; runs in the
+  next testnet run**; a borrower who repays in full without the memo is still in default at maturity, and the liquidation
+  pays the lenders a second time out of its collateral). Credit per lender is capped at its owed leg. Only a full
+  repayment blocks a liquidation; a partial or dust repayment shrinks it: the oracles measure LTV on what is still owed,
+  vote liquidate by rule at maturity, and the lender node pays each lender only its unpaid rest (run on loan 4,
+  [log line 470](../evidence/e2e-testnet.txt#L470)). Two remaining gaps: the oracles accept any leg from their own reading of a lender's unpaid
+  rest up to its full owed leg (so a payment landing between the lender's and an oracle's ledger reads does not fail the
+  liquidation), which means if the lender agent schedules the full owed legs, the lenders are paid the repaid part twice,
+  out of the borrower's collateral, and the committee signs it; and if an oracle cannot read the ledger at maturity it
   holds (fail closed), so while the agents are down or the mirror node is unreadable the exit returns the collateral and
   the lenders are not repaid. A price-breach liquidation is still signed with an unreadable ledger, for the full owed legs.
 - **A matured loan with no trusted price is not liquidated.** The maturity vote still needs a price to size the seizure;
@@ -56,47 +59,49 @@ is in the repo and covered by `npm test`, but has not yet run on Hedera testnet.
 - **One operator sets the demo up.** The e2e script creates and funds every agent account and generates its key, then starts
   each oracle as a separate OS process that holds only its own key and signs only from there. The lender agent and the
   keeper also run as one long-running process (`src/agents/lender-node.ts`, started by `scripts/watch.ts` or by the e2e for
-  loan 4). In the recorded run it took loan 4 from maturity to liquidation by itself (process 33993, lender topic
-  messages #22 to #34, its decisions on the loan #23 to #31 ([log line 355](../evidence/e2e-testnet.txt#L355)), [log line 356](../evidence/e2e-testnet.txt#L356)); loans 1 to 3 were steps of the run script, and the node's triggers on
-  watch votes and on nearing the line are unit-tested (they run in the next testnet run). A multi-hour unattended run has
-  not been done: the e2e sweep closes every
-  loan and drains the agents at the end, so there is nothing left for a later watch run to act on. All processes run on
-  one machine; in production each oracle would be a different operator.
+  loan 4). In the recorded run it took loan 4 from maturity to liquidation by itself (process 1153, its decisions #31 to
+  #43 on the lender topic per the mirror node, on the loan #32 to #41; [log lines 460-461](../evidence/e2e-testnet.txt#L460)); loans 1, 2, 3 and the fault loan were
+  steps of the run script, and the node's triggers on watch votes and on nearing the line are unit-tested (they run in the
+  next testnet run). A multi-hour unattended run has not been done: the e2e sweep closes every loan and drains the agents
+  at the end, so there is nothing left for a later watch run to act on. All processes run on one machine; in production
+  each oracle would be a different operator.
 - **The lender agent's key is the hot key.** Lenders' allowances name its account as spender, so a leaked lender-agent key
   could draw every lender's remaining allowance (bounded by each allowance, and each lender can revoke at any time). It
   cannot touch collateral alone, which needs a second key.
 - **Watch votes trigger rounds, they never authorise a signature.** The lender node opens a live round when the loan's
   threshold of oracles post liquidate watch votes (unit-tested; runs in the next testnet run); only votes cast in that
-  round can lead to a signature. In the recorded run two liquidate watch votes on loan 4 (oracle-c, no longer a member, and
-  oracle-d) came after the node had already decided to open its round on the maturity trigger (#26), so they triggered nothing.
+  round can lead to a signature. In the recorded run the one liquidate watch vote on loan 4 (oracle-a,
+  [log line 434](../evidence/e2e-testnet.txt#L434)) came after the node had already decided to open its round on the maturity trigger (#35), so it
+  triggered nothing.
 - **Origination pricing has no committee.** The lender agent prices each loan from one CoinGecko series (30 daily closes);
   the committee does not vote on that price. Bounds clamp the terms, but a wrong price at origination is not caught.
 - **Injected shocks run in demo mode.** An oracle process accepts an injected scenario only when started with
   `DEMO_SCENARIOS=1` (set by the run script for the full story), and labels its vote as such; without it, it refuses every
   injected snapshot. In the recorded testnet run the oracles accepted the injected crash in demo mode, so its median
-  ($0.032446, against a live price near $0.0513) sized loan 1's 14.42 HBAR seizure; the same prices labelled live (the
-  doctored round) were refused by all three.
+  ($0.025359, against a live median of $0.051067 a few minutes earlier) sized loan 1's 8.45 HBAR seizure; the same prices
+  labelled live (the doctored round) were refused by all three (two against their own read, one because its own read
+  failed).
 - **"Its own market data" is two public sources, not a private feed.** Each oracle's own read is CoinGecko's venue tickers,
   used only if the SaucerSwap V1 HBAR/USDC pool, read on chain through the public Hedera **mainnet** mirror node (as a
-  price reference only; no transaction), agrees within 3%. In the recorded run every own read had the pool agree
-  ($0.050795 to $0.051631, e.g. [log line 121](../evidence/e2e-testnet.txt#L121)); the refusals for disagreeing or unreadable own sources
-  (`own-sources-disagree`, `own-data-unavailable`) are unit-tested and run in the next testnet run. CoinGecko is the same
-  provider the lender agent uses, and in one live round of the recorded run two oracles cast no vote in time after CoinGecko
-  HTTP 429 errors: the error escaped the vote and nothing was published. Now (**unit-tested; runs in the next testnet
-  run**) an oracle that cannot read its own data publishes a hold refused `own-data-unavailable`, each process reads the
-  30-day history once an hour and serves its last copy on a 429, and the run fails a live round that has neither the
-  threshold of votes nor an own-data refusal from every non-voter. A free API can still rate-limit a whole round.
-  Live liquidations accept a seizure up to about 3.1% smaller than the oracle's own plan (never larger).
+  price reference only; no transaction), agrees within 3%. In the recorded run every honest own read had the pool agree
+  (e.g. $0.051106 against CoinGecko's $0.051226, [log line 132](../evidence/e2e-testnet.txt#L132)); with oracle-a's pool read skewed through a
+  local stand-in it refused `own-sources-disagree` ([log line 371](../evidence/e2e-testnet.txt#L371)). CoinGecko is the same provider the lender
+  agent uses, and in the doctored round oracle-c's read got HTTP 429: it published a hold refused `own-data-unavailable`
+  ([log line 143](../evidence/e2e-testnet.txt#L143)) instead of staying silent, as the 5 Dec 22:56 UTC run's oracles did. Each process reads the
+  30-day history once an hour and serves its last copy on a 429 (**unit-tested; runs in the next testnet run**), and the
+  run fails a live round that has neither the threshold of votes nor an own-data refusal from every non-voter. A free API
+  can still rate-limit a whole round. Live liquidations accept a seizure up to about 3.1% smaller than the oracle's own
+  plan (never larger).
 - **Demo clock:** on local and testnet the exit fires minutes after opening (`DEMO_EXIT_SECONDS`, default 150 s local,
   300 s testnet) instead of at maturity + 1 day, and loan 4's maturity is 240 s after the open (it still owes the full
   term's interest). Oracles accept a maturity shorter than the loan's term only in demo mode (`DEMO_SCENARIOS=1`); outside
   it they refuse the loan (`earlyMaturityProblem`, `src/checks.ts`), because the lender agent sets `loan.maturity` after the
   borrower's guardian has signed and a short one would let it alone call a healthy loan a default. A default vote on such a
   loan says so in its `data` field: in the recorded run each of loan 4's default votes reads "maturity shorter than the
-  term (demo clock, accepted in demo mode)" (`evidence/hcs-testnet.jsonl`; [oracle-a's vote](https://hashscan.io/testnet/transaction/0.0.11753070@1796512761.374531443)).
+  term (demo clock, accepted in demo mode)" (`evidence/hcs-testnet.jsonl`; [oracle-a's vote](https://hashscan.io/testnet/transaction/0.0.11754875@1796523171.815305229)).
 - **Terms are bound to the open by its memo.** The open transaction's memo carries `ltv/liqLtv/apr/termDays` (`openMemo`,
-  `src/checks.ts`; in the recorded run loan 4's open reads `keyring-credit open terms 0.4/0.55/24/14`,
-  [tx](https://hashscan.io/testnet/transaction/0.0.11753068@1796512415.106643634))
+  `src/checks.ts`; in the recorded run loan 4's open reads `keyring-credit open terms 0.2/0.35/32/7`,
+  [tx](https://hashscan.io/testnet/transaction/0.0.11754874@1796522907.731903589))
   and the borrower co-signs that transaction, so the
   lender agent cannot publish a lower liquidation LTV in its open message afterwards. The borrower's guardian does not
   itself compare the memo with the terms it was offered; in the demo the run script signs for the borrower.
@@ -109,15 +114,17 @@ is in the repo and covered by `npm test`, but has not yet run on Hedera testnet.
   after a run so their ENS records stay valid.
 - **ENS access control is per resolver and per record key, not per name.** Each `loan-N` name gets its own resolver; the lender agent gets
   the text role there, writes once, and the role is revoked (a Sepolia fork check shows a rewrite then reverts; the
-  recorded run asserts it for `loan-16` to `loan-19`, [log line 113](../evidence/e2e-testnet.txt#L113)). The loan names of the 5 Dec 19:05
+  recorded run asserts it for `loan-20` to `loan-24`, [log line 124](../evidence/e2e-testnet.txt#L124)). The loan names of the 5 Dec 19:05
   UTC run (`loan-13` to `loan-15`) predate this and share one resolver, which that run's lender agent could still rewrite. The oracles
   do not depend on that: they believe a loan record only where it matches the lender agent's first HCS "open" message and
-  the open transaction on the ledger. In the recorded run all agent names shared one resolver only the owner writes. Now
-  each agent name gets its own resolver, and the agent's own key holds the text role for `status` and `last-vote` only
-  (a setter role covers that key on every name the resolver serves, so the name scope comes from the resolver being the
-  agent's own). Fork-tested on Sepolia; **unit-tested; runs in the next testnet run** on real Sepolia.
+  the open transaction on the ledger (the fault loan's doctored one write was refused, [log line 356](../evidence/e2e-testnet.txt#L356)). Each
+  agent name gets its own resolver, and the agent's own key holds the text role for `status` and `last-vote` only (a
+  setter role covers that key on every name the resolver serves, so the name scope comes from the resolver being the
+  agent's own). Fork-tested on Sepolia, and asserted on real Sepolia in the recorded run ([log line 69](../evidence/e2e-testnet.txt#L69), the
+  oracles' own `last-vote` writes [log line 542](../evidence/e2e-testnet.txt#L542)). The 5 Dec 22:56 UTC run's agent names shared one resolver
+  only the owner writes.
 - **ENSIP-28 consent needs an EVM alias for ecrecover.** The agent accounts of the recorded run carry their ECDSA key's
-  EVM alias, and all 5 proofs pass ENSIP-28 ecrecover as written ([log line 68](../evidence/e2e-testnet.txt#L68)). For an account without an alias
+  EVM alias, and all 5 proofs pass ENSIP-28 ecrecover as written ([log line 74](../evidence/e2e-testnet.txt#L74)). For an account without an alias
   (the agent names of the 5 Dec 19:05 UTC run) the code falls back to recovering the signer's key and requiring it to
   equal the account's key on Hedera, which is not ENSIP-28's own check. Proofs last 90 days.
 - **One owner key** writes the agents' records; nothing stops the owner from publishing a bad directory, but then the
@@ -130,12 +137,10 @@ is in the repo and covered by `npm test`, but has not yet run on Hedera testnet.
   act, and holds no key. The agents act only on HCS.
 - **The lender agent's HCS "stop".** An oracle honours a `stop` message on the lender agent's topic only in demo mode
   (`DEMO_SCENARIOS=1`, which the full story sets); otherwise it logs it as ignored, so the lender agent's hot key cannot
-  silence the committee outside a demo. Oracles are stopped by their operator (SIGTERM). The recorded run predates this.
-- **A pruned oracle kept running in the recorded run** and posted a watch vote on a loan its key was not in (oracle-c on
-  loan 4). Now an oracle's timer stops it once it is retired, or removed with no open escrow holding its key, and it posts
-  watch votes only on loans keyed to it (**unit-tested; runs in the next testnet run**).
-- **The run operator co-signed the recorded run's script-created schedules** (the safety exits and loan 1's liquidation):
-  the Hedera SDK signs with its client's operator key, which also lands on the scheduled transaction. The operator is no
-  escrow key, so the signature moves nothing (schedule 0.0.11753375, created by the lender node in its own process, has
-  none). The next run creates schedules through a client with no operator (`bareClient`); typechecked, runs in the next
-  testnet run.
+  silence the committee outside a demo (**unit-tested; runs in the next testnet run**). Oracles are stopped by their
+  operator (SIGTERM), as in the recorded run.
+- **A pruned oracle stops itself; only one case has run.** In the 5 Dec 22:56 UTC run a pruned oracle kept running and
+  posted a watch vote on a loan its key was not in. Now an oracle's timer stops it once it is retired, or removed with no
+  open escrow holding its key: in the recorded run oracle-c, removed from `committee.members`, stopped itself with exit
+  code 0 ([log line 481](../evidence/e2e-testnet.txt#L481)). The `committee.retired` case, and watch votes only on loans keyed to it, are
+  **unit-tested; runs in the next testnet run**.
