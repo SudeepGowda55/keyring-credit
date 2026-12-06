@@ -134,6 +134,22 @@ curl -s https://keyring-credit.vercel.app/api/a2a/lender -H 'content-type: appli
 
 or use the "call this agent" box on [run.html](https://keyring-credit.vercel.app/run.html#call-agent).
 
+## Ask the pricing agent for a quote
+
+Anyone can get a decision from the lender's pricing agent, on live CoinGecko HBAR data:
+
+```sh
+curl -s https://keyring-credit.vercel.app/api/quote -H 'content-type: application/json' -d '{"usdc":5,"collateralHbar":200,"termDays":14,"minLtv":0.3}'
+```
+
+It runs the live agent's prompt, request shape and code bounds (`web/api/_lib/pricing.mjs` mirrors `src/agents/lender.ts` and
+`src/math.ts`) on Groq `openai/gpt-oss-120b` (`openai/gpt-oss-20b` on a rate limit) and returns bounded LTV, liquidation LTV,
+APR and term with the model's reasoning, or its decline, plus what the fixed rules would say. `termDays` and `minLtv` (without
+it, the full `usdc`) are hard requirements, as in the live loans. The same quote is the lender's A2A skill `quote` (a data part
+`{"skill":"quote","usdc":5,"collateralHbar":200,"termDays":14}`) and its MCP tool `quote_loan`, and the form on
+[run.html](https://keyring-credit.vercel.app/run.html). It is a quote only: it never opens a loan, holds no Hedera key and posts
+nothing to HCS. Limits: 5 quotes a minute per IP and a daily cap (503 "quota reached, try later"), identical asks cached 5 minutes.
+
 ## How a decision is made
 
 ```mermaid
