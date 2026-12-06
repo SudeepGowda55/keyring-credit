@@ -157,7 +157,7 @@ test("item 9 support: long-zero addresses map back to 0.0.N; ENSIP-31 entries ar
   assert.throws(() => pickPayment(entries.slice(0, 1), 296), /no asset on chain 296/);
 });
 
-test("agent self records: last-vote round-trips, status says what happened, only round votes produce a write", () => {
+test("agent self records: last-vote round-trips, status says what happened, only round and watch votes produce a write", () => {
   const v = { round: "loan-1-crash-4", loan: "loan-16.keyring-credit.eth", vote: "liquidate", at: "2026-12-06T00:00:00.000Z", topic: "0.0.9" };
   assert.deepEqual(parseLastVote(lastVoteRecord(v)), v);
   assert.equal(parseLastVote("{not json"), null);
@@ -168,7 +168,9 @@ test("agent self records: last-vote round-trips, status says what happened, only
   const r = selfRecordsFor({ type: "vote", round: v.round, loan: v.loan, vote: "hold", refused: "own-data-unavailable", price: 0.05 }, { topic: "0.0.9", at })!;
   assert.deepEqual(parseLastVote(r.lastVote), { round: v.round, loan: v.loan, vote: "hold", at: v.at, refused: "own-data-unavailable", topic: "0.0.9" });
   assert.match(r.status, /^refused \(own-data-unavailable\)/);
-  for (const m of [{ type: "watch", round: "watch-1", loan: v.loan, vote: "hold" }, { type: "signed", what: "liquidation" }, { type: "vote", round: "r" }])
+  const w = selfRecordsFor({ type: "watch", round: "watch-1", loan: v.loan, vote: "hold" }, { at })!;
+  assert.equal(w.status, `watch hold on loan-16 at ${v.at}`); // a watch is marked, never read as a committee vote
+  for (const m of [{ type: "signed", what: "liquidation" }, { type: "vote", round: "r" }])
     assert.equal(selfRecordsFor(m), null);
   assert.deepEqual(Object.values(SELF_KEYS), ["status", "last-vote"]);
 });
