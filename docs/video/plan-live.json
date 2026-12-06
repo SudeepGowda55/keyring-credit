@@ -1,117 +1,110 @@
 {
- "work": "~/projects/.cache/keyring-credit-video/work-final2",
+ "work": "~/projects/.cache/keyring-credit-video/work-split",
  "shots": [
   {
-   "take": "~/projects/.cache/keyring-credit-video/take-now",
+   "take": "~/projects/.cache/keyring-credit-video/take-split",
    "i": 0,
    "tag": "SITE",
-   "bar": "keyring-credit.vercel.app   \u00b7   recorded 14:14 UTC, 6 Dec 2026   \u00b7   read-only",
-   "voice": "~/projects/.cache/keyring-credit-video/take-now/voice12/00.mp3"
+   "bar": "keyring-credit.vercel.app   \u00b7   read-only   \u00b7   corner: the agents, running now",
+   "layout": "pip"
   },
   {
-   "take": "~/projects/.cache/keyring-credit-video/take-now",
+   "take": "~/projects/.cache/keyring-credit-video/take-split",
    "i": 1,
    "tag": "SITE",
-   "bar": "keyring-credit.vercel.app   \u00b7   recorded 14:14 UTC, 6 Dec 2026   \u00b7   read-only",
-   "voice": "~/projects/.cache/keyring-credit-video/take-now/voice12/01.mp3"
+   "bar": "keyring-credit.vercel.app   \u00b7   read-only   \u00b7   corner: the agents, running now",
+   "layout": "pip"
   },
   {
-   "take": "~/projects/.cache/keyring-credit-video/take-now",
+   "take": "~/projects/.cache/keyring-credit-video/take-split",
    "i": 2,
    "tag": "SITE",
-   "bar": "keyring-credit.vercel.app   \u00b7   recorded 14:14 UTC, 6 Dec 2026   \u00b7   read-only",
-   "voice": "~/projects/.cache/keyring-credit-video/take-now/voice12/02.mp3"
+   "bar": "keyring-credit.vercel.app   \u00b7   read-only   \u00b7   corner: the agents, running now",
+   "layout": "pip"
   },
   {
-   "take": "~/projects/.cache/keyring-credit-video/take-now",
+   "take": "~/projects/.cache/keyring-credit-video/take-split",
    "i": 3,
    "tag": "LIVE",
-   "bar": "Hedera testnet   \u00b7   live decline, HCS #180, 14:15 UTC, 6 Dec 2026   \u00b7   waits cut, nothing sped up",
-   "voice": "~/projects/.cache/keyring-credit-video/take-now/voice12/03.mp3"
+   "bar": "Hedera testnet   \u00b7   a new loan request, declined",
+   "layout": "split"
   },
   {
-   "take": "~/projects/.cache/keyring-credit-video/take-now",
+   "take": "~/projects/.cache/keyring-credit-video/take-split",
    "i": 4,
    "tag": "LIVE",
-   "bar": "Hedera testnet   \u00b7   live decline, HCS #180, 14:15 UTC, 6 Dec 2026   \u00b7   waits cut, nothing sped up",
-   "voice": "~/projects/.cache/keyring-credit-video/take-now/voice12/04.mp3"
+   "bar": "Hedera testnet   \u00b7   a new loan request, declined",
+   "layout": "split"
   },
   {
-   "take": "~/projects/.cache/keyring-credit-video/take-now",
+   "take": "~/projects/.cache/keyring-credit-video/take-split",
    "i": 5,
    "tag": "LIVE",
-   "bar": "POST /api/quote, asked 14:16 UTC, 6 Dec 2026   \u00b7   a quote only, nothing opened",
-   "voice": "~/projects/.cache/keyring-credit-video/take-now/voice12/05.mp3"
+   "bar": "POST /api/quote   \u00b7   a quote only, nothing opened",
+   "layout": "pip"
   },
   {
-   "take": "~/projects/.cache/keyring-credit-video/take-live",
-   "i": 3,
-   "tag": "LIVE",
-   "bar": "Hedera testnet   \u00b7   ENS on Sepolia   \u00b7   loan-28 opened on camera, 13:29 UTC, 6 Dec 2026   \u00b7   waits cut, nothing sped up",
-   "voice": "~/projects/.cache/keyring-credit-video/take-live/voice12/00.mp3"
-  },
-  {
-   "take": "~/projects/.cache/keyring-credit-video/take-live",
-   "i": 4,
-   "tag": "LIVE",
-   "bar": "Hedera testnet   \u00b7   ENS on Sepolia   \u00b7   loan-28 opened on camera, 13:29 UTC, 6 Dec 2026   \u00b7   waits cut, nothing sped up",
-   "voice": "~/projects/.cache/keyring-credit-video/take-live/voice12/01.mp3"
-  },
-  {
-   "take": "~/projects/.cache/keyring-credit-video/take-live",
+   "take": "~/projects/.cache/keyring-credit-video/take-split",
    "i": 6,
    "tag": "LIVE",
-   "bar": "Hedera testnet   \u00b7   ENS on Sepolia   \u00b7   loan-28 opened on camera, 13:29 UTC, 6 Dec 2026   \u00b7   waits cut, nothing sped up",
-   "voice": "~/projects/.cache/keyring-credit-video/take-live/voice12/02.mp3"
+   "bar": "Hedera testnet   \u00b7   ENS on Sepolia   \u00b7   loan-29",
+   "layout": "split"
   },
   {
-   "take": "~/projects/.cache/keyring-credit-video/take-live",
+   "take": "~/projects/.cache/keyring-credit-video/take-split",
    "i": 7,
    "tag": "LIVE",
-   "bar": "Hedera testnet   \u00b7   ENS on Sepolia   \u00b7   loan-28 opened on camera, 13:29 UTC, 6 Dec 2026   \u00b7   waits cut, nothing sped up",
-   "voice": "~/projects/.cache/keyring-credit-video/take-live/voice12/03.mp3"
+   "bar": "Hedera testnet   \u00b7   ENS on Sepolia   \u00b7   loan-29",
+   "layout": "split"
   },
   {
-   "take": "~/projects/.cache/keyring-credit-video/take-live",
+   "take": "~/projects/.cache/keyring-credit-video/take-split",
    "i": 8,
    "tag": "LIVE",
-   "bar": "Hedera testnet   \u00b7   ENS on Sepolia   \u00b7   loan-28 opened on camera, 13:29 UTC, 6 Dec 2026   \u00b7   waits cut, nothing sped up",
-   "voice": "~/projects/.cache/keyring-credit-video/take-live/voice12/04.mp3"
+   "bar": "Hedera testnet   \u00b7   ENS on Sepolia   \u00b7   loan-29",
+   "layout": "split"
   },
   {
-   "take": "~/projects/.cache/keyring-credit-video/take-live",
+   "take": "~/projects/.cache/keyring-credit-video/take-split",
    "i": 9,
    "tag": "LIVE",
-   "bar": "Hedera testnet   \u00b7   ENS on Sepolia   \u00b7   loan-28 opened on camera, 13:29 UTC, 6 Dec 2026   \u00b7   waits cut, nothing sped up",
-   "voice": "~/projects/.cache/keyring-credit-video/take-live/voice12/05.mp3"
+   "bar": "Hedera testnet   \u00b7   ENS on Sepolia   \u00b7   loan-29",
+   "layout": "split"
   },
   {
-   "take": "~/projects/.cache/keyring-credit-video/take-live",
+   "take": "~/projects/.cache/keyring-credit-video/take-split",
    "i": 10,
    "tag": "LIVE",
-   "bar": "Hedera testnet   \u00b7   ENS on Sepolia   \u00b7   loan-28 opened on camera, 13:29 UTC, 6 Dec 2026   \u00b7   waits cut, nothing sped up",
-   "voice": "~/projects/.cache/keyring-credit-video/take-live/voice12/06.mp3"
+   "bar": "Hedera testnet   \u00b7   ENS on Sepolia   \u00b7   loan-29",
+   "layout": "split"
   },
   {
-   "take": "~/projects/.cache/keyring-credit-video/take-now",
-   "i": 6,
+   "take": "~/projects/.cache/keyring-credit-video/take-split",
+   "i": 11,
    "tag": "LIVE",
-   "bar": "read in the browser from ENS on Sepolia and the Hedera mirror node, 14:17 UTC, 6 Dec 2026",
-   "voice": "~/projects/.cache/keyring-credit-video/take-now/voice12/06.mp3"
+   "bar": "Hedera testnet   \u00b7   ENS on Sepolia   \u00b7   loan-29",
+   "layout": "split"
   },
   {
-   "take": "~/projects/.cache/keyring-credit-video/take-now",
-   "i": 7,
+   "take": "~/projects/.cache/keyring-credit-video/take-split",
+   "i": 12,
    "tag": "LIVE",
-   "bar": "read in the browser from ENS on Sepolia and the Hedera mirror node, 14:17 UTC, 6 Dec 2026",
-   "voice": "~/projects/.cache/keyring-credit-video/take-now/voice12/07.mp3"
+   "bar": "keyring-credit.vercel.app   \u00b7   read from ENS on Sepolia and the Hedera mirror node",
+   "layout": "pip"
   },
   {
-   "take": "~/projects/.cache/keyring-credit-video/take-now",
-   "i": 8,
+   "take": "~/projects/.cache/keyring-credit-video/take-split",
+   "i": 13,
    "tag": "LIVE",
-   "bar": "read in the browser from ENS on Sepolia and the Hedera mirror node, 14:17 UTC, 6 Dec 2026",
-   "voice": "~/projects/.cache/keyring-credit-video/take-now/voice12/08.mp3"
+   "bar": "keyring-credit.vercel.app   \u00b7   read from ENS on Sepolia and the Hedera mirror node",
+   "look": ",crop=1100:619:360:270,scale=1920:1080:flags=lanczos,setsar=1"
+  },
+  {
+   "take": "~/projects/.cache/keyring-credit-video/take-split",
+   "i": 14,
+   "tag": "LIVE",
+   "bar": "keyring-credit.vercel.app   \u00b7   read from ENS on Sepolia and the Hedera mirror node",
+   "look": ",crop=1100:619:360:270,scale=1920:1080:flags=lanczos,setsar=1,drawtext=fontfile=/System/Library/Fonts/Menlo.ttc:text='keyring-credit.vercel.app':fontsize=40:fontcolor=white:box=1:boxcolor=0x080a10@0.92:boxborderw=24:x=w-tw-76:y=96"
   }
  ]
 }

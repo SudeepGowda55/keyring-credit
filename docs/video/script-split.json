@@ -1,0 +1,77 @@
+[
+ {
+  "label": "Intro: the problem",
+  "text": "Intro: the problem",
+  "say": "A.I. agents can move money now, faster than any human can check them. But no lender can let a model hold the keys. One bad answer, one prompt injection, or one broken price feed, and the collateral is gone. And when it happens, nobody can even see who the agent was, or who stands behind it. In the corner, our agents are running right now: a lender and three oracles, posting to Hedera as we speak."
+ },
+ {
+  "label": "Intro: the idea",
+  "text": "Intro: the idea",
+  "say": "Keyring Credit is lending on Hedera with no lending contract and no pool. Lenders never deposit; they grant a native token allowance. The model only proposes terms, and code bounds every one of them. Every decision the agents make is written to H C S, in public, for anyone to check. And the oracles that watch each loan run as separate processes, each with its own key. Each loan stands alone: its own account, its own keys, its own exit. One bad loan can never drain a pool, because there is no pool."
+ },
+ {
+  "label": "Intro: how it fits",
+  "text": "Intro: how it fits",
+  "say": "Here's how it fits together. Each loan's collateral sits in its own Hedera account, keyed two of three: the borrower, the lender agent, and an oracle committee, where two of three oracles must sign. Any two of those keys can move it; no single agent can. Before any money moves, a safety exit is signed: a scheduled transfer that returns the collateral to the borrower after maturity, and runs only then. And ENS is the only directory of who these agents are: the escrow key is built from ENS records, so a wrong record means no loan. On this page, you can pick any two keys, and see that they open the escrow."
+ },
+ {
+  "label": "Live: a request",
+  "text": "Live: a request",
+  "say": "Now, live. On the left, the agents' terminal. On the right, the lender's H C S topic, refreshing. A fresh borrower agent asks for sixty percent loan to value, for eight days, and won't take less."
+ },
+ {
+  "label": "The lender says no",
+  "text": "The lender says no",
+  "say": "The new message lands on top: a decline. The lender agent, on G P T five point four, read live CoinGecko data: volatility over a hundred percent a year, and at sixty percent, code forces a liquidation line of at least seventy, only fourteen percent of price drop away. Too thin. It's on H C S, message one hundred ninety seven, Nothing was locked, no escrow was made, and the borrower keeps its h-bar."
+ },
+ {
+  "label": "Ask for a quote",
+  "text": "Ask for a quote",
+  "say": "Anyone can ask for a quote on our site, with the same prompt and code bounds, here on G P T O S S. Five U S D C on two hundred h-bar, for seven days: loan to value just under half, liquidation at sixty five percent, twelve percent a year. A quote only: nothing opens."
+ },
+ {
+  "label": "Live: a new loan",
+  "text": "Live: a new loan",
+  "say": "Now a loan. A new borrower offers five h-bar, and needs at least forty percent loan to value, for four days. The first answer is no. Asked again, the lender agent posts terms."
+ },
+ {
+  "label": "The model prices it",
+  "text": "The model prices it",
+  "say": "G P T five point four: loan to value zero point four, liquidation at zero point five six, twenty two percent a year. Its reasoning is right there."
+ },
+ {
+  "label": "Escrow",
+  "text": "Escrow",
+  "say": "A brand new escrow account appears, keyed two of three, with the committee read from ENS. No single agent can move it."
+ },
+ {
+  "label": "Safety exit",
+  "text": "Safety exit",
+  "say": "Then the safety exit: a scheduled transfer back to the borrower after maturity. The lender agent and three oracles signed it from their own running processes, before any money moved. If nobody acts, the borrower still gets the collateral back."
+ },
+ {
+  "label": "Atomic open",
+  "text": "Atomic open",
+  "say": "Now one atomic transaction: five h-bar into the escrow, and test U S D C to the borrower, from the lender's allowance."
+ },
+ {
+  "label": "ENS record",
+  "text": "ENS record",
+  "say": "And the loan gets its ENS name, loan twenty nine dot keyring credit dot eth, with its terms in text records: loan to value, liquidation line, escrow, maturity."
+ },
+ {
+  "label": "Live now",
+  "text": "Live now",
+  "say": "On our site, the live panel reads each agent's newest H C S message, in your browser: the lender's open, and the oracles signing and voting. No server in between."
+ },
+ {
+  "label": "ENS directory",
+  "text": "ENS directory",
+  "say": "And the ENS directory, read from Sepolia in your browser, already lists loan twenty nine, its escrow holding five h-bar."
+ },
+ {
+  "label": "Close",
+  "text": "Close",
+  "say": "Keyring Credit: A.I. agents that lend, and know when to say no. Try it at keyring credit dot vercel dot app."
+ }
+]

@@ -17,7 +17,7 @@ shots = P["shots"]
 T = {}
 for t in {s["take"] for s in shots}:
     T[t] = {"cues": [c for c, _ in json.load(open(f"{t}/cues.json"))], "pauses": [tuple(p) for p in json.load(open(f"{t}/pauses.json"))],
-            "lines": json.load(open(f"{t}/script.json")), "master": f"{t}/master.mp4"}
+            "lines": json.load(open(f"{t}/script.json")), "master": f"{t}/master.mp4", "term": f"{t}/term.mp4"}
     T[t]["end"] = duration(T[t]["master"])
     assert len(T[t]["cues"]) == len(T[t]["lines"]), "cues and script lines differ in " + t
 n = len(shots)
@@ -47,7 +47,6 @@ def ranges(i):
         if p: t = p[1]; continue
         nxt = min([a for a, _ in pauses if a > t] + [stop])
         take_ = min(need, nxt - t); out_.append((t, take_)); need -= take_; t += take_
-    if need > 1e-3: out_.append((max(cues[j], min(t, stop) - 1.0 / FPS), -need))  # negative: hold that frame
     return out_
 
 label = lambda i: T[shots[i]["take"]]["lines"][shots[i]["i"]]["label"]
@@ -64,16 +63,27 @@ LOOK, OFFSET = {}, {}
 for k, v in [("The model prices it", punch(1.0, 0.58)), ("Safety exit", punch(0.75, 0.45, 0.06)), ("Atomic open", punch(0.30, 0.78)),
              ("Live: a new loan", TERM), ("Live: a request", TERM), ("The lender says no", punch(1.0, 0.58)),
              ("ENS directory", ENS), ("Close", ENS + URL)]:
-    for i in idx(k): LOOK[i] = v
-for i in idx("Live: a new loan") + idx("Live: a request"): OFFSET[i] = 3.5  # the terminal box has its first log lines by then
+    for i in idx(k):
+        if "layout" not in shots[i]: LOOK[i] = v
+for i in range(n):
+    if "look" in shots[i]: LOOK[i] = shots[i]["look"]
+for i in idx("Live: a new loan") + idx("Live: a request"):
+    if "layout" not in shots[i]: OFFSET[i] = 3.5  # the terminal box has its first log lines by then
 
 # each scene to its own intermediate first (one big graph of 18 decoders ran out of memory)
 for i in range(n):
     args, fl = ["ffmpeg", "-v", "error", "-y"], []
+    lay, m = shots[i].get("layout", "full"), 0
     for k, (a, b) in enumerate(ranges(i)):
-        args += ["-ss", f"{a:.3f}", "-t", f"{b if b > 0 else 0.2:.3f}", "-i", T[shots[i]["take"]]["master"]]
-        hold = f",trim=end_frame=1,tpad=stop_mode=clone:stop_duration={-b:.3f}" if b < 0 else ""
-        fl.append(f"[{k}:v]fps={FPS},setpts=PTS-STARTPTS{hold},format=yuv420p[p{k}]")
+        args += ["-ss", f"{a:.3f}", "-t", f"{b:.3f}", "-i", T[shots[i]["take"]]["master"]]
+        br = f"[{m}:v]fps={FPS},setpts=PTS-STARTPTS,setsar=1"; m += 1
+        if lay == "full": fl.append(f"{br},format=yuv420p[p{k}]"); continue
+        args += ["-ss", f"{a:.3f}", "-t", f"{b:.3f}", "-i", T[shots[i]["take"]]["term"]]
+        tr = f"[{m}:v]fps={FPS},setpts=PTS-STARTPTS,setsar=1"; m += 1
+        if lay == "split":  # terminal left (640), the browser's 960-wide page right (1280)
+            fl.append(f"{br},crop=1280:1080:320:0[b{k}];{tr}[t{k}];[t{k}][b{k}]hstack=inputs=2,format=yuv420p[p{k}]")
+        else:  # pip: the running agents' newest lines in the corner of the full-width page
+            fl.append(f"{tr},crop=640:600:0:480,scale=440:412,drawbox=x=0:y=0:w=iw:h=ih:color={GREEN}@0.7:t=2[t{k}];{br}[b{k}];[b{k}][t{k}]overlay=x=W-w-28:y=1006-h-22,format=yuv420p[p{k}]")
     fl.append(f"{''.join(f'[p{k}]' for k in range(len(ranges(i))))}concat=n={len(ranges(i))}:v=1:a=0,setpts=PTS-STARTPTS{LOOK.get(i, '')},fps={FPS},tpad=stop_mode=clone:stop_duration=6,trim=duration={slots[i] + (D if i < n - 1 else 0):.3f},settb=1/{FPS},setsar=1,format=yuv420p[s]")
     run(args + ["-filter_complex", ";".join(fl), "-map", "[s]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-r", str(FPS), f"{work}/s{i:02d}.mp4"])
 args, fl = ["ffmpeg", "-v", "error", "-y"], []
