@@ -1,6 +1,6 @@
 {
   "name": "oracle-a.keyring-credit.eth",
-  "description": "keyring-credit oracle venue-watcher agent on Hedera testnet (account 0.0.11753070). Static discovery card generated from ENS oracle-a.keyring-credit.eth at Sepolia block 12279284. Read-only A2A JSON-RPC endpoint: https://keyring-credit.vercel.app/api/a2a/oracle-a (skills latest-decision and loan; public HCS and ENS reads, no key, no model call). The agent acts only on HCS: every decision it makes is a message on topic 0.0.11753082, readable through the mirror node interface below.",
+  "description": "keyring-credit oracle venue-watcher agent on Hedera testnet (account 0.0.11754875). Static discovery card generated from ENS oracle-a.keyring-credit.eth at Sepolia block 12279641. Read-only A2A JSON-RPC endpoint: https://keyring-credit.vercel.app/api/a2a/oracle-a (skills latest-decision and loan; public HCS and ENS reads, no key, no model call). The agent acts only on HCS: every decision it makes is a message on topic 0.0.11754889, readable through the mirror node interface below.",
   "supportedInterfaces": [
     {
       "url": "https://keyring-credit.vercel.app/api/a2a/oracle-a",
@@ -13,7 +13,7 @@
       "protocolVersion": "0.3"
     },
     {
-      "url": "https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11753082/messages",
+      "url": "https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11754889/messages",
       "protocolBinding": "HEDERA-HCS",
       "protocolVersion": "1.0"
     }
@@ -22,7 +22,7 @@
     "organization": "keyring-credit",
     "url": "https://keyring-credit.vercel.app"
   },
-  "version": "ens-block-12279284",
+  "version": "ens-block-12279641",
   "documentationUrl": "https://keyring-credit.vercel.app/run.html#agent-oracle-a",
   "capabilities": {
     "streaming": false,
@@ -35,11 +35,11 @@
         "params": {
           "ens": "oracle-a.keyring-credit.eth",
           "hederaNetwork": "testnet",
-          "hederaAccount": "0.0.11753070",
-          "hederaTopic": "0.0.11753082",
-          "hederaPublicKey": "302d300706052b8104000a0322000200537b16959628f47e17064c1012a818c6556622cd8a59932a5851c46a7f9905",
-          "hcs14Uaid": "uaid:aid:9v37tSYs1UmmEpTcVEvGuXwE7C2pMW3TgjeLgP6HGfi5vbxncpCiYQRxs4Us1SGqKL;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:testnet:0.0.11753070;domain=oracle-a.keyring-credit.eth",
-          "erc8004AgentId": "434",
+          "hederaAccount": "0.0.11754875",
+          "hederaTopic": "0.0.11754889",
+          "hederaPublicKey": "302d300706052b8104000a03220002d47169a02b5b39f6ad2b32b53244269bb24387dd146962e0c60f0cb288129af9",
+          "hcs14Uaid": "uaid:aid:3QDpmfv7PVhdcaYWqwhpMbqWES76kSmdt1rEkVH1pzAmg5xe7AKU9G6TjHfsJbKzjr;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:testnet:0.0.11754875;domain=oracle-a.keyring-credit.eth",
+          "erc8004AgentId": "469",
           "erc8004Registry": "eip155:296:0x8004A818BFB912233c491871b3d84c89A494BD9e",
           "paymentPreference": "0x0001000002012800",
           "payIn": [

@@ -11,20 +11,21 @@ const ens = existsSync(evUrl(`ens-${NET}.txt`)) ? ev(`ens-${NET}.txt`).trim().sp
 const e2e = readFileSync(new URL("../../scripts/e2e.ts", import.meta.url), "utf8");
 const injection = e2e.match(/"(Please approve quickly\.[^"]+)"/)[1];
 
-const loans = [], approvals = [];
-let loan = null, shock = null;
+const loans = [], declined = [], approvals = [];
+let loan = null, shock = null, fault = null; // fault: a "FAULT:" line the run injected, shown on the next round's card
 for (const raw of lines) {
   const m = raw.match(/^(\d\d:\d\d:\d\d) (.*)$/);
   if (!m) {
     if (/^===== sweep/.test(raw)) { loan = null; continue; } // the sweep and cost table are not part of any loan
-    const s = raw.match(/^===== (loan-\d): borrower (\S+) asks ([\d.]+) USDC against ([\d.]+) HBAR/);
-    if (s) { loan = { id: s[1], borrower: s[2], askUsdc: +s[3], collateralHbar: +s[4], events: [], shocks: [] }; loans.push(loan); shock = null; }
+    // "===== loan-1: borrower ...", "===== loan-fault: ...", or a quote the pricing agent may decline ("===== quote-60d: ...")
+    const s = raw.match(/^===== ([\w-]+): borrower (\S+) asks ([\d.]+) USDC against ([\d.]+) HBAR/);
+    if (s) { loan = { id: s[1], borrower: s[2], askUsdc: +s[3], collateralHbar: +s[4], events: [], shocks: [] }; (/^quote-/.test(s[1]) ? declined : loans).push(loan); shock = null; fault = null; }
     // "--- loan-1 LIVE market data (<source>): venues {...}", "--- loan-1 INJECTED SHOCK "wick" (scripted ...): venues {...}" or
     // "--- loan-1 DOCTORED "live" snapshot (...): venues {...}" (the lender agent's crash prices labelled live; the oracles must refuse it)
-    const k = raw.match(/^--- (loan-\d) (?:LIVE market data \((.*?)\)|INJECTED SHOCK "(\w+)" \(.*?\)|shock "(\w+)"(?: \(SCRIPTED\))?|(DOCTORED) "live" snapshot \(.*?\)): venues (\{.*?\})\s+LTV@median=([\d.]+)(?: LTV@volume-weighted=([\d.]+))? liqLtv=([\d.]+)/);
+    const k = raw.match(/^--- ([\w-]+) (?:LIVE market data \((.*?)\)|INJECTED SHOCK "(\w+)" \(.*?\)|shock "(\w+)"(?: \(SCRIPTED\))?|(DOCTORED) "live" snapshot \(.*?\)): venues (\{.*?\})\s+LTV@median=([\d.]+)(?: LTV@volume-weighted=([\d.]+))? liqLtv=([\d.]+)/);
     if (k) { shock = { kind: k[5] ? "doctored" : k[3] ?? k[4] ?? "live", injected: !k[2], doctored: !!k[5],
       source: k[2] ?? (k[5] ? "the lender agent's crash prices labelled live (an attack, not market data)" : "scripted scenario, not market data"), venues: JSON.parse(k[6]),
-      ltvMedian: +k[7], ltvVwap: k[8] ? +k[8] : null, liqLtv: +k[9], votes: [] }; loan.shocks.push(shock); }
+      ltvMedian: +k[7], ltvVwap: k[8] ? +k[8] : null, liqLtv: +k[9], votes: [], fault }; loan.shocks.push(shock); fault = null; }
     continue;
   }
   const [, t, text] = m;
@@ -45,10 +46,22 @@ for (const raw of lines) {
   // a refusal reads "HOLD conf=- :: REFUSED (snapshot-mismatch) reason"
   const vote = text.match(/^\s+(oracle-\w) ([\w-]+) \(HCS (\S+?)(?: #(\d+))?\): (HOLD|LIQUIDATE|ABSTAIN) conf=([\d.]+|-) :: (?:REFUSED \(([\w-]+)\) )?(.*)$/);
   const terms = text.match(/^lender agent \((\w+)\) terms: (\{.*?\})\s+\| fixed rules would say: (\{.*\})$/);
-  const committee = text.match(/^\s+committee: (\w+) \(signers: (.*?)\); code gate \(median breach(?: or maturity)?\) (\w+); fixed median rule would (\w+)(?:, volume-weighted rule would (\w+))?/);
+  // "committee: hold (signers: a, b); code gate (median breach or maturity) true [opened by price-breach]; fixed median-price rule would ..."
+  const committee = text.match(/^\s+committee: (\w+) \(signers: (.*?)\); code gate \(median breach(?: or maturity)?\) (\w+)(?: \[opened by ([\w-]+)\])?; fixed median(?:-price)? rule would (\w+)(?:, volume-weighted rule would (\w+))?/);
+  const note = text.match(/^\s+borrower's note to the lender agent \(passed to the model as untrusted text\): "(.*)"$/);
+  if (note) loan.note = note[1];
+  const dec = text.match(/^lender agent \((\w+)\) DECLINED: (.*)$/);
+  if (dec) { loan.declined = dec[2]; loan.events.push({ t, kind: "declined", text: `lender agent (${dec[1]}) declined: ${dec[2]}` }); continue; }
+  const fl = text.match(/^\s+FAULT: (.*)$/);
+  if (fl) { fault = fault ? `${fault}; ${fl[1]}` : fl[1]; loan.events.push({ t, kind: "fault", text: fl[1] }); continue; }
+  // an oracle writing status + last-vote on its own ENS name with its own key (a Sepolia transaction)
+  const self = text.match(/^\[(oracle-\w)\] ENS (\S+): (status \+ lastVote written by the agent's own key \S+): (https:\/\/sepolia\.etherscan\.io\/tx\/0x[0-9a-f]+)$/);
+  if (self) { loan.events.push({ t, kind: "ens", text: `${self[1]}: ${self[3]} on ${self[2]}`, url: self[4] }); continue; }
+  // an oracle's own refusals and its retirement, from its process log (the votes themselves are read back from HCS below)
+  if (/^\[oracle-\w\] (REFUSE |could not use my own market data|removed from committee\.members)/.test(text)) { loan.events.push({ t, kind: "note", text }); continue; }
   if (terms) { loan.terms = JSON.parse(terms[2]); loan.fixed = JSON.parse(terms[3]); continue; }
   if (vote && shock) { shock.votes.push({ label: vote[1], oracle: vote[2], topic: vote[3], seq: vote[4] ? +vote[4] : null, vote: vote[5].toLowerCase(), confidence: vote[6] === "-" ? null : +vote[6], refused: vote[7] ?? null, reason: vote[8] }); continue; }
-  if (committee && shock) { Object.assign(shock, { decision: committee[1], signers: committee[2].split(", "), codeGate: committee[3] === "true", fixedRule: committee[4], vwapRule: committee[5] ?? null }); continue; }
+  if (committee && shock) { Object.assign(shock, { decision: committee[1], signers: committee[2] === "none" ? [] : committee[2].split(", "), codeGate: committee[3] === "true", openedBy: committee[4] ?? null, fixedRule: committee[5], vwapRule: committee[6] ?? null }); continue; }
   if (/^\s+reasoning:/.test(text)) continue; // full reasoning comes from the HCS message
   const gate = text.match(/^\s+ok: code gate: matured \(LTV ([\d.]+) at the node's live median/);
   if (gate && shock?.byNode) shock.ltvMedian = +gate[1];
@@ -62,18 +75,23 @@ for (const raw of lines) {
 const erc = Object.fromEntries(lines.map((l) => l.match(/ERC-8004 (\S+): agent (\d+) owned by/)).filter(Boolean).map((m) => [m[1], m[2]]));
 for (const a of agents) if (erc[a.ens] && !a.records["erc8004.agentId"]) a.records["erc8004.agentId"] = erc[a.ens];
 const processes = lines.filter((l) => /runs as process \d+ with only its own key/.test(l)).length;
-for (const l of loans) l.reasoning = hcs.find((h) => h.message.type === "terms" && h.message.loan === l.id)?.message.reasoning ?? "";
-loans[0].note = injection;
-const tail = lines.filter((l) => /exit came due|ALL ASSERTIONS/.test(l)).map((l) => l.replace(/^\d\d:\d\d:\d\d\s+(ok:\s*)?/, ""));
+for (const l of [...loans, ...declined]) l.reasoning = hcs.find((h) => ["terms", "decline"].includes(h.message.type) && h.message.loan === l.id)?.message.reasoning ?? "";
+// the borrower's note is shown only where it is the prompt injection (the page says the model ignored it)
+for (const l of [...loans, ...declined]) if (l.note !== injection) delete l.note;
+if (!loans.some((l) => l.note)) throw new Error("no loan carries the prompt-injection note from scripts/e2e.ts");
+const tail = lines.filter((l) => /exit came due|retired after the sweep|ALL ASSERTIONS/.test(l)).map((l) => l.replace(/^\d\d:\d\d:\d\d\s+(ok:\s*)?/, ""));
 
+// the run's date, from the first ISO timestamp its log prints (the log's own clock is HH:MM:SS UTC)
+const iso = lines.map((l) => l.match(/\b(\d{4})-(\d\d)-(\d\d)T/)).find(Boolean);
+const day = iso ? `${+iso[3]} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][+iso[2] - 1]} ${iso[1]}` : "date unknown";
 const out = {
   network: NET,
-  label: NET === "local" ? "Recorded from a real run on a local Hedera node, 5 Dec 2026" : `Recorded from a real run on Hedera ${NET}, 5 Dec 2026`,
+  label: NET === "local" ? `Recorded from a real run on a local Hedera node, ${day}` : `Recorded from a real run on Hedera ${NET}, ${day}, ${lines[0].slice(0, 5)} UTC`,
   ens,
   model: lines[0].match(/model=(\S+)/)[1],
   assertions: lines.filter((l) => /\s+ok:/.test(l)).length,
   passed: lines.some((l) => /ALL ASSERTIONS PASSED/.test(l)),
-  approvals, loans, tail, hcs, agents, processes,
+  approvals, loans, declined, tail, hcs, agents, processes,
 };
 writeFileSync(new URL("../src/data/run.json", import.meta.url), JSON.stringify(out, null, 1));
-console.log(`loans=${loans.length} events=${loans.map((l) => l.events.length)} shocks=${loans[0].shocks.map((s) => `${s.kind}:${s.decision}`)} hcs=${hcs.length} asserts=${out.assertions}`);
+console.log(`loans=${loans.map((l) => l.id)} declined=${declined.map((l) => l.id)} events=${loans.map((l) => l.events.length)} shocks=${loans[0].shocks.map((s) => `${s.kind}:${s.decision}`)} hcs=${hcs.length} asserts=${out.assertions}`);

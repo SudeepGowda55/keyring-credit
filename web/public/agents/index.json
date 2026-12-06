@@ -1,6 +1,6 @@
 {
   "parent": "keyring-credit.eth",
-  "ensBlock": "12279284",
+  "ensBlock": "12279641",
   "network": "testnet",
   "note": "Generated from ENS by scripts/ens-agent-cards.ts. Each agent-card.json is an A2A v1.0 AgentCard; its JSONRPC interface is a read-only endpoint (latest HCS decision, loan records). The agents act on HCS.",
   "agents": [
