@@ -4,6 +4,7 @@
   <key>Label</key><string>com.keyring-credit.live</string>
   <key>ProgramArguments</key><array><string>/bin/bash</string><string>-c</string>
     <string>cd /Users/sudeepgowda/projects/keyring-credit &amp;&amp; scripts/live-resume.sh runs/2026-12-06T01-47-33-926Z || true</string></array>
+  <key>AbandonProcessGroup</key><true/>
   <key>RunAtLoad</key><true/>
   <key>StartInterval</key><integer>120</integer>
   <key>StandardOutPath</key><string>/Users/sudeepgowda/projects/keyring-credit/runs/live-logs/supervisor.log</string>
