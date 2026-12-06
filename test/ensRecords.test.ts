@@ -5,7 +5,9 @@ import { concat, encodeAbiParameters, keccak256, namehash, toHex, type Address, 
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { erc7930 } from "../src/erc7930.ts";
 import { a2aCard, a2aPath, a2aUrl, accountsKey, agentContext, checkConsent, consentDigest, decodeAccounts, decodePayment, encodeAccounts, encodePayment, encodeProof, erc7930Chain,
-  htsAddress, proofKey, retiredContext, signConsent } from "../src/ensRecords.ts";
+  htsAddress, lastVoteRecord, longZeroId, parseLastVote, pickPayment, proofKey, retiredContext, SELF_KEYS, selfRecordsFor, signConsent, statusRecord } from "../src/ensRecords.ts";
+import { decodeFunctionData, stringToBytes } from "viem";
+import { EnsAdmin, resolverAbi, ROLE_SET_TEXT, selfResource } from "../src/ens.ts";
 
 const NOW = 1_800_000_000;
 const name = "lender.keyring-credit.eth";
@@ -110,7 +112,7 @@ test("agent-context says how to reach the agent and does not claim an MCP or A2A
 
 test("agent-context names the A2A card when one is published, and says none is otherwise", () => {
   const base = { name, role: "lender", account: "0.0.1", network: "testnet", topic: "0.0.2", web: "https://x" };
-  assert.match(agentContext({ ...base, a2a: a2aUrl("https://keyring-credit.vercel.app/", "lender") }), /A2A agent card at agent-endpoint\[a2a\].*no A2A message server/);
+  assert.match(agentContext({ ...base, a2a: a2aUrl("https://keyring-credit.vercel.app/", "lender") }), /A2A agent card at agent-endpoint\[a2a\].*read-only A2A JSON-RPC endpoint/);
   assert.doesNotMatch(agentContext({ ...base, a2a: "https://y" }), /No MCP or A2A endpoint is published/);
   assert.match(agentContext(base), /No MCP or A2A endpoint is published/);
 });
@@ -140,4 +142,47 @@ test("a retired name's agent-context says so, names the deleted account and the 
   assert.match(c, /account 0\.0\.11750349 was deleted/);
   assert.match(c, /Replaced on the committee by oracle-d\.keyring-credit\.eth/);
   assert.doesNotMatch(retiredContext({ name: "x.eth", network: "testnet", reason: "r" }), /Replaced|was deleted/);
+});
+
+test("item 9 support: long-zero addresses map back to 0.0.N; ENSIP-31 entries are picked by chain, and a void or empty record throws", () => {
+  assert.equal(longZeroId(htsAddress("0.0.5005")), "0.0.5005");
+  assert.equal(longZeroId("0x0000000000000000000000000000000000b345a7"), "0.0.11748775");
+  assert.equal(longZeroId("0xd8da6bf26964af9d7eed9e03e53415d37aa96045"), null); // an EVM alias: ask the mirror node
+  const token = htsAddress("0.0.5005");
+  const entries = decodePayment(encodePayment([erc7930(1, token), erc7930Chain(296), erc7930(296, token)]))!;
+  assert.deepEqual(pickPayment(entries, 296), { entry: { chainType: "eip155", chainId: 296, address: null }, asset: { kind: "native" } }); // first on the chain wins
+  assert.deepEqual(pickPayment(entries.slice(2), 296).asset, { kind: "token", address: token, tokenId: "0.0.5005" });
+  assert.throws(() => pickPayment(decodePayment("0x0001"), 296), /malformed/);
+  assert.throws(() => pickPayment([], 296), /not set/);
+  assert.throws(() => pickPayment(entries.slice(0, 1), 296), /no asset on chain 296/);
+});
+
+test("agent self records: last-vote round-trips, status says what happened, only round votes produce a write", () => {
+  const v = { round: "loan-1-crash-4", loan: "loan-16.keyring-credit.eth", vote: "liquidate", at: "2026-12-06T00:00:00.000Z", topic: "0.0.9" };
+  assert.deepEqual(parseLastVote(lastVoteRecord(v)), v);
+  assert.equal(parseLastVote("{not json"), null);
+  assert.equal(parseLastVote(JSON.stringify({ round: 1 })), null);
+  assert.equal(statusRecord(v), "voted liquidate on loan-16 at 2026-12-06T00:00:00.000Z");
+  assert.equal(statusRecord({ ...v, vote: "hold", refused: "loan-record-mismatch" }), "refused (loan-record-mismatch) on loan-16 at 2026-12-06T00:00:00.000Z");
+  const at = new Date(v.at);
+  const r = selfRecordsFor({ type: "vote", round: v.round, loan: v.loan, vote: "hold", refused: "own-data-unavailable", price: 0.05 }, { topic: "0.0.9", at })!;
+  assert.deepEqual(parseLastVote(r.lastVote), { round: v.round, loan: v.loan, vote: "hold", at: v.at, refused: "own-data-unavailable", topic: "0.0.9" });
+  assert.match(r.status, /^refused \(own-data-unavailable\)/);
+  for (const m of [{ type: "watch", round: "watch-1", loan: v.loan, vote: "hold" }, { type: "signed", what: "liquidation" }, { type: "vote", round: "r" }])
+    assert.equal(selfRecordsFor(m), null);
+  assert.deepEqual(Object.values(SELF_KEYS), ["status", "last-vote"]);
+});
+
+test("EAC per agent: the owner's calls grant setText on exactly status and last-vote, and revoke the old key on the same two resources", () => {
+  const admin = new EnsAdmin(generatePrivateKey(), "kc.eth", "http://127.0.0.1:1"); // no network: only encodes
+  const agentKey: Address = "0x1111111111111111111111111111111111111111", old: Address = "0x2222222222222222222222222222222222222222";
+  const calls = admin.selfRoleCalls("oracle-a.kc.eth", agentKey, [old]).map((c) => decodeFunctionData({ abi: resolverAbi.abi, data: c }));
+  assert.deepEqual(calls.map((c) => c.functionName), ["grantSetterRoles", "grantSetterRoles", "revokeRoles", "revokeRoles"]);
+  const setters = calls.slice(0, 2).map((c) => decodeFunctionData({ abi: resolverAbi.abi, data: (c.args as any)[0] }));
+  assert.deepEqual(setters.map((x) => [x.functionName, (x.args as any)[1], (x.args as any)[2]]), [["setText", "status", ""], ["setText", "last-vote", ""]]);
+  assert.ok(calls.slice(0, 2).every((c) => (c.args as any)[1] === agentKey));
+  assert.deepEqual(calls.slice(2).map((c) => c.args), [[selfResource("status"), ROLE_SET_TEXT, old], [selfResource("last-vote"), ROLE_SET_TEXT, old]]);
+  assert.equal(selfResource("status"), BigInt(keccak256(stringToBytes("status"))));
+  assert.equal(selfResource("status"), 92841128071258279760301012838467916536975171148274095544938884798106651253953n); // decodeSetter on Sepolia's PermissionedResolverImpl
+  assert.deepEqual(admin.selfRoleCalls("x.kc.eth", null, []), []);
 });

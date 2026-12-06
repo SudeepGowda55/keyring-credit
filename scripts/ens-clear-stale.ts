@@ -18,7 +18,7 @@ for (const arg of process.argv.slice(2)) {
   const stale: Record<string, string> = {};
   for (const id of ids.split(",")) if (id !== current && (await read(ensip25Key(id)))) stale[ensip25Key(id)] = "";
   if (!Object.keys(stale).length) { console.log(`${name}: nothing stale (current agent ${current})`); continue; }
-  const r = await fleet.setTexts(fleet.agents, name, stale);
+  const r = await fleet.setTexts(await fleet.resolverOf(name), name, stale); // the resolver the name uses (its own agent resolver once published with EAC)
   console.log(`${name}: cleared ${Object.keys(stale).length} stale ENSIP-25 records (current agent ${current}): https://sepolia.etherscan.io/tx/${r.hash}`);
 }
 process.exit(0); // the Hedera and viem clients keep sockets open

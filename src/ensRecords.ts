@@ -97,6 +97,44 @@ export function decodePayment(v: Hex): PayEntry[] | null {
   return out;
 }
 
+/** Long-zero EVM address on Hedera -> its entity id 0.0.N (the inverse of htsAddress); null for an alias (an ECDSA key's address). */
+export const longZeroId = (address: string) => (/^0x0{24}[0-9a-f]{16}$/i.test(address) ? `0.0.${BigInt(`0x${address.slice(26)}`)}` : null);
+
+export type PayAsset = { kind: "native" } | { kind: "token"; address: Address; tokenId: string | null };
+/** ENSIP-31: the first entry the payer can honour on `chainId` (the record lists entries in the agent's order of preference).
+ *  Throws if the record is void (malformed), empty, or names nothing on that chain: a payer must not guess. */
+export function pickPayment(entries: PayEntry[] | null, chainId: number): { entry: PayEntry; asset: PayAsset } {
+  if (entries === null) throw new Error("payment-preference is malformed (ENSIP-31: the whole record is void)");
+  if (!entries.length) throw new Error("payment-preference is not set");
+  const entry = entries.find((e) => e.chainType === "eip155" && e.chainId === chainId);
+  if (!entry) throw new Error(`payment-preference names no asset on chain ${chainId} (it lists ${entries.map((e) => `${e.chainType}:${e.chainId}`).join(", ")})`);
+  return { entry, asset: entry.address ? { kind: "token", address: entry.address, tokenId: longZeroId(entry.address) } : { kind: "native" } };
+}
+
+// ---------- the agent's own records (EAC: its EVM key may write these two keys on its own name, nothing else) ----------
+export const SELF_KEYS = { status: "status", lastVote: "last-vote" } as const;
+export type LastVote = { round: string; loan: string; vote: string; at: string; topic?: string; refused?: string };
+/** "last-vote" value: compact JSON, the same facts as the vote the agent posted on its HCS topic (that message stays the record). */
+export const lastVoteRecord = (v: LastVote) => JSON.stringify({ round: v.round, loan: v.loan, vote: v.vote, at: v.at,
+  ...(v.refused ? { refused: v.refused } : {}), ...(v.topic ? { topic: v.topic } : {}) });
+export function parseLastVote(s: string | null | undefined): LastVote | null {
+  if (!s) return null;
+  try {
+    const o = JSON.parse(s);
+    return typeof o?.round === "string" && typeof o?.loan === "string" && typeof o?.vote === "string" && typeof o?.at === "string" ? o : null;
+  } catch { return null; }
+}
+/** "status" value: what the agent last did, in one line. */
+export const statusRecord = (v: LastVote) => `${v.refused ? `refused (${v.refused})` : `voted ${v.vote}`} on ${v.loan.split(".")[0]} at ${v.at}`;
+/** The agent's own ENS records for an HCS message it just posted: committee-round votes (refusals included) only. Watch votes,
+ *  signatures and anything else return null, so the Sepolia write count stays one per round vote. */
+export function selfRecordsFor(msg: Record<string, unknown>, o: { topic?: string; at?: Date } = {}): { status: string; lastVote: string } | null {
+  if (msg.type !== "vote" || typeof msg.round !== "string" || typeof msg.loan !== "string" || typeof msg.vote !== "string") return null;
+  const v: LastVote = { round: msg.round, loan: msg.loan, vote: msg.vote, at: (o.at ?? new Date()).toISOString(),
+    ...(typeof msg.refused === "string" && msg.refused ? { refused: msg.refused } : {}), ...(o.topic ? { topic: o.topic } : {}) };
+  return { status: statusRecord(v), lastVote: lastVoteRecord(v) };
+}
+
 // ---------- ENSIP-26 agent-context ----------
 export function agentContext(a: { name: string; role: string; account: string; network: string; topic: string; web?: string; a2a?: string; erc8004?: string; pays?: string; consent?: boolean }) {
   return [`# ${a.name}`, "", `keyring-credit ${a.role} agent on Hedera ${a.network}, account ${a.account}. It publishes every decision on HCS topic ${a.topic}.`,
@@ -107,7 +145,8 @@ export function agentContext(a: { name: string; role: string; account: string; n
 }
 
 export const NO_A2A_SENTENCE = "No MCP or A2A endpoint is published.";
-export const A2A_SENTENCE = "A2A agent card at agent-endpoint[a2a] (for discovery: skills, HCS topic, ERC-8004 id, payment; there is no A2A message server, the agent speaks only on HCS). No MCP endpoint.";
+// once web/api/a2a/[agent].ts is deployed the card names a read-only A2A JSON-RPC endpoint (scripts/ens-agent-cards.ts adds it to the card)
+export const A2A_SENTENCE = "A2A agent card at agent-endpoint[a2a]; it names a read-only A2A JSON-RPC endpoint (skills: latest decision from this agent's HCS topic, a loan's ENS record). The agent acts only on HCS. No MCP endpoint.";
 
 /** agent-context of a retired name: what it was, why it left, and that nothing it used to point at is live. */
 export function retiredContext(a: { name: string; account?: string; network: string; reason: string; replacedBy?: string; at?: Date }) {

@@ -1,12 +1,15 @@
 // Proves the ENS directory against ENSv2 on a Sepolia fork (anvil --fork-url <sepolia> --port 8546 --chain-id 11155111):
-// publish, resolve, tamper, re-seat the committee, remove a record, the per-loan rights of the lender agent (EAC), and retiring a name.
+// publish, resolve, tamper, re-seat the committee, remove a record, the per-loan rights of the lender agent (EAC), each agent's
+// own resolver with its key's status / last-vote role (EAC per agent), and retiring a name.
 import assert from "node:assert/strict";
 import { PrivateKey } from "@hashgraph/sdk";
 import { createWalletClient, encodeFunctionData, http, labelhash, type Address } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { sepolia } from "viem/chains";
-import { agentRecords, dnsEncode, EnsAdmin, KEY, resolveDirectory, resolverAbi, UNIVERSAL_RESOLVER, userRegistryAbi } from "../src/ens.ts";
-import { accountsKey, encodeAccounts, hederaCoinType, PAYMENT_KEY, proofKey } from "../src/ensRecords.ts";
+import { agentRecords, agentSelfWriter, dnsEncode, EnsAdmin, KEY, paymentTarget, resolveDirectory, resolverAbi, selfResource, UNIVERSAL_RESOLVER, userRegistryAbi,
+  writeAgentSelf } from "../src/ens.ts";
+import { accountsKey, encodeAccounts, encodePayment, erc7930Chain, hederaCoinType, htsAddress, lastVoteRecord, parseLastVote, PAYMENT_KEY, proofKey, SELF_KEYS } from "../src/ensRecords.ts";
+import { erc7930 } from "../src/erc7930.ts";
 
 const rpc = process.env.ENS_RPC ?? "http://127.0.0.1:8546";
 const ok = (s: string) => console.log(`ok - ${s}`);
@@ -118,19 +121,131 @@ await refused(r2, resolverAbi.abi, "setText", [dnsEncode(`loan-2.${parent}`), "l
 assert.equal(await loanText("loan-2", "loan.debtUsdc"), "2000000");
 ok("loan-2 final: revoked too; both loan records are now fixed for the lender agent");
 
-// retire: a name that left the committee is cleared in one multicall and listed in committee.retired; first give it what an
-// aliased agent's name carries (ENSIP-28 accounts + proof, payment preference, addr on its Hedera chain and addr(60))
-const alias = privateKeyToAccount(generatePrivateKey()).address;
-await admin.setTexts(agents, `oracle-b.${parent}`, { [KEY.a2a]: "https://example.invalid/agent-card.json" },
+// ---------- EAC per agent: each agent name on a resolver of its own; the agent's own EVM key may write status and last-vote there ----------
+// ENSv2 setter roles are scoped to one record key on one resolver (resource = keccak256(key), any name the resolver serves), so the
+// name scope again comes from the resolver serving only that name.
+const agentKey = (label: string) => ({ pk: generatePrivateKey(), label });
+const ka = agentKey("oracle-a"), kc = agentKey("oracle-c");
+const evmOf = (k: { pk: `0x${string}` }) => privateKeyToAccount(k.pk).address;
+for (const k of [ka, kc]) await fund(evmOf(k));
+const before = await resolveDirectory({ parent, network: "local", pub: admin.pub });
+assert.equal((await admin.resolverOf(`oracle-a.${parent}`)).toLowerCase(), agents.toLowerCase());
+// move oracle-a and oracle-c (published on the shared agents resolver above) onto their own resolvers, records unchanged
+const ma = await admin.migrateAgent("oracle-a", evmOf(ka)), mc = await admin.migrateAgent("oracle-c", evmOf(kc));
+assert.ok(ma.moved && mc.moved);
+const ra = await admin.resolverOf(`oracle-a.${parent}`), rc = await admin.resolverOf(`oracle-c.${parent}`);
+assert.equal(ra.toLowerCase(), (await admin.resolverAddress("agent:oracle-a")).toLowerCase());
+assert.equal(rc.toLowerCase(), (await admin.resolverAddress("agent:oracle-c")).toLowerCase());
+assert.ok(![agents.toLowerCase(), rc.toLowerCase()].includes(ra.toLowerCase()));
+const after = await resolveDirectory({ parent, network: "local", pub: admin.pub });
+assert.deepEqual({ ...after, block: "" }, { ...before, block: "" });
+assert.equal((await admin.migrateAgent("oracle-a")).moved, false);
+ok(`oracle-a and oracle-c moved to resolvers of their own (${ra}, ${rc}) with every record intact: the directory read through the Universal Resolver is unchanged; a second migrate is a no-op`);
+
+for (const k of Object.values(SELF_KEYS)) {
+  const [, resource] = (await admin.pub.readContract({ address: ra, abi: resolverAbi.abi, functionName: "decodeSetter",
+    args: [encodeFunctionData({ abi: resolverAbi.abi, functionName: "setText", args: [dnsEncode(`oracle-a.${parent}`), k, ""] })] })) as [string, bigint, bigint];
+  assert.equal(resource, selfResource(k));
+}
+assert.deepEqual(await admin.selfRoles(ra, evmOf(ka)), ["status", "last-vote"]);
+assert.deepEqual(await admin.selfRoles(ra, evmOf(kc)), []);
+ok(`oracle-a's key holds the text role for exactly "status" and "last-vote" on its own resolver (setter resources = keccak256(key), as decodeSetter says)`);
+
+const vote = { round: "fork-1", loan: `loan-1.${parent}`, vote: "hold", at: new Date().toISOString(), topic: "0.0.2002" };
+const w1 = await writeAgentSelf(ka.pk, `oracle-a.${parent}`, { status: "voted hold on loan-1", lastVote: lastVoteRecord(vote) }, rpc);
+assert.equal(w1.from, evmOf(ka));
+const agentText = (label: string, key: string) => admin.pub.getEnsText({ name: `${label}.${parent}`, key, universalResolverAddress: UNIVERSAL_RESOLVER });
+assert.equal(await agentText("oracle-a", KEY.status), "voted hold on loan-1");
+assert.deepEqual(parseLastVote(await agentText("oracle-a", KEY.lastVote)), vote);
+ok(`oracle-a wrote its own status and last-vote with its own key (${w1.from}), read back through the Universal Resolver`);
+
+const asAgent = (k: { pk: `0x${string}` }) => privateKeyToAccount(k.pk);
+const refusedAs = (k: { pk: `0x${string}` }, address: Address, abi: any[], functionName: string, args: unknown[]) =>
+  assert.rejects(admin.pub.simulateContract({ address, abi, functionName, args, account: asAgent(k) } as any));
+const evil2 = PrivateKey.generateECDSA().publicKey.toStringDer();
+await refusedAs(ka, ra, resolverAbi.abi, "setText", [dnsEncode(`oracle-a.${parent}`), KEY.publicKey, evil2]);
+await refusedAs(ka, ra, resolverAbi.abi, "setText", [dnsEncode(`oracle-a.${parent}`), KEY.account, "0.0.666"]);
+await refusedAs(ka, ra, resolverAbi.abi, "setAddress", [dnsEncode(`oracle-a.${parent}`), 60n, evmOf(ka)]);
+await refusedAs(ka, ra, resolverAbi.abi, "setData", [dnsEncode(`oracle-a.${parent}`), PAYMENT_KEY, "0x"]);
+await refusedAs(ka, ra, resolverAbi.abi, "multicall", [[encodeFunctionData({ abi: resolverAbi.abi, functionName: "setText", args: [dnsEncode(`oracle-a.${parent}`), KEY.status, "ok"] }),
+  encodeFunctionData({ abi: resolverAbi.abi, functionName: "setText", args: [dnsEncode(`oracle-a.${parent}`), KEY.publicKey, evil2] })]]);
+await refusedAs(ka, ra, resolverAbi.abi, "grantSetterRoles", [encodeFunctionData({ abi: resolverAbi.abi, functionName: "setText", args: [dnsEncode(`oracle-a.${parent}`), KEY.publicKey, ""] }), evmOf(ka)]);
+await assert.rejects(writeAgentSelf(ka.pk, `oracle-c.${parent}`, { status: "x" }, rpc)); // oracle-c's own resolver: no role there
+await refusedAs(ka, rc, resolverAbi.abi, "setText", [dnsEncode(`oracle-c.${parent}`), KEY.publicKey, evil2]);
+await refusedAs(ka, sub, userRegistryAbi.abi, "setResolver", [BigInt(labelhash("oracle-c")), ra]);
+await refusedAs(ka, sub, userRegistryAbi.abi, "setResolver", [BigInt(labelhash("oracle-a")), evmOf(ka)]);
+// a status written for oracle-c on oracle-a's own resolver goes through but resolves to nothing: that resolver does not serve oracle-c
+const { request: stray } = await admin.pub.simulateContract({ address: ra, abi: resolverAbi.abi, functionName: "setText", args: [dnsEncode(`oracle-c.${parent}`), KEY.status, "forged"], account: asAgent(ka) } as any);
+await admin.pub.waitForTransactionReceipt({ hash: await createWalletClient({ chain: sepolia, transport: http(rpc), account: asAgent(ka) }).writeContract(stray as any) });
+assert.equal(await agentText("oracle-c", KEY.status), null);
+assert.equal((await resolveDirectory({ parent, network: "local", pub: admin.pub })).committee.members[0].publicKey, before.committee.members[0].publicKey);
+ok("oracle-a is refused on hedera.publicKey, hedera.account, addr, payment data, a mixed multicall and granting itself roles; refused on oracle-c's resolver; cannot re-point either name; a status it writes for oracle-c on its own resolver resolves to nothing");
+
+// a long-running agent: posts merge while one write is in flight; the newest values land
+const queue = agentSelfWriter(kc.pk, `oracle-c.${parent}`, { rpc, log: () => {} });
+for (let i = 1; i <= 4; i++) queue.post({ status: `voted hold #${i}`, lastVote: lastVoteRecord({ ...vote, round: `fork-q${i}` }) });
+await queue.idle();
+assert.equal(await agentText("oracle-c", KEY.status), "voted hold #4");
+assert.ok(queue.stats().sent <= 2 && !queue.stats().failed, JSON.stringify(queue.stats()));
+ok(`oracle-c's writer queue: 4 posts -> ${queue.stats().sent} transactions, newest values resolve`);
+
+// re-publish oracle-a for a new key (a new run's agent): the old key loses its role in the same multicall
+const ka2 = agentKey("oracle-a");
+await fund(evmOf(ka2));
+const rep = await admin.publishAgentRecords("oracle-a", { [KEY.status]: "republished" }, {}, { 60: evmOf(ka) }, evmOf(ka2)); // addr(60) still the old key: it is what gets revoked
+assert.deepEqual(rep.revoked, []); // addr(60) read BEFORE this write was unset: nothing to revoke yet
+assert.equal(await agentText("oracle-a", KEY.status), "republished");
+assert.equal(await agentText("oracle-a", KEY.lastVote), null); // a newly granted key starts blank: the old key's vote is not its vote
+const rep2 = await admin.publishAgentRecords("oracle-a", {}, {}, { 60: evmOf(ka2) }, evmOf(ka2));
+assert.deepEqual(rep2.revoked.map((a) => a.toLowerCase()), [evmOf(ka).toLowerCase()]);
+assert.deepEqual(await admin.selfRoles(ra, evmOf(ka)), []);
+await assert.rejects(writeAgentSelf(ka.pk, `oracle-a.${parent}`, { status: "stale key" }, rpc));
+await writeAgentSelf(ka2.pk, `oracle-a.${parent}`, { status: "new key" }, rpc);
+assert.equal(await agentText("oracle-a", KEY.status), "new key");
+ok("a re-published name blanks last-vote and revokes the previous agent key's status / last-vote role in the same multicall; the new key writes, the old one is refused");
+
+// a new label is registered straight onto its own resolver
+const ke = agentKey("oracle-e");
+const pe = await admin.publishAgentRecords("oracle-e", card("oracle-e", 11).rec, {}, { 60: evmOf(ke) }, evmOf(ke));
+assert.equal((await admin.resolverOf(`oracle-e.${parent}`)).toLowerCase(), pe.resolver.toLowerCase());
+assert.equal(pe.hashes.length, 2); // records + roles in one multicall, then register
+ok("a new agent label: records and roles in one multicall, then registered on its own resolver (2 transactions + its resolver's deploy)");
+
+// item 9 support: paymentTarget reads the ENSIP-31 preference and the ENSIP-11 addr on the agent's Hedera chain
+const longZero = htsAddress("0.0.4242");
+await admin.setTexts(rc, `oracle-c.${parent}`, {}, { [PAYMENT_KEY]: encodePayment([erc7930Chain(298)]) }, { [hederaCoinType("local")]: longZero });
+const pt = await paymentTarget(`oracle-c.${parent}`, { network: "local", pub: admin.pub });
+assert.deepEqual([pt.asset, pt.account, pt.addr, pt.chainId], [{ kind: "native" }, "0.0.4242", longZero, 298]);
+const tokenAddr = htsAddress("0.0.5005");
+await admin.setTexts(rc, `oracle-c.${parent}`, {}, { [PAYMENT_KEY]: encodePayment([erc7930(1, tokenAddr), erc7930(298, tokenAddr)]) });
+const pt2 = await paymentTarget(`oracle-c.${parent}`, { network: "local", pub: admin.pub });
+assert.deepEqual(pt2.asset, { kind: "token", address: tokenAddr, tokenId: "0.0.5005" });
+await admin.setTexts(rc, `oracle-c.${parent}`, {}, { [PAYMENT_KEY]: "0x0001" });
+await assert.rejects(paymentTarget(`oracle-c.${parent}`, { network: "local", pub: admin.pub }), /malformed/);
+await assert.rejects(paymentTarget(`oracle-a.${parent}`, { network: "local", pub: admin.pub }), /not set/);
+ok("paymentTarget: HBAR to 0.0.4242 from the preference + addr; an HTS token entry picked by chain (0.0.5005); a void or missing preference throws");
+
+// retire: a name that left the committee is cleared and listed in committee.retired; first give it what an aliased agent's name
+// carries (ENSIP-28 accounts + proof, payment preference, addr on its Hedera chain and addr(60)), on a resolver of its own with
+// its key's status / last-vote role: the retire also revokes that role
+const kb = agentKey("oracle-b");
+const alias = evmOf(kb);
+await fund(alias);
+await admin.migrateAgent("oracle-b", alias);
+const rb = await admin.resolverOf(`oracle-b.${parent}`);
+await admin.setTexts(rb, `oracle-b.${parent}`, { [KEY.a2a]: "https://example.invalid/agent-card.json" },
   { [accountsKey(298)]: encodeAccounts([alias]), [proofKey(298, alias)]: "0x1234", [PAYMENT_KEY]: "0x0001000002012a00" }, { [hederaCoinType("local")]: alias, 60: alias });
+await writeAgentSelf(kb.pk, `oracle-b.${parent}`, { status: "about to be pruned" }, rpc);
 assert.equal((await admin.pub.getEnsAddress({ name: `oracle-b.${parent}` }))?.toLowerCase(), alias.toLowerCase());
 const ret = await admin.retire("oracle-b", { reason: "fork check", replacedBy: "oracle-d", force: true });
-assert.ok(ret.hash && ["addr(60)", `addr(${hederaCoinType("local")})`, accountsKey(298), PAYMENT_KEY, KEY.a2a].every((k) => ret.cleared.includes(k)), ret.cleared.join(","));
+assert.ok(ret.hash && ["addr(60)", `addr(${hederaCoinType("local")})`, accountsKey(298), PAYMENT_KEY, KEY.a2a, KEY.status].every((k) => ret.cleared.includes(k)), ret.cleared.join(","));
+assert.deepEqual(ret.revoked.map((a) => a.toLowerCase()), [alias.toLowerCase()]);
+await assert.rejects(writeAgentSelf(kb.pk, `oracle-b.${parent}`, { status: "still here" }, rpc));
 assert.equal(await admin.pub.getEnsAddress({ name: `oracle-b.${parent}` }), null);
 assert.equal((await admin.retire("oracle-b", { reason: "again", force: true })).hash, null);
 assert.equal(await admin.pub.getEnsText({ name: `oracle-b.${parent}`, key: KEY.account }), null);
 assert.match((await admin.pub.getEnsText({ name: `oracle-b.${parent}`, key: KEY.context })) ?? "", /RETIRED/);
 assert.equal(await admin.pub.getEnsText({ name: `committee.${parent}`, key: KEY.retired }), "oracle-b");
 await assert.rejects(admin.retire("oracle-a", { reason: "x", force: true }), /still in the directory/);
-ok(`retired oracle-b in one multicall (${ret.cleared.length} records cleared incl. addr(60), ENSIP-28, payment, a2a; agent-context says RETIRED; committee.retired lists it); a second retire is a no-op; a current member cannot be retired`);
+ok(`retired oracle-b on its own resolver (${ret.cleared.length} records cleared incl. addr(60), ENSIP-28, payment, a2a, status; its key's status / last-vote role revoked; agent-context says RETIRED; committee.retired lists it); a second retire is a no-op; a current member cannot be retired`);
 console.log("ENS FORK CHECK PASSED");

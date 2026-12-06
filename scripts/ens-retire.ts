@@ -1,7 +1,8 @@
-// Retires an agent that has left the directory (a pruned oracle whose Hedera account the sweep deleted): one multicall clears
-// every record that still names its account, key, HCS topic, HCS-14 and ERC-8004 identity (with the ENSIP-25 attestation),
-// ENSIP-28 accounts and proofs, ENSIP-31 payment preference, endpoints and addr records, sets agent-context to a retired note
-// and adds the label to committee.retired (the live panel shows it as RETIRED). Logic: EnsAdmin.retire (src/ens.ts).
+// Retires an agent that has left the directory (a pruned oracle whose Hedera account the sweep deleted): one multicall on the
+// name's own resolver clears every record that still names its account, key, HCS topic, HCS-14 and ERC-8004 identity (with the
+// ENSIP-25 attestation), ENSIP-28 accounts and proofs, ENSIP-31 payment preference, endpoints, addr, status and last-vote records,
+// revokes its key's status / last-vote role and sets agent-context to a retired note; a second one on the committee's resolver adds
+// the label to committee.retired (the live panel shows it as RETIRED). Logic: EnsAdmin.retire (src/ens.ts).
 // Refuses the lender, the liquidator, every current committee member, and an agent whose Hedera account is not deleted.
 // ENS_PK (the parent's owner) from the environment.
 //   npx tsx scripts/ens-retire.ts oracle-c [--replaced-by oracle-d] [--reason "..."] [--parent keyring-credit.eth] [--force]
