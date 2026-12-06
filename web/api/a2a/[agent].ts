@@ -26,7 +26,7 @@ const pub = createPublicClient({ chain: sepolia, transport: http(RPC, { timeout:
 
 // the decisions an agent writes on its topic (lender: terms, decline, open, committee, liquidation, repaid; oracle: vote, watch)
 // and the lender node's own decision on each tick (decision: none / round / liquidate / liquidated)
-export const DECISIONS = ["terms", "decline", "open", "committee", "liquidation", "repaid", "vote", "watch", "decision"];
+export const DECISIONS = ["terms", "decline", "open", "committee", "liquidation", "repaid", "vote", "watch", "decision", "topup-request", "topup-recorded"];
 const LOAN_KEYS = ["hedera.escrow", "hedera.network", "hedera.exitSchedule", "hcs.topic", "hcs.sequence", "loan.borrower", "loan.askUsdc", "loan.principalUsdc",
   "loan.debtUsdc", "loan.owed", "loan.maturity", "loan.usdcToken", "terms.ltv", "terms.liqLtv", "terms.apr", "terms.termDays"];
 export const SKILLS = [
@@ -89,6 +89,8 @@ function line(m: Record<string, any>) {
     case "liquidation": return `liquidation: seized ${m.seizedHbar} HBAR`;
     case "open": return `opened ${m.loan}, escrow ${m.escrow}`;
     case "repaid": return `${m.loan} repaid ${m.paidUsdc} USDC`;
+    case "topup-request": return `asks ${m.hbar} HBAR top-up on ${m.loan} (LTV ${m.ltv} vs agreed ${m.termsLtv}; model ${m.model})`;
+    case "topup-recorded": return `top-up recorded on ${m.loan}: +${m.amountHbar} HBAR, escrow ${m.escrowHbar} HBAR, LTV ${m.ltvBefore} -> ${m.ltvAfter}`;
     case "decision": return `lender node${m.loan ? ` on ${m.loan}` : ""}: ${m.act ?? m.action}${m.why ? ` (${m.why})` : ""}`;
     default: return `${m.type ?? "message"}${m.loan ? ` on ${m.loan}` : ""}`;
   }

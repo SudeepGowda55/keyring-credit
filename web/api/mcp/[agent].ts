@@ -21,12 +21,12 @@ const pub = createPublicClient({ chain: sepolia, transport: http(RPC, { timeout:
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const SERVER = { name: "keyring-credit-agent", title: "keyring-credit agent (read-only)", version: "1.0.0" };
 const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
-const DECISIONS = ["terms", "decline", "open", "committee", "liquidation", "repaid", "vote", "watch", "decision"];
+const DECISIONS = ["terms", "decline", "open", "committee", "liquidation", "repaid", "vote", "watch", "decision", "topup-request", "topup-recorded"];
 const RO = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
 const TOOLS = [
   { name: "latest_decision", title: "Latest decision on HCS",
     description: "The agent's newest decision message from its own Hedera Consensus Service topic (read from the Hedera testnet mirror node; the topic is found through the agent's ENS name), with sequence number, consensus time and HashScan link. Optional type filters the decision kind.",
-    inputSchema: { type: "object", properties: { type: { type: "string", enum: DECISIONS, description: "terms, decline, open, committee, liquidation, repaid (lender); vote, watch (oracles); decision (the lender node's tick)" } }, additionalProperties: false },
+    inputSchema: { type: "object", properties: { type: { type: "string", enum: DECISIONS, description: "terms, decline, open, committee, liquidation, repaid (lender); vote, watch (oracles); decision (the lender node's tick); topup-request, topup-recorded (lender: collateral top-ups)" } }, additionalProperties: false },
     annotations: { title: "Latest decision on HCS", ...RO } },
   { name: "loan_status", title: "Loan record and outcome",
     description: `What loan-N.${PARENT} records on Sepolia through the ENSv2 Universal Resolver (escrow, safety-exit schedule, terms, debt and owed per lender at opening), joined with what happened since on Hedera testnet: repaid, liquidated or safety exit, with transaction links and the escrow's balance now.`,
