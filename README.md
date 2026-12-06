@@ -9,6 +9,8 @@ every decision is written to HCS. **ENS is the only directory of who those agent
 records, and if a record is wrong or missing, no loan can open. No single agent can move the collateral; the ENS parent's
 owner is trusted to seat an independent committee ([limits](#honest-limits)).
 
+https://github.com/user-attachments/assets/ac8cfac6-a71f-4fa8-8563-1cd495b2ecd7
+
 Loan names below are the ENS names of the testnet run of 6 Dec 2026, 01:47 UTC, in the order it opened them, with the run
 script's alias in brackets: `loan-20` (loan 1), `loan-21` (loan 2), `loan-22` (the fault loan), `loan-23` (loan 4),
 `loan-24` (loan 3).
