@@ -5,7 +5,7 @@ const pages = [
   { file: "index.html", path: "/", title: "Keyring Credit · Any two keys of three", entry: "home",
     desc: "HBAR-backed USDC loans on Hedera with no lending contract: a 2-of-3 keyed escrow, native allowances and AI agents that price loans and vote on liquidations." },
   { file: "run.html", path: "/run.html", title: "The recorded run · Keyring Credit", entry: "run",
-    desc: "Replay of a real end-to-end run on Hedera testnet: three loans, the lender agent's terms, the oracle committee's votes and the HCS audit trail." },
+    desc: "Replay of a real end-to-end run on Hedera testnet: four loans (one never repaid and liquidated at maturity), the lender agent's terms, the oracle committee's votes and the HCS audit trail." },
   { file: "how.html", path: "/how.html", title: "How it works · Keyring Credit", entry: "how",
     desc: "How Keyring Credit works: a 2-of-3 escrow key, one atomic transfer to open, an immutable safety exit, and the honest limits of the design." },
 ];

@@ -28,6 +28,15 @@ for (const raw of lines) {
     continue;
   }
   const [, t, text] = m;
+  // the lender node's own round on a loan (loan 4's default at maturity): "[lender-node] --- loan-4-maturity-x: LIVE round on loan-N.<parent> (<source>), committee ..."
+  // its venues come from the round message it published on HCS; its LTV from the run's code-gate assertion below
+  const nr = text.match(/^\[lender-node\] --- ((loan-\d)-\S+): LIVE round on \S+ \((.*?)\)/);
+  if (nr && loan) {
+    const msg = hcs.find((h) => h.message.type === "round" && h.message.round === nr[1])?.message;
+    shock = { kind: "live", injected: false, doctored: false, source: `${nr[3]}; opened by the lender node at maturity`, venues: msg?.snap?.venues ?? {},
+      ltvMedian: null, ltvVwap: null, liqLtv: loan.terms?.liqLtv ?? null, votes: [], byNode: true };
+    loan.shocks.push(shock); continue;
+  }
   const ap = text.match(/^(L\d) approves \S+ \(\S+\) ([\d.]+) USDC: SUCCESS/);
   if (ap) approvals.push({ lender: ap[1], usdc: +ap[2] });
   if (!loan) continue;
@@ -36,13 +45,16 @@ for (const raw of lines) {
   // a refusal reads "HOLD conf=- :: REFUSED (snapshot-mismatch) reason"
   const vote = text.match(/^\s+(oracle-\w) ([\w-]+) \(HCS (\S+?)(?: #(\d+))?\): (HOLD|LIQUIDATE|ABSTAIN) conf=([\d.]+|-) :: (?:REFUSED \(([\w-]+)\) )?(.*)$/);
   const terms = text.match(/^lender agent \((\w+)\) terms: (\{.*?\})\s+\| fixed rules would say: (\{.*\})$/);
-  const committee = text.match(/^\s+committee: (\w+) \(signers: (.*?)\); code gate \(median breach\) (\w+); fixed median rule would (\w+)(?:, volume-weighted rule would (\w+))?/);
+  const committee = text.match(/^\s+committee: (\w+) \(signers: (.*?)\); code gate \(median breach(?: or maturity)?\) (\w+); fixed median rule would (\w+)(?:, volume-weighted rule would (\w+))?/);
   if (terms) { loan.terms = JSON.parse(terms[2]); loan.fixed = JSON.parse(terms[3]); continue; }
   if (vote && shock) { shock.votes.push({ label: vote[1], oracle: vote[2], topic: vote[3], seq: vote[4] ? +vote[4] : null, vote: vote[5].toLowerCase(), confidence: vote[6] === "-" ? null : +vote[6], refused: vote[7] ?? null, reason: vote[8] }); continue; }
   if (committee && shock) { Object.assign(shock, { decision: committee[1], signers: committee[2].split(", "), codeGate: committee[3] === "true", fixedRule: committee[4], vwapRule: committee[5] ?? null }); continue; }
   if (/^\s+reasoning:/.test(text)) continue; // full reasoning comes from the HCS message
+  const gate = text.match(/^\s+ok: code gate: matured \(LTV ([\d.]+) at the node's live median/);
+  if (gate && shock?.byNode) shock.ltvMedian = +gate[1];
   if (/^\s+ok:/.test(text)) { loan.events.push({ t, kind: "assert", text: text.replace(/^\s+ok:\s*/, "") }); continue; }
   if (/^HCS /.test(text)) { loan.events.push({ t, kind: "hcs", text: text.replace(/: SUCCESS.*/, "") }); continue; }
+  if (/^\[lender-node\] /.test(text)) { loan.events.push({ t, kind: "note", text: text.replace(/\s+/g, " ") }); continue; } // its decisions, also on HCS
   if (/^\s+/.test(text)) { loan.events.push({ t, kind: "note", text: text.trim() }); continue; }
   if (tx) { loan.events.push({ t, kind: tx[2] === "SUCCESS" ? "tx" : "rejected", text: tx[1], status: tx[2], txId: tx[3] ?? null }); continue; }
 }

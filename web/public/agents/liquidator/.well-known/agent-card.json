@@ -1,9 +1,9 @@
 {
   "name": "liquidator.keyring-credit.eth",
-  "description": "keyring-credit liquidator agent on Hedera testnet (account 0.0.11750350). Static discovery card generated from ENS liquidator.keyring-credit.eth at Sepolia block 12278104. There is no A2A message server: the agent publishes every decision on HCS topic 0.0.11750359; read it through the mirror node URL below.",
+  "description": "keyring-credit liquidator agent on Hedera testnet (account 0.0.11753073). Static discovery card generated from ENS liquidator.keyring-credit.eth at Sepolia block 12278864. There is no A2A message server: the agent publishes every decision on HCS topic 0.0.11753081; read it through the mirror node URL below.",
   "supportedInterfaces": [
     {
-      "url": "https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11750359/messages",
+      "url": "https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11753081/messages",
       "protocolBinding": "HEDERA-HCS",
       "protocolVersion": "1.0"
     }
@@ -12,7 +12,7 @@
     "organization": "keyring-credit",
     "url": "https://keyring-credit.vercel.app"
   },
-  "version": "ens-block-12278104",
+  "version": "ens-block-12278864",
   "documentationUrl": "https://keyring-credit.vercel.app/run.html#agent-liquidator",
   "capabilities": {
     "streaming": false,
@@ -25,11 +25,11 @@
         "params": {
           "ens": "liquidator.keyring-credit.eth",
           "hederaNetwork": "testnet",
-          "hederaAccount": "0.0.11750350",
-          "hederaTopic": "0.0.11750359",
-          "hederaPublicKey": "302d300706052b8104000a03220002df0c0706159663b701b5432e14ab08865dd91a14f271514c70470463265d9507",
-          "hcs14Uaid": "uaid:aid:5XiGHB9THRPX8KGEZbwSueJtpzVRosrijSaA6xSZ7aMKcfRtg6wgiSnfqXXmwVTRzB;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:testnet:0.0.11750350;domain=liquidator.keyring-credit.eth",
-          "erc8004AgentId": "394",
+          "hederaAccount": "0.0.11753073",
+          "hederaTopic": "0.0.11753081",
+          "hederaPublicKey": "302d300706052b8104000a032200033c1103a46427a78bf988885205700e253c502c311e45db6d662b673093df0e46",
+          "hcs14Uaid": "uaid:aid:6w2ACVVyRh5mCqNQkVWMNW5XUybAXpYF1qHufU9BGt1xZmDC2h2XrdTKpZYLHcpSqU;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:testnet:0.0.11753073;domain=liquidator.keyring-credit.eth",
+          "erc8004AgentId": "433",
           "erc8004Registry": "eip155:296:0x8004A818BFB912233c491871b3d84c89A494BD9e",
           "paymentPreference": "0x0001000002012800",
           "payIn": [

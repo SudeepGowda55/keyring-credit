@@ -1,6 +1,6 @@
 {
   "parent": "keyring-credit.eth",
-  "ensBlock": "12278104",
+  "ensBlock": "12278864",
   "network": "testnet",
   "note": "Generated from ENS by scripts/ens-agent-cards.ts. Each agent-card.json is an A2A v1.0 AgentCard for discovery; there is no A2A message server, the agents speak on HCS.",
   "agents": [

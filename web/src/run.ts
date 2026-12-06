@@ -3,7 +3,11 @@ import run from "./data/run.json";
 
 type Loan = (typeof run.loans)[number];
 const OUTCOME: Record<string, [string, string]> = { "loan-1": ["liquidated", KEYS.seize], "loan-2": ["repaid", KEYS.hold], "loan-3": ["safety exit", KEYS.borrower],
-  "loan-4": ["default liquidated", KEYS.seize] }; // loan 4: never repaid, liquidated at maturity (from the next run's data)
+  "loan-4": ["default liquidated", KEYS.seize] }; // loan 4: never repaid, liquidated at maturity by the lender node's own round
+const NUM = ["no", "one", "two", "three", "four", "five", "six"];
+const outcomes = run.loans.map((l) => OUTCOME[l.id]?.[0] ?? "").filter(Boolean).join(", ");
+// every model the run's HCS messages name (the lender agent's and each oracle's), not only the run's default
+const models = [...new Set([run.model, ...run.hcs.map((h) => (h.message as Record<string, any>).model).filter(Boolean)])].join(", ");
 const short = (h: string) => `${h.slice(0, 10)}…${h.slice(-6)}`;
 const label = (n: unknown) => String(n ?? "").replace(/\..*$/, ""); // "oracle-d.keyring-credit.eth" -> "oracle-d"
 // one readable line per HCS message type; anything unknown shows only the fields it has, never "undefined"
@@ -37,17 +41,17 @@ chrome("run", `
   <h1 class="display" data-engrave><span class="ln">The recorded</span><span class="ln"><em>run.</em></span></h1>
   <span class="recorded"><i></i>${esc(run.label)}</span>
   <p class="lede" style="margin-top:22px">Everything on this page comes from one end-to-end run (<span class="mono">npm run e2e</span>) on ${run.network === "local" ? "a local Hedera node" : `Hedera ${esc(run.network)}`}:
-  three loans, every balance asserted, every agent decision written to HCS${(run as any).processes ? `, each oracle a separate process with only its own key` : ""}. Model: <span class="mono">${esc(run.model)}</span>.</p>
+  ${NUM[run.loans.length] ?? run.loans.length} loans (${esc(outcomes)}), every balance asserted, every agent decision written to HCS${(run as any).processes ? `, each oracle a separate process with only its own key` : ""}. Models: <span class="mono">${esc(models)}</span>.</p>
   <div class="stats">
     <div class="stat rv"><b data-count="${run.assertions}">0</b><span>balance and status assertions, all passed</span></div>
-    <div class="stat rv"><b data-count="${run.loans.length}">0</b><span>loans: liquidated, repaid, safety exit</span></div>
+    <div class="stat rv"><b data-count="${run.loans.length}">0</b><span>loans: ${esc(outcomes)}</span></div>
     <div class="stat rv"><b data-count="${run.hcs.length}">0</b><span>HCS messages from ${new Set(run.hcs.map((h) => h.topic)).size} agent topics</span></div>
     <div class="stat rv"><b data-count="0">0</b><span>lending contracts or pooled accounts</span></div>
   </div>
 </header>
 
 <section class="block" style="padding-top:60px"><div class="wrap">
-  <span class="label">THE THREE LOANS</span>
+  <span class="label">THE ${(NUM[run.loans.length] ?? String(run.loans.length)).toUpperCase()} LOANS</span>
   <div class="loan-tabs" role="tablist">${run.loans.map((l, i) => `<button role="tab" aria-selected="${i === 0}" data-loan="${i}">${l.id.replace("-", " ")} · ${OUTCOME[l.id][0]}<small>asked ${l.askUsdc} · lent ${lentOf(l) ?? "?"} USDC against ${l.collateralHbar} HBAR · ${ensOf(l) ?? ""}</small></button>`).join("")}</div>
   <div id="loan"></div>
 </div></section>
@@ -75,7 +79,7 @@ chrome("run", `
   ${(run.ens ?? []).some((l: string) => l.includes("etherscan.io")) ? `<details class="ens-txs rv" style="margin-top:24px"><summary class="label">EVERY SEPOLIA TRANSACTION OF THE RUN (${run.ens.filter((l: string) => l.includes("etherscan.io")).length})</summary>
     <ol class="mono">${run.ens.filter((l: string) => /https:\/\//.test(l)).map((l: string) => { const i = l.lastIndexOf(": https://"); const url = l.slice(i + 2).replace("https://app.ens.domains/", "https://sepolia.app.ens.domains/"); // older runs logged the mainnet app, where these names do not exist
       return `<li>${esc(l.slice(0, i))}: <a href="${esc(url)}" target="_blank" rel="noopener">${l.includes("etherscan") ? "etherscan" : "ENS app (Sepolia)"}</a></li>`; }).join("")}</ol></details>` : ""}
-  <span class="label rv" style="display:block;margin-top:48px">RECORDED IN THE RUN</span>
+  <span class="label rv" style="display:block;margin-top:48px">RECORDED IN THE RUN${evo ? ` · THE DIRECTORY AS RESOLVED AT ITS START, BEFORE ${esc(label(evo.pruned)).toUpperCase()} WAS PRUNED AND ${esc(label(evo.added)).toUpperCase()} GROWN` : ""}</span>
   <div class="split" style="margin-top:16px">${run.agents.slice(0, 2).map(agentCard).join("")}</div>
   <div class="legs" style="margin-top:16px">${run.agents.slice(2).map(agentCard).join("")}</div>
 </div></section>`);
@@ -91,8 +95,8 @@ function loanView(l: Loan) {
     <div class="card shock rv"><span class="label">${(s as any).doctored ? `DOCTORED "LIVE" SNAPSHOT · ${esc(String((s as any).source))}` : (s as any).injected === false ? `LIVE MARKET · ${esc(String((s as any).source))}` : `INJECTED SHOCK · ${s.kind.toUpperCase()} · scripted scenario`} · LTV at median ${s.ltvMedian} vs line ${s.liqLtv}</span>
       <div class="venues">${Object.entries(s.venues).map(([k, p]) => `<span>${k} $${p}</span>`).join("")}</div>
       <div class="votes">${s.votes.map((v) => `<div class="vote"><span class="who">${v.oracle}</span><span class="v ${v.vote}${(v as any).refused ? " refused" : ""}">${v.vote.toUpperCase()}${(v as any).refused ? "<br>REFUSED" : ` ${v.confidence ?? ""}`}</span><p>${(v as any).refused ? `<b class="mono refused">refused: ${esc(String((v as any).refused))}</b> · ` : ""}${esc(v.reason)}</p></div>`).join("")}</div>
-      <div class="decision"><span>Committee <b>${s.decision}</b> · signers ${(s.signers ?? []).join(", ")} · fixed median rule would <b>${s.fixedRule}</b></span>
-      <span class="pill" style="background:${s.decision === "hold" ? KEYS.hold : KEYS.seize}">${s.decision.toUpperCase()}</span></div></div>`).join("");
+      <div class="decision"><span>Committee <b>${s.decision === "none" ? "no decision (no two matching votes)" : s.decision}</b> · signers ${(s.signers ?? []).join(", ") || "none"} · ${(s as any).byNode ? `code gate <b>${s.fixedRule}</b>: matured unpaid, not a price breach` : `fixed median rule would <b>${s.fixedRule}</b>`}</span>
+      <span class="pill" style="background:${s.decision === "liquidate" ? KEYS.seize : KEYS.hold}">${s.decision === "none" ? "NO DECISION" : s.decision.toUpperCase()}</span></div></div>`).join("");
   return `<div class="loan-grid">
     <div style="display:grid;gap:16px">
       <div class="card"><span class="label">${l.id.toUpperCase()} · borrower ${l.borrower}</span>

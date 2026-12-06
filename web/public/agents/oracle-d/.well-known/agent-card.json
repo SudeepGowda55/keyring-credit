@@ -1,9 +1,9 @@
 {
   "name": "oracle-d.keyring-credit.eth",
-  "description": "keyring-credit oracle depth-auditor agent on Hedera testnet (account 0.0.11750467). Static discovery card generated from ENS oracle-d.keyring-credit.eth at Sepolia block 12278104. There is no A2A message server: the agent publishes every decision on HCS topic 0.0.11750468; read it through the mirror node URL below.",
+  "description": "keyring-credit oracle depth-auditor agent on Hedera testnet (account 0.0.11753249). Static discovery card generated from ENS oracle-d.keyring-credit.eth at Sepolia block 12278864. There is no A2A message server: the agent publishes every decision on HCS topic 0.0.11753250; read it through the mirror node URL below.",
   "supportedInterfaces": [
     {
-      "url": "https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11750468/messages",
+      "url": "https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11753250/messages",
       "protocolBinding": "HEDERA-HCS",
       "protocolVersion": "1.0"
     }
@@ -12,7 +12,7 @@
     "organization": "keyring-credit",
     "url": "https://keyring-credit.vercel.app"
   },
-  "version": "ens-block-12278104",
+  "version": "ens-block-12278864",
   "documentationUrl": "https://keyring-credit.vercel.app/run.html#agent-oracle-d",
   "capabilities": {
     "streaming": false,
@@ -25,11 +25,11 @@
         "params": {
           "ens": "oracle-d.keyring-credit.eth",
           "hederaNetwork": "testnet",
-          "hederaAccount": "0.0.11750467",
-          "hederaTopic": "0.0.11750468",
-          "hederaPublicKey": "302d300706052b8104000a03220003ad1b1a9fca146ae05f3a9636077de12e0e1d95fc76400c00769ce7c233df3e00",
-          "hcs14Uaid": "uaid:aid:5A1R6Qtgxz3JjabwuiWk2b478SwWsbzsxz7ssXuT2CVCQhgpcvCtZzcwvRcC1tB4nT;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:testnet:0.0.11750467;domain=oracle-d.keyring-credit.eth",
-          "erc8004AgentId": "399",
+          "hederaAccount": "0.0.11753249",
+          "hederaTopic": "0.0.11753250",
+          "hederaPublicKey": "302d300706052b8104000a0322000213c54488006744e2a3ed312da604a04953a4e7a1837f959e19655c2c334a9819",
+          "hcs14Uaid": "uaid:aid:8bkudJLdgdfQXDRc7kaQsUxTTbtKWtYb2qNqYoo6WQwjfmGmjeWWvu4vyLvUAtVxz;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:testnet:0.0.11753249;domain=oracle-d.keyring-credit.eth",
+          "erc8004AgentId": "437",
           "erc8004Registry": "eip155:296:0x8004A818BFB912233c491871b3d84c89A494BD9e",
           "paymentPreference": "0x0001000002012800",
           "payIn": [

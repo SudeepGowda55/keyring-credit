@@ -48,7 +48,7 @@ const HUD: Record<Phase, [string, string]> = {
   exit: ["No agent signs · the exit fires", `The borrower repays directly; the immutable schedule returns ${home ? fmt(+home[1]) : "?"} HBAR at expiry.`],
 };
 const SIGN: Record<Phase, number[]> = { approve: [], open: [0, 1], wick: [2], crash: [1, 2], settle: [1, 2], exit: [] };
-const GEMS: Record<Phase, number[]> = { approve: [0, 0, 0], open: [0, 0, 0], wick: [1, -1, 1], crash: [-1, -1, -1], settle: [-1, -1, -1], exit: [0, 0, 0] };
+const GEMS: Record<Phase, number[]> = { approve: [0, 0, 0], open: [0, 0, 0], wick: wick.votes.map((v) => (v.vote === "hold" ? 1 : -1)), crash: [-1, -1, -1], settle: [-1, -1, -1], exit: [0, 0, 0] };
 
 const voteCard = (s: typeof wick) => `
   <div class="votes">${s.votes.map((v) => `<div class="vote"><span class="who">${v.oracle}</span><span class="v ${v.vote}">${v.vote.toUpperCase()} ${v.confidence}</span><p>${esc(v.reason)}</p></div>`).join("")}</div>
