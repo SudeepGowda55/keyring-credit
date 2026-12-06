@@ -71,8 +71,10 @@ both top-up policies are operator-written):
   [safety exit](https://hashscan.io/testnet/schedule/0.0.11757486), signed by oracle-a, oracle-b and oracle-d from their own processes).
 - **Who is running:** the lender node (live re-pricing every 10 min; asks its model whether to request a collateral
   top-up when the price drifts or volatility nears the line; opens a default round at maturity), oracle-a, oracle-b
-  (gpt-5.4) and oracle-d (Groq qwen) voting on live data every 10 min, and the borrower's own agent, which answers
-  top-up requests with its own model and a real HBAR transfer.
+  (gpt-5.4) and oracle-d (Groq qwen) voting on live data every 10 min (each writes its newest watch vote to its own ENS
+  `status` / `last-vote` with its own key, on change or every 30 min), and the borrower's own agent, which is running and
+  will answer a top-up request with its own model and a real HBAR transfer. No live top-up request has fired yet: the
+  model declined the only one (below).
 - **Watch it:** the "Live now" strip on [run.html#live-now](https://keyring-credit.vercel.app/run.html#live-now) reads each
   agent's newest HCS message and its ENS `status` / `last-vote` every 60 s. Borrower topic:
   [0.0.11757466](https://hashscan.io/testnet/topic/0.0.11757466).
