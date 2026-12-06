@@ -93,7 +93,8 @@ export async function mirrorTx(txId: string, scheduled = false) {
   return r.body?.transactions ?? [];
 }
 // Wait until the mirror node has ingested a transaction (so its balance views include it). Bounded: precheck failures never appear.
-export async function waitMirror(txId: string | null, timeoutMs = 60_000) {
+// shortcut: one fixed 180 s wait (testnet mirror lagged >60 s on 6 Dec and aborted an e2e); make it an env knob if it bites again
+export async function waitMirror(txId: string | null, timeoutMs = 180_000) {
   if (!mirrorBase || !txId) return;
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) { if ((await mirrorTx(txId)).length) return; await sleep(1500); }
