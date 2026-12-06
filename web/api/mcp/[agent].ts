@@ -8,13 +8,15 @@
 //   committee                the directory as ENS states it at one Sepolia block: committee.members / committee.threshold,
 //                            and lender, liquidator and each member's Hedera account, topic and endpoints (read here with viem)
 // The two A2A-backed tools call the A2A function over HTTP on the same origin, so each read has one implementation.
+// Lender only: quote_loan {usdc, collateralHbar, termDays, minLtv?} -> POST /api/quote (same origin): a quote from the pricing
+// agent (it calls a model, so not read-only in cost, but it opens, signs and posts nothing).
 import { BaseError, ContractFunctionRevertedError, createPublicClient, http, type Address } from "viem";
 import { sepolia } from "viem/chains";
 
 const PARENT = "keyring-credit.eth";
 const RPC = "https://ethereum-sepolia-rpc.publicnode.com";
 const UR: Address = "0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe"; // ENSv2 Universal Resolver (Sepolia)
-const TIMEOUT = 8000, A2A_TIMEOUT = 25000;
+const TIMEOUT = 8000, A2A_TIMEOUT = 55000; // quote_loan waits on a model call (api/quote.ts)
 const pub = createPublicClient({ chain: sepolia, transport: http(RPC, { timeout: TIMEOUT, retryCount: 1 }), batch: { multicall: true } });
 
 // newest first; initialize answers with the client's version when it is one of these, else the newest
@@ -23,6 +25,13 @@ const SERVER = { name: "keyring-credit-agent", title: "keyring-credit agent (rea
 const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const DECISIONS = ["terms", "decline", "open", "committee", "liquidation", "repaid", "vote", "watch", "decision", "topup-request", "topup-recorded"];
 const RO = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
+const QUOTE_TOOL = { name: "quote_loan", title: "Quote a loan from the pricing agent",
+  description: "Asks the lender's pricing agent (the live agent's prompt and code bounds, on live CoinGecko HBAR data) to price a USDC loan against HBAR collateral: bounded LTV, liquidation LTV, APR and term with the model's reasoning, or its decline, plus what fixed rules would say. termDays and minLtv (or, without minLtv, the full usdc) are hard requirements. A quote only: no loan is opened, nothing is signed or posted to HCS. Rate limited (5 a minute per IP, a daily cap).",
+  inputSchema: { type: "object", properties: { usdc: { type: "number", exclusiveMinimum: 0, description: "USDC asked" }, collateralHbar: { type: "number", exclusiveMinimum: 0, description: "HBAR offered as collateral" },
+    termDays: { type: "integer", minimum: 1, maximum: 60, description: "the term required, days" }, minLtv: { type: "number", exclusiveMinimum: 0, maximum: 1, description: "optional: the least LTV the borrower takes (minUsdc = minLtv x collateral value)" } },
+    required: ["usdc", "collateralHbar", "termDays"], additionalProperties: false },
+  annotations: { title: "Quote a loan from the pricing agent", readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true } };
+const toolsFor = (label: string) => (label === "lender" ? [...TOOLS, QUOTE_TOOL] : TOOLS);
 const TOOLS = [
   { name: "latest_decision", title: "Latest decision on HCS",
     description: "The agent's newest decision message from its own Hedera Consensus Service topic (read from the Hedera testnet mirror node; the topic is found through the agent's ENS name), with sequence number, consensus time and HashScan link. Optional type filters the decision kind.",
@@ -72,6 +81,16 @@ async function viaA2a(origin: string, label: string, data: Record<string, unknow
   const out = parts.find((p) => p.data && typeof p.data === "object")?.data;
   if (!t || t.status?.state !== "TASK_STATE_COMPLETED" || !out) return fail(summary, { a2aTask: t?.id ?? null, state: t?.status?.state ?? null, a2a: endpoint });
   return ok(summary, { ...out, a2aTask: t.id, a2a: endpoint });
+}
+async function quoteLoan(origin: string, args: Record<string, unknown>): Promise<ToolResult> {
+  let res;
+  try { res = await fetchJson(`${origin}/api/quote`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args) }); }
+  catch (e) { return fail(`quote endpoint did not answer (${(e as Error).name})`); }
+  const b = res.body;
+  if (res.status !== 200 || !b) return fail(b?.error ?? `quote endpoint answered ${res.status}`);
+  const t = b.terms;
+  return ok(b.decision === "decline" ? `The pricing agent declined: ${b.reasoning} (a quote only)` : `Quote: LTV ${t.ltv}, liquidation LTV ${t.liqLtv}, APR ${t.aprPct}%, ${t.termDays} d, ` +
+    `${b.principalUsdc} USDC${b.meetsRequirements ? "" : ` (misses: ${(b.misses ?? []).join("; ")})`}. ${b.reasoning} (a quote only: no loan is opened)`, b);
 }
 async function agentCard(origin: string, label: string): Promise<ToolResult> {
   const url = `${origin}/agents/${label}/.well-known/agent-card.json`;
@@ -131,6 +150,9 @@ async function callTool(origin: string, label: string, name: unknown, args: any)
     }
     case "agent_card": return agentCard(origin, label);
     case "committee": return committee();
+    case "quote_loan":
+      if (label !== "lender") throw new RpcError(-32602, "quote_loan is the lender agent's tool: /api/mcp/lender");
+      return quoteLoan(origin, { usdc: a.usdc, collateralHbar: a.collateralHbar, termDays: a.termDays, ...(a.minLtv != null ? { minLtv: a.minLtv } : {}) });
     default: throw new RpcError(-32602, `Unknown tool: ${String(name).slice(0, 60)}`);
   }
 }
@@ -166,10 +188,10 @@ export async function POST(req: Request): Promise<Response> {
         const want = typeof params?.protocolVersion === "string" ? params.protocolVersion : "";
         return json({ jsonrpc: "2.0", id, result: { protocolVersion: VERSIONS.includes(want) ? want : VERSIONS[0], capabilities: { tools: { listChanged: false } },
           serverInfo: { ...SERVER, name: `${SERVER.name}-${label}`, title: `${label}.${PARENT} (read-only MCP)` },
-          instructions: `Read-only MCP server of the keyring-credit agent ${label}.${PARENT} (Hedera testnet, ENSv2 on Sepolia). It cannot open, price or sign anything: the agent acts only on its HCS topic. Tools read its newest HCS decision, a loan-N.${PARENT} record with its outcome, its A2A card from ENS, and the oracle committee. A2A: ${origin}/agents/${label}/.well-known/agent-card.json` } });
+          instructions: `Read-only MCP server of the keyring-credit agent ${label}.${PARENT} (Hedera testnet, ENSv2 on Sepolia). It cannot open or sign anything: the agent acts only on its HCS topic.${label === "lender" ? " Tool quote_loan asks its pricing agent for a quote (no loan is opened)." : " It cannot price anything."} Tools read its newest HCS decision, a loan-N.${PARENT} record with its outcome, its A2A card from ENS, and the oracle committee. A2A: ${origin}/agents/${label}/.well-known/agent-card.json` } });
       }
       case "ping": return json({ jsonrpc: "2.0", id, result: {} });
-      case "tools/list": return json({ jsonrpc: "2.0", id, result: { tools: TOOLS } });
+      case "tools/list": return json({ jsonrpc: "2.0", id, result: { tools: toolsFor(label) } });
       case "tools/call": return json({ jsonrpc: "2.0", id, result: await callTool(origin, label, params?.name, params?.arguments) });
       default: return rpcError(id, -32601, `Method not found: ${method.slice(0, 60)}`);
     }
