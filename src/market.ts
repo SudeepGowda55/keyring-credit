@@ -7,21 +7,46 @@ export type Market = { source: string; spot: number; change7dPct: number; change
 const pct = (a: number, b: number) => Math.round(((b - a) / a) * 1000) / 10;
 const r6 = (x: number) => Math.round(x * 1e6) / 1e6;
 
-async function coingecko(path: string): Promise<any> {
+/** One CoinGecko read. `tries`: how many attempts (with 10 s, 20 s, 30 s backoff between them: the public API rate-limits). */
+async function coingecko(path: string, tries = 4): Promise<any> {
   for (let i = 0; ; i++) {
     const r = await fetch(`https://api.coingecko.com/api/v3${path}`, { signal: AbortSignal.timeout(20_000) }).catch(() => null);
     if (r?.ok) return r.json();
-    if (i >= 3) throw new Error(`coingecko ${path}: HTTP ${r?.status ?? "timeout"}`);
-    await new Promise((res) => setTimeout(res, 10_000 * (i + 1))); // the public API rate-limits
+    if (i >= tries - 1) throw new Error(`coingecko ${path}: HTTP ${r?.status ?? "timeout"}`);
+    await new Promise((res) => setTimeout(res, 10_000 * (i + 1)));
   }
 }
+
+/** The 30-day daily chart (prices and volumes), read once per process and shared by marketInputs and liveSnapshot. Kept
+ *  `ttlMs` (1 h); concurrent callers share one request; a failed read is never cached. Once there is a copy, a refresh gets ONE
+ *  attempt and a failure (a 429) serves the old copy at once, so a vote never waits a minute of backoff for a month of history;
+ *  the next refresh is then tried only after `retryMs` (5 min), not on every call while the API is rate-limiting. */
+export const MONTH_TTL_MS = 3_600_000, MONTH_RETRY_MS = 300_000;
+export const MONTH_PATH = "/coins/hedera-hashgraph/market_chart?vs_currency=usd&days=30&interval=daily";
+export function monthCache(read: (path: string, tries: number) => Promise<any>, now = () => Date.now(), ttlMs = MONTH_TTL_MS, retryMs = MONTH_RETRY_MS) {
+  let copy: { data: any; at: number } | null = null, retryAt = 0, inflight: Promise<{ data: any; stale: boolean }> | null = null;
+  return function month(): Promise<{ data: any; stale: boolean }> {
+    if (copy && now() - copy.at <= ttlMs) return Promise.resolve({ data: copy.data, stale: false });
+    if (copy && now() < retryAt) return Promise.resolve({ data: copy.data, stale: true });
+    if (!inflight) {
+      const old = copy;
+      inflight = read(MONTH_PATH, old ? 1 : 4)
+        .then((data) => { copy = { data, at: now() }; return { data, stale: false }; },
+          (e) => { if (old) { retryAt = now() + retryMs; return { data: old.data, stale: true }; } throw e; })
+        .finally(() => { inflight = null; });
+    }
+    return inflight;
+  };
+}
+const month30 = monthCache(coingecko);
 
 // PRICE_SOURCE=coingecko (live public API; the default off-local) or fixture (a dated CoinGecko snapshot; the local default, reproducible).
 export async function marketInputs(): Promise<Market> {
   let closes: number[], source: string;
   if (process.env.PRICE_SOURCE === "coingecko") {
-    closes = ((await coingecko("/coins/hedera-hashgraph/market_chart?vs_currency=usd&days=30&interval=daily")) as { prices: [number, number][] }).prices.map(([, p]) => r6(p));
-    source = "coingecko live";
+    const m = await month30();
+    closes = (m.data as { prices: [number, number][] }).prices.map(([, p]) => r6(p));
+    source = m.stale ? "coingecko live (30-day history from an earlier read: the refresh failed)" : "coingecko live";
   } else {
     const f = JSON.parse(readFileSync("fixtures/hbar-30d.json", "utf8"));
     closes = f.dailyCloses;
@@ -68,7 +93,7 @@ export async function liveSnapshot(): Promise<Snapshot> {
   const prices = day.prices as [number, number][];
   const hourly = Array.from({ length: 12 }, (_, i) => { const at = prices.at(-1)![0] - (11 - i) * 3600_000;
     return r6(prices.reduce((b, p) => (Math.abs(p[0] - at) < Math.abs(b[0] - at) ? p : b))[1]); });
-  const month = await coingecko("/coins/hedera-hashgraph/market_chart?vs_currency=usd&days=30&interval=daily");
+  const month = (await month30()).data; // shared with marketInputs, cached 1 h (the 30-day average volume barely moves)
   const vols = (month.total_volumes as [number, number][]).map(([, v]) => v);
   const volume24hVsAvg = Math.round((vols.at(-1)! / (vols.slice(0, -1).reduce((a, b) => a + b, 0) / (vols.length - 1))) * 100) / 100;
   return { kind: "live", venues, depthUsd2pct: depth, trades15m: {}, volume1hUsd: vol, volume24hVsAvg, hourlyMedian: hourly,

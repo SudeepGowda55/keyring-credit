@@ -11,26 +11,35 @@
 //   round             votes on a market snapshot, and posts the vote to its own HCS topic. A snapshot labelled live is checked
 //                     against this oracle's OWN market read first (more than 3% apart: it votes hold and says why); an injected
 //                     scenario (wick, wash, crash) is accepted only if this process was started with DEMO_SCENARIOS=1
-//                     A loan past maturity whose lenders the ledger shows unpaid is a default: it votes liquidate by rule
-//                     (no model call), priced at its own live median. Every vote carries the price it was cast at.
-//   sign-liquidation  if it voted liquidate on that loan in that round (and recently), the code gate holds at its OWN price (median
-//                     LTV past the line, or matured and unpaid; never if the borrower already paid lenders), and the transfer
-//                     matches the bound loan (token, owed legs) and its own plan, it signs
-//   timer (WATCH_SECONDS) re-checks every open loan in ENS against live market data and posts a "watch" vote
+//                     A loan past maturity whose lenders the ledger shows not paid in full (only payments tagged to the loan's
+//                     escrow count) is a default: it votes liquidate by rule (no model call), priced at its own live median.
+//                     Every vote carries the price it was cast at. If its own market history cannot be read it publishes a
+//                     hold refused "own-data-unavailable" (fail closed, on the record), never silence.
+//   sign-liquidation  if it voted liquidate on that loan in that round (and recently), the code gate holds at its OWN price (LTV
+//                     of what is still owed past the line, or matured and not paid in full; never once every lender is paid in
+//                     full), no lender gets more than its owed leg nor less than the unpaid rest this oracle reads (the lender node
+//                     schedules the rest; a full-owed schedule is accepted too), and the transfer matches the bound loan and its own plan, it signs
+//   timer (WATCH_SECONDS) re-reads its seat in ENS (committee.retired: it stops; removed from committee.members: it stops once no
+//                     open escrow holds its key), then re-checks every open loan whose escrow holds its key against live market
+//                     data and posts a "watch" vote
+//   stop              a "stop" message on the lender agent's topic is honoured only in demo mode (DEMO_SCENARIOS=1); otherwise
+//                     the oracle is stopped by its operator (SIGTERM), never by the lender agent's key
 // Started by the coordinator it gets a clean env and does not read .env (NO_DOTENV=1); it refuses to start if it can see any
 // signing key other than its own.
 import { AccountInfoQuery, PublicKey, ScheduleInfoQuery, ScheduleSignTransaction, TransactionId } from "@hashgraph/sdk";
 import { client, exec, hbarOf, log, network, operator, sleep } from "../hedera.ts";
-import { ensParent, ensPublic, KEY, resolveDirectory, UNIVERSAL_RESOLVER, type Directory } from "../ens.ts";
-import { publish } from "../hcs.ts";
+import { agentSelfWriter, ensParent, ensPublic, KEY, resolveDirectory, UNIVERSAL_RESOLVER, type Directory } from "../ens.ts";
+import { labelOf } from "./lender-policy.ts";
+import { publish as publishHcs } from "../hcs.ts";
 import { readTopic, lastSeq } from "../bus.ts";
 import { castVote, oracleNamed, type Ballot } from "./oracles.ts";
 import { admitSnapshot, marketInputs, median, ownLiveRead, type Market, type Snapshot } from "../market.ts";
 import { daysToMaturity, LIVE_SEIZE_SLACK, liquidateVoteProblem, liquidationPlan, liquidationProblems, voteKey, type CastVote } from "../math.ts";
-import { bindLoan, earlyMaturityProblem, keyContains, liquidationGateProblem, maturityVote, oracleExitProblems, scheduleFacts, type OpenTx, type TopicMsg } from "../checks.ts";
+import { bindLoan, earlyMaturityProblem, keyContains, liquidationGateProblem, liquidationLegsProblems, maturityVote, oracleExitProblems, scheduleFacts, seatDecision,
+  type OpenTx, type TopicMsg } from "../checks.ts";
 import { isSecretEnv, LLM_KEY_ENV, OWN_KEY_ENV } from "../coordinator.ts";
 import { KEEPER_BUFFER_BPS } from "./liquidator.ts";
-import { borrowerRepaidUsdc, EXIT_FEE_RESERVE, openTxFacts, scheduleSignatures } from "../protocol.ts";
+import { EXIT_FEE_RESERVE, loanRepayment, openTxFacts, scheduleSignatures } from "../protocol.ts";
 import { model } from "../llm.ts";
 
 const label = process.argv[2], persona = process.argv[3];
@@ -57,13 +66,26 @@ if (!meInEns || PublicKey.fromString(meInEns.publicKey).toStringRaw() !== myRaw)
 const myTopic = meInEns.topic;
 const lenderTopic = dir.lender.topic;
 const signer = { id: me.id, key: me.key };
+// EAC per agent: this oracle's own key (the secp256k1 key behind its account's EVM alias) holds the text role for "status" and
+// "last-vote" on its own ENS name's resolver and nothing else. After each committee-round vote (refusals included; not watch
+// votes) it writes them itself, one Sepolia tx, queued so a vote never waits for Sepolia. ENS_SELF_WRITES=0 turns it off.
+const ensSelf = process.env.ENS_SELF_WRITES !== "0" && me.key.type === "secp256k1"
+  ? agentSelfWriter(`0x${me.key.toStringRaw()}`, myName, { log: (l) => say(l), topic: String(myTopic), ensLog: process.env.RUN_DIR ? `${process.env.RUN_DIR}/ens.txt` : undefined }) : null;
+const publish: typeof publishHcs = async (topic, who, msg) => { const r = await publishHcs(topic, who, msg); ensSelf?.noteHcs(msg); return r; };
 let cursor = await lastSeq(lenderTopic);
 say(`up as ${myName} (${persona}, ${me.id}), ENS key matches; env holds no other key${process.env.NO_DOTENV === "1" ? ", .env not read" : ""}; ` +
   `${DEMO ? "DEMO MODE: injected scenarios accepted and labelled as such" : "injected scenarios refused"}; listening on ${dir.lender.name}'s topic ${lenderTopic} from #${cursor}; votes go to ${myTopic}`);
 console.log("READY");
 
-let market: Market | null = null, marketAt = 0;
-const marketNow = async () => { if (!market || Date.now() - marketAt > 30 * 60_000) { market = await marketInputs(); marketAt = Date.now(); } return market; };
+// The 30-day history the model reads (src/market.ts marketInputs: one shared read per process, cached 1 h, the old copy served
+// on a failed refresh). If even that fails, the last history this process used; if there is none, it throws (vote() then
+// publishes a hold refused own-data-unavailable).
+let market: Market | null = null;
+const marketNow = async () => {
+  try { market = await marketInputs(); }
+  catch (e: any) { if (!market) throw e; say(`market history read failed (${String(e.message).split("\n")[0]}): using the copy I read at ${market.source}`); }
+  return market;
+};
 const text = (name: string, key: string) => pub.getEnsText({ name, key, universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => null);
 // A loan's ENS records, as the lender agent wrote them (and may have rewritten them since): read fresh every time.
 const LOAN_KEYS = ["hedera.network", "hedera.escrow", "hedera.exitSchedule", "terms.ltv", "terms.liqLtv", "terms.apr", "terms.termDays", "loan.debtUsdc",
@@ -115,8 +137,9 @@ async function boundLoan(name: string) {
   if (early) return { ok: false as const, problems: [early], ens, keyHasMe: esc.keyHasMe };
   return { ...b, ens, keyHasMe: esc.keyHasMe };
 }
-const repaid = (l: { borrower: string; usdcToken: string; owed: { acct: string; amount: number }[]; openConsensus: string }) =>
-  borrowerRepaidUsdc({ borrower: l.borrower, token: l.usdcToken, owed: l.owed, sinceConsensus: l.openConsensus }).catch(() => null);
+/** What the borrower paid back on this loan, per lender (only payments tagged to its escrow); null if the ledger cannot be read. */
+const repaid = (l: { borrower: string; usdcToken: string; owed: { acct: string; amount: number }[]; openConsensus: string; escrow: string }) =>
+  loanRepayment({ borrower: l.borrower, token: l.usdcToken, owed: l.owed, escrow: l.escrow, sinceConsensus: l.openConsensus }).catch(() => null);
 const myVotes = new Map<string, CastVote>(); // round|loan -> my vote, the price it was cast at, whether it was an injected scenario, when
 
 // This oracle's own market read, to check a snapshot labelled live against: off-local, live CoinGecko venues, used only if the
@@ -150,13 +173,21 @@ async function round(r: any) {
       refused: a.refused, ens: myName, oracle: persona, vote: "hold", reason: a.reason });
     return;
   }
+  // a read that fails inside vote() (mirror node, RPC) is published as a refused hold: a round is never left without my answer
+  const unavailable = async (e: any, price: number) => {
+    const reason = `could not finish my vote: ${String(e?.message ?? e).split("\n")[0]}`;
+    say(`REFUSE ${r.round} ${r.loan}: ${reason}; voting HOLD (own-data-unavailable)`);
+    myVotes.delete(voteKey(r.round, r.loan)); // what is published is a hold: nothing from this round may authorise a signature
+    await publish(myTopic as any, signer, { type: "vote", round: r.round, loan: r.loan, shock: String(r.snap?.kind ?? "none"), data: "refused: own-data-unavailable",
+      refused: "own-data-unavailable", ens: myName, oracle: persona, vote: "hold", price, reason });
+  };
   if (a.demo) {
     say(`DEMO MODE: accepted injected scenario "${r.snap.kind}" for ${r.round} (DEMO_SCENARIOS=1; scripted, not market data)`);
-    return vote(r.snap.kind, r.loan, r.snap, r.round, { price: a.theirs, demo: true });
+    return vote(r.snap.kind, r.loan, r.snap, r.round, { price: a.theirs, demo: true }).catch((e) => unavailable(e, a.theirs));
   }
   // live and within tolerance of my own read: off-local I vote on my own snapshot (prices, depth, volume all mine)
   say(`${r.round}: the lender agent's live median ${a.theirs} is within tolerance of my own ${a.mine} (${own!.source})`);
-  return vote("live", r.loan, own!.snap ?? r.snap, r.round, { price: a.mine!, demo: false });
+  return vote("live", r.loan, own!.snap ?? r.snap, r.round, { price: a.mine!, demo: false }).catch((e) => unavailable(e, a.mine!));
 }
 
 async function vote(kind: string, loanName: string, snap: Snapshot, round: string, basis: { price: number; demo: boolean }) {
@@ -178,16 +209,29 @@ async function vote(kind: string, loanName: string, snap: Snapshot, round: strin
     return null;
   }
   const loan = bound.loan;
+  // a watch vote only on a loan whose escrow holds my key (a removed oracle watched loans keyed to the new committee)
+  if (kind === "watch" && !bound.keyHasMe) { say(`${loanName}: its escrow does not hold my key: no watch vote`); return null; }
   // the timer's list can go stale while it works through it: a loan that closed meanwhile gets no watch vote
   if (kind === "watch" && !(await isOpen(loanName, loan.escrow))) { say(`${loanName} closed since the timer listed it: no watch vote`); return null; }
   const escrowBal = await hbarOf(loan.escrow);
   if (escrowBal <= 0) return null;
   const nowSec = Date.now() / 1000;
   // past maturity the question is not the market but whether the lenders were paid: the ledger answers it, so code decides
-  const due = nowSec >= loan.maturitySec ? maturityVote({ nowSec, maturitySec: loan.maturitySec, repaidUsdc: await repaid(loan), debtUsdc: loan.debtUsdc }) : null;
+  const due = nowSec >= loan.maturitySec ? maturityVote({ nowSec, maturitySec: loan.maturitySec, repayment: await repaid(loan), debtUsdc: loan.debtUsdc }) : null;
   // the rule vote needs no market history: a failed history read must not cost a default its vote
+  let history: Market | null = null;
+  if (!due) {
+    history = await marketNow().catch(async (e) => {
+      const reason = `my 30-day market history could not be read (${String(e.message).split("\n")[0]}) and I have no earlier copy: hold (fail closed)`;
+      say(`REFUSE ${round} ${loanName}: ${reason}`);
+      if (kind !== "watch") await publish(myTopic as any, signer, { type: "vote", round, loan: loanName, shock: snap.kind, data: "refused: own-data-unavailable",
+        refused: "own-data-unavailable", ens: myName, oracle: persona, vote: "hold", price: basis.price, reason });
+      return null;
+    });
+    if (!history) return null;
+  }
   const b: Ballot = due ? { oracle: persona, vote: due.vote, confidence: 1, reason: due.reason, llm: "rule (maturity)" }
-    : await castVote(oracle!, { snap, market: await marketNow(), debtUsdc: loan.debtUsdc, collateralTinybar: escrowBal, liqLtv: loan.liqLtv,
+    : await castVote(oracle!, { snap, market: history!, debtUsdc: loan.debtUsdc, collateralTinybar: escrowBal, liqLtv: loan.liqLtv,
       daysToMaturity: daysToMaturity(loan.maturitySec, nowSec) });
   myVotes.set(voteKey(round, loanName), { vote: b.vote, price: basis.price, demo: basis.demo, at: Date.now() });
   say(`${round} ${loanName} ${kind}: ${b.vote.toUpperCase()} conf=${b.confidence ?? "-"} (${b.llm ?? "-"}) at price ${basis.price} :: ${b.reason}`);
@@ -226,15 +270,22 @@ async function checkLiquidation(r: any) {
   const keeper = dir.liquidator.account;
   const bal = await hbarOf(loan.escrow);
   const why = s.deleted ? ["deleted"] : [];
-  // the code gate, at the price this oracle voted at: a median breach, or matured with the lenders unpaid (item: no liquidation
-  // of a healthy loan before maturity, whatever the votes say)
+  // the code gate, at the price this oracle voted at: a breach, or matured with the lenders not paid in full (no liquidation of a
+  // healthy loan before maturity, whatever the votes say; none once every lender is paid in full)
+  const repayment = await repaid(loan);
   const gate = liquidationGateProblem({ debtUsdc: loan.debtUsdc, escrowTinybar: bal, price: mine.price, liqLtv: loan.liqLtv, nowSec: Date.now() / 1000,
-    maturitySec: loan.maturitySec, repaidUsdc: await repaid(loan) });
+    maturitySec: loan.maturitySec, repayment });
   if (gate) why.push(gate);
+  // each lender gets its unpaid rest: from what I read is still owed up to its full owed leg (the lender agent read the ledger a
+  // moment earlier); an unreadable ledger: exactly the full owed legs
+  const usdcLegs = tokens.find((t) => t.token === loan.usdcToken)?.transfers.filter((l) => l.amount > 0) ?? [];
+  const legWhy = liquidationLegsProblems(usdcLegs, { owed: loan.owed, remaining: repayment ? repayment.remaining : loan.owed });
+  why.push(...legWhy);
+  const payLegs = legWhy.length ? loan.owed : usdcLegs, due = payLegs.reduce((s, l) => s + l.amount, 0);
   // the seizure is priced from what this oracle voted on: the injected scenario in demo mode (exact), its own median for a live round
-  const plan = liquidationPlan({ debtUsdc: loan.debtUsdc, escrowTinybar: bal, price: mine.price, bufferBps: KEEPER_BUFFER_BPS });
+  const plan = liquidationPlan({ debtUsdc: due, escrowTinybar: bal, price: mine.price, bufferBps: KEEPER_BUFFER_BPS });
   why.push(...liquidationProblems({ hbar: legs(body?.transfers?.accountAmounts), tokens, escrow: loan.escrow, escrowBal: bal, keeper, borrower: loan.borrower,
-    seize: plan.seize, exact: mine.demo, usdcToken: loan.usdcToken, owed: loan.owed, debtUsdc: loan.debtUsdc, slackFraction: LIVE_SEIZE_SLACK }));
+    seize: plan.seize, exact: mine.demo, usdcToken: loan.usdcToken, owed: payLegs, debtUsdc: due, slackFraction: LIVE_SEIZE_SLACK }));
   return why;
 }
 const acctNum = (x: any) => `0.0.${x?.accountNum?.toString()}`;
@@ -264,20 +315,46 @@ async function isOpen(name: string, escrow: string) {
   const exitId = await text(name, "hedera.exitSchedule");
   return !(exitId && (await scheduleSignatures(exitId).then((s) => !!s.executedAt || s.deleted).catch(() => false)));
 }
+let wasMember = dir.committee.members.some((m) => m.name === myName);
+/** committee.members (null: unreadable or invalid, e.g. blanked mid-run: unknown, never "removed") and committee.retired. */
+async function mySeat(keyedOpenLoans: number | null) {
+  const members = await resolveDirectory({ network, pub }).then((d) => { dir = d; return d.committee.members.map((m) => labelOf(m.name)); }).catch(() => null);
+  const retired = await pub.getEnsText({ name: `committee.${parent}`, key: KEY.retired, universalResolverAddress: UNIVERSAL_RESOLVER })
+    .then((v) => (v ?? "").split(",").map((x) => x.trim()).filter(Boolean)).catch(() => null);
+  if (members?.includes(label)) wasMember = true;
+  return seatDecision({ label, members, retired, wasMember, keyedOpenLoans });
+}
 async function watch() {
-  const open: string[] = [];
+  const open: { name: string; escrow: string }[] = [];
+  // a failed read (ENS, mirror node) makes the list uncertain: then a removed oracle does not stop on it (see mySeat)
+  let unsure = false;
+  const read = (name: string, key: string) => pub.getEnsText({ name, key, universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => { unsure = true; return null; });
   for (let n = 1, miss = 0; miss < 3 && n < 200; n++) {
     const name = `loan-${n}.${parent}`;
-    const [escrow, net] = await Promise.all([text(name, "hedera.escrow"), text(name, "hedera.network")]);
+    const [escrow, net] = await Promise.all([read(name, "hedera.escrow"), read(name, "hedera.network")]);
     if (!escrow) { miss++; continue; }
     miss = 0;
-    if (net === network && await isOpen(name, escrow)) open.push(name); // vote() binds the records before it votes
+    if (net !== network) continue;
+    const bal = await hbarOf(escrow).catch(() => { unsure = true; return 0; });
+    if (bal <= EXIT_FEE_RESERVE) continue;
+    if (await isOpen(name, escrow)) open.push({ name, escrow }); // vote() binds the records before it votes
   }
+  // which open loans' escrows hold my key (a failed read: unknown, so the count is unknown too)
+  let keyed: string[] | null = unsure ? null : [];
+  for (const o of open) {
+    if (!keyed) break;
+    const has = await escrowInfo(o.escrow).then((e) => e.keyHasMe).catch(() => null);
+    if (has === null) { keyed = null; break; }
+    if (has) keyed.push(o.name);
+  }
+  const seat = await mySeat(keyed ? keyed.length : null);
+  if (seat.stop) { say(seat.why); process.exit(0); }
+  if (!seat.why.startsWith("seated")) say(`timer: ${seat.why}`);
   if (!open.length) { say("timer: no open loans in ENS"); return; }
   const snap = await ownLive().catch((e) => { say(`timer: no watch votes: ${e.message}`); return null; });
   if (!snap) return;
   watchNo++;
-  for (const name of open) await vote("watch", name, snap, `watch-${watchNo}`, { price: median(Object.values(snap.venues)), demo: false });
+  for (const { name } of open) await vote("watch", name, snap, `watch-${watchNo}`, { price: median(Object.values(snap.venues)), demo: false }); // skips loans not keyed to me
 }
 
 for (;;) {
@@ -290,7 +367,11 @@ for (;;) {
       else if (r.type === "open" && typeof r.openTx === "string") await openTx(r.openTx).catch(() => null); // locally the record is gone after ~3 min: read it now
       else if (r.type === "round" && r.members?.includes(label)) await round(r);
       else if (r.type === "sign-liquidation" && r.signers?.includes(label)) await sign("liquidation", r, checkLiquidation);
-      else if (r.type === "stop" && (!r.who || r.who.includes(label))) { say("stopped by the lender agent's topic"); process.exit(0); }
+      else if (r.type === "stop" && (!r.who || r.who.includes(label))) {
+        // the lender agent's hot key must not be able to silence the committee: outside demo mode only the operator stops an oracle
+        if (DEMO) { say("stopped by the lender agent's topic (demo mode)"); process.exit(0); }
+        say(`ignored a "stop" message on the lender agent's topic (#${m.seq}): honoured only in demo mode (DEMO_SCENARIOS=1)`);
+      }
     }
     if (Date.now() >= nextWatch) { nextWatch = Date.now() + WATCH * 1000; await watch(); }
   } catch (e: any) { say(`error (continuing): ${e.message.split("\n")[0]}`); }
