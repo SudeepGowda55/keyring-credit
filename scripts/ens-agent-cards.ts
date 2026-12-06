@@ -25,11 +25,15 @@ const SITE = process.env.SITE_URL ?? "https://keyring-credit.vercel.app";
 const MIRROR: Record<string, string> = { testnet: "https://testnet.mirrornode.hedera.com", mainnet: "https://mainnet-public.mirrornode.hedera.com" };
 const OUT = new URL("../web/public/agents/", import.meta.url);
 // agent-context sentence once the endpoint is live (src/ensRecords.ts A2A_SENTENCE said there is no A2A message server)
-const ENDPOINT_SENTENCE = "A2A agent card at agent-endpoint[a2a]; it names a read-only A2A JSON-RPC endpoint (skills: latest decision from this agent's HCS topic, a loan's ENS record). The agent acts only on HCS. No MCP endpoint.";
+// and since web/api/mcp/[agent].ts: the MCP server named by agent-endpoint[mcp] (scripts/ens-mcp-records.ts sets it and this sentence)
+const MCP_SENTENCE = "MCP server at agent-endpoint[mcp] (Streamable HTTP, read-only tools: latest_decision, loan_status, agent_card, committee).";
+const PRE_MCP_SENTENCE = "A2A agent card at agent-endpoint[a2a]; it names a read-only A2A JSON-RPC endpoint (skills: latest decision from this agent's HCS topic, a loan's ENS record). The agent acts only on HCS. No MCP endpoint.";
+const ENDPOINT_SENTENCE = PRE_MCP_SENTENCE.replace("No MCP endpoint.", MCP_SENTENCE);
 // what agent-context said before the endpoint existed (A2A_SENTENCE until src/ensRecords.ts takes ENDPOINT_SENTENCE): kept literally,
 // so --set-ens still finds and replaces it on chain once A2A_SENTENCE itself is the new text
 const OLD_A2A_SENTENCE = "A2A agent card at agent-endpoint[a2a] (for discovery: skills, HCS topic, ERC-8004 id, payment; there is no A2A message server, the agent speaks only on HCS). No MCP endpoint.";
 const endpointUrl = (label: string) => `${SITE.replace(/\/$/, "")}/api/a2a/${label}`;
+const mcpUrl = (label: string) => `${SITE.replace(/\/$/, "")}/api/mcp/${label}`;
 const pub = ensPublic(ensRpc());
 const dir = await resolveDirectory({ parent, network, pub });
 const block = BigInt(dir.block);
@@ -52,14 +56,14 @@ for (const c of agents) {
   rmSync(new URL(".well-known/", dirUrl), { recursive: true, force: true }); // an old static card here would shadow the live one
   writeFileSync(new URL("agent-card.snapshot.json", dirUrl), JSON.stringify(card, null, 2) + "\n");
   written.push({ label, name: c.name, url: a2aUrl(SITE, label) });
-  console.log(`snapshot ${c.name} -> web/public/agents/${label}/agent-card.snapshot.json (served live at ${a2aUrl(SITE, label)})`);
+  console.log(`snapshot ${c.name} -> web/public/agents/${label}/agent-card.snapshot.json (served live at ${a2aUrl(SITE, label)}; MCP ${mcpUrl(label)})`);
 }
 // cards of names no longer in the directory (a retired oracle) go away with it
 for (const l of readdirSync(OUT, { withFileTypes: true }))
   if (l.isDirectory() && !written.some((w) => w.label === l.name)) { rmSync(new URL(`${l.name}/`, OUT), { recursive: true }); console.log(`removed the card of ${l.name}.${parent} (not in the directory)`); }
 writeFileSync(new URL("index.json", OUT), JSON.stringify({ parent, ensBlock: dir.block, network,
-  note: "Generated from ENS by scripts/ens-agent-cards.ts. Each url is an A2A v1.0 AgentCard built from ENS on request (web/api/a2a/[agent].ts); snapshot is the static fallback written at ensBlock. Its JSONRPC interface is a read-only endpoint (latest HCS decision, loan records and outcomes). The agents act on HCS.",
-  agents: written.map((w) => ({ ...w, snapshot: `${SITE.replace(/\/$/, "")}/agents/${w.label}/agent-card.snapshot.json`, endpoint: endpointUrl(w.label) })) }, null, 2) + "\n");
+  note: "Generated from ENS by scripts/ens-agent-cards.ts. Each url is an A2A v1.0 AgentCard built from ENS on request (web/api/a2a/[agent].ts); snapshot is the static fallback written at ensBlock. Its JSONRPC interface is a read-only endpoint (latest HCS decision, loan records and outcomes); mcp is a read-only MCP server (Streamable HTTP) over the same reads plus the committee directory. The agents act on HCS.",
+  agents: written.map((w) => ({ ...w, snapshot: `${SITE.replace(/\/$/, "")}/agents/${w.label}/agent-card.snapshot.json`, endpoint: endpointUrl(w.label), mcp: mcpUrl(w.label) })) }, null, 2) + "\n");
 
 if (args.includes("--set-ens")) {
   const pk = process.env.ENS_PK as Hex | undefined;
@@ -73,7 +77,7 @@ if (args.includes("--set-ens")) {
     const records: Record<string, string> = {};
     if (cur !== w.url) records[KEY.a2a] = w.url;
     if (context && !context.includes(ENDPOINT_SENTENCE)) {
-      const old = [NO_A2A_SENTENCE, OLD_A2A_SENTENCE, A2A_SENTENCE].find((x) => context.includes(x));
+      const old = [NO_A2A_SENTENCE, OLD_A2A_SENTENCE, A2A_SENTENCE, PRE_MCP_SENTENCE].find((x) => context.includes(x));
       if (old) records[KEY.context] = context.replace(old, ENDPOINT_SENTENCE);
     }
     if (!Object.keys(records).length) { console.log(`${w.name}: agent-endpoint[a2a] already set`); continue; }

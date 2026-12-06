@@ -1,6 +1,6 @@
 {
   "name": "oracle-a.keyring-credit.eth",
-  "description": "keyring-credit oracle venue-watcher agent on Hedera testnet (account 0.0.11754875). Static snapshot generated from ENS oracle-a.keyring-credit.eth at Sepolia block 12279961; served only when the live ENS read fails. Read-only A2A JSON-RPC endpoint: https://keyring-credit.vercel.app/api/a2a/oracle-a (skills latest-decision and loan; public HCS and ENS reads, no key, no model call). The agent acts only on HCS: every decision it makes is a message on topic 0.0.11754889, readable through the mirror node interface below.",
+  "description": "keyring-credit oracle venue-watcher agent on Hedera testnet (account 0.0.11754875). Static snapshot generated from ENS oracle-a.keyring-credit.eth at Sepolia block 12280395; served only when the live ENS read fails. Read-only A2A JSON-RPC endpoint: https://keyring-credit.vercel.app/api/a2a/oracle-a (skills latest-decision and loan; public HCS and ENS reads, no key, no model call). MCP (Streamable HTTP, stateless, read-only tools latest_decision, loan_status, agent_card, committee): https://keyring-credit.vercel.app/api/mcp/oracle-a. The agent acts only on HCS: every decision it makes is a message on topic 0.0.11754889, readable through the mirror node interface below.",
   "supportedInterfaces": [
     {
       "url": "https://keyring-credit.vercel.app/api/a2a/oracle-a",
@@ -16,13 +16,18 @@
       "url": "https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11754889/messages",
       "protocolBinding": "HEDERA-HCS",
       "protocolVersion": "1.0"
+    },
+    {
+      "url": "https://keyring-credit.vercel.app/api/mcp/oracle-a",
+      "protocolBinding": "MCP",
+      "protocolVersion": "2025-06-18"
     }
   ],
   "provider": {
     "organization": "keyring-credit",
     "url": "https://keyring-credit.vercel.app"
   },
-  "version": "ens-block-12279961",
+  "version": "ens-block-12280395",
   "documentationUrl": "https://keyring-credit.vercel.app/run.html#agent-oracle-a",
   "capabilities": {
     "streaming": false,

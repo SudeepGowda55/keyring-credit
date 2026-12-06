@@ -1,6 +1,6 @@
 {
   "name": "liquidator.keyring-credit.eth",
-  "description": "keyring-credit liquidator agent on Hedera testnet (account 0.0.11754879). Static snapshot generated from ENS liquidator.keyring-credit.eth at Sepolia block 12279961; served only when the live ENS read fails. Read-only A2A JSON-RPC endpoint: https://keyring-credit.vercel.app/api/a2a/liquidator (skills latest-decision and loan; public HCS and ENS reads, no key, no model call). The agent acts only on HCS: every decision it makes is a message on topic 0.0.11754888, readable through the mirror node interface below.",
+  "description": "keyring-credit liquidator agent on Hedera testnet (account 0.0.11754879). Static snapshot generated from ENS liquidator.keyring-credit.eth at Sepolia block 12280395; served only when the live ENS read fails. Read-only A2A JSON-RPC endpoint: https://keyring-credit.vercel.app/api/a2a/liquidator (skills latest-decision and loan; public HCS and ENS reads, no key, no model call). MCP (Streamable HTTP, stateless, read-only tools latest_decision, loan_status, agent_card, committee): https://keyring-credit.vercel.app/api/mcp/liquidator. The agent acts only on HCS: every decision it makes is a message on topic 0.0.11754888, readable through the mirror node interface below.",
   "supportedInterfaces": [
     {
       "url": "https://keyring-credit.vercel.app/api/a2a/liquidator",
@@ -16,13 +16,18 @@
       "url": "https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11754888/messages",
       "protocolBinding": "HEDERA-HCS",
       "protocolVersion": "1.0"
+    },
+    {
+      "url": "https://keyring-credit.vercel.app/api/mcp/liquidator",
+      "protocolBinding": "MCP",
+      "protocolVersion": "2025-06-18"
     }
   ],
   "provider": {
     "organization": "keyring-credit",
     "url": "https://keyring-credit.vercel.app"
   },
-  "version": "ens-block-12279961",
+  "version": "ens-block-12280395",
   "documentationUrl": "https://keyring-credit.vercel.app/run.html#agent-liquidator",
   "capabilities": {
     "streaming": false,

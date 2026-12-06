@@ -1,6 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/x402/market.ts": { "maxDuration": 60 },
+    "api/mcp/*.ts": { "maxDuration": 30 }
+  },
   "rewrites": [
-    { "source": "/agents/:label/.well-known/agent-card.json", "destination": "/api/a2a/:label?card=1&agent=:label" }
+    { "source": "/agents/:label/.well-known/agent-card.json", "destination": "/api/a2a/:label?card=1&agent=:label" },
+    { "source": "/agents/:label/mcp", "destination": "/api/mcp/:label?agent=:label" }
   ]
 }

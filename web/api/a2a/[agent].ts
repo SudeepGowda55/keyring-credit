@@ -199,15 +199,18 @@ export type CardInput = { name: string; label: string; role: string; account: st
 export function buildCard(a: CardInput, source: "live" | "snapshot") {
   const kind = a.label === "lender" ? "lender" : a.label === "liquidator" ? "liquidator" : "oracle";
   const url = `${a.site.replace(/\/$/, "")}/api/a2a/${a.label}`;
+  const mcp = `${a.site.replace(/\/$/, "")}/api/mcp/${a.label}`; // read-only MCP server over the same reads (web/api/mcp/[agent].ts), named by agent-endpoint[mcp]
   return {
     name: a.name,
     description: `keyring-credit ${a.role} agent on Hedera ${a.network} (account ${a.account}). ` +
       (source === "live" ? `Card built from ENS ${a.name} at Sepolia block ${a.ensBlock} when it was requested (cached up to 60 s). `
         : `Static snapshot generated from ENS ${a.name} at Sepolia block ${a.ensBlock}; served only when the live ENS read fails. `) +
       `Read-only A2A JSON-RPC endpoint: ${url} (skills latest-decision and loan; public HCS and ENS reads, no key, no model call). ` +
+      `MCP (Streamable HTTP, stateless, read-only tools latest_decision, loan_status, agent_card, committee): ${mcp}. ` +
       `The agent acts only on HCS: every decision it makes is a message on topic ${a.topic}, readable through the mirror node interface below.`,
     supportedInterfaces: [{ url, protocolBinding: "JSONRPC", protocolVersion: "1.0" }, { url, protocolBinding: "JSONRPC", protocolVersion: "0.3" },
-      { url: `${a.mirror}/api/v1/topics/${a.topic}/messages`, protocolBinding: "HEDERA-HCS", protocolVersion: "1.0" }],
+      { url: `${a.mirror}/api/v1/topics/${a.topic}/messages`, protocolBinding: "HEDERA-HCS", protocolVersion: "1.0" },
+      { url: mcp, protocolBinding: "MCP", protocolVersion: "2025-06-18" }],
     provider: { organization: "keyring-credit", url: a.site },
     version: `ens-block-${a.ensBlock}`,
     ...(a.web ? { documentationUrl: a.web } : {}),
