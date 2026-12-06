@@ -1,8 +1,8 @@
 # Keyring Credit
 
-**Live:** [keyring-credit.vercel.app](https://keyring-credit.vercel.app) · [the testnet run, with the live ENS directory check](https://keyring-credit.vercel.app/run.html#ens-live) · [demo video](#demo-video)
+**Live:** [keyring-credit.vercel.app](https://keyring-credit.vercel.app) · [a loan open now, agents running](#live-now) · [the testnet run, with the live ENS directory check](https://keyring-credit.vercel.app/run.html#ens-live) · [demo video](#demo-video)
 
-USDC loans backed by HBAR on Hedera with **no lending contract and no pooled custody**. Each loan's collateral sits in its
+Loans in test USDC (tUSDC, an HTS token we issue on testnet) backed by HBAR on Hedera, with **no lending contract and no pooled custody**. Each loan's collateral sits in its
 own Hedera account keyed 2-of-3 (borrower, lender agent, oracle committee). Lenders never deposit; they grant a native
 token allowance. AI agents price the loans and decide liquidations, each oracle in its own process with its own key, and
 every decision is written to HCS. **ENS is the only directory of who those agents are:** the escrow key is built from ENS
@@ -58,12 +58,32 @@ live data, made before any model is asked; step 5 you run yourself.
 
 Every moment with its transactions: [docs/evidence.md](docs/evidence.md).
 
-## Live state
+## Live now
 
-The agents of the recorded run stopped when the run ended: the newest messages on their topics are lender #49, oracle-a
-#17, oracle-b #16 and oracle-d #9, all at about 02:16 UTC on 6 Dec 2026 (read from the mirror node at 04:17 UTC). Whether
-any agent is posting right now is shown by the "Live now" strip on [run.html](https://keyring-credit.vercel.app/run.html) once the
-site is next deployed (unit-tested; seen locally only in the idle state); it reads each agent's newest HCS message and its ENS `status` / `last-vote` every 60 s.
+Since **05:46 UTC on 6 Dec 2026** (agents up at 05:45) one real loan is open on Hedera testnet with demo modes off, and its agents run as
+separate long-lived processes on the operator's laptop (operator-run: the operator is the lender and funded the borrower;
+both top-up policies are operator-written):
+
+- **The loan:** [`loan-25.keyring-credit.eth`](https://sepolia.app.ens.domains/loan-25.keyring-credit.eth), 0.06084 tUSDC
+  against 5 HBAR, priced by the lender agent's model (gpt-5.4) on live data at LTV 0.25, liquidation line 0.40, 22% APR,
+  2 days ([open](https://hashscan.io/testnet/transaction/0.0.11754874@1796535992.031673955),
+  [escrow 0.0.11757485](https://hashscan.io/testnet/account/0.0.11757485),
+  [safety exit](https://hashscan.io/testnet/schedule/0.0.11757486), signed by oracle-a, oracle-b and oracle-d from their own processes).
+- **Who is running:** the lender node (live re-pricing every 10 min; asks its model whether to request a collateral
+  top-up when the price drifts or volatility nears the line; opens a default round at maturity), oracle-a, oracle-b
+  (gpt-5.4) and oracle-d (Groq qwen) voting on live data every 10 min, and the borrower's own agent, which answers
+  top-up requests with its own model and a real HBAR transfer.
+- **Watch it:** the "Live now" strip on [run.html#live-now](https://keyring-credit.vercel.app/run.html#live-now) reads each
+  agent's newest HCS message and its ENS `status` / `last-vote` every 60 s. Borrower topic:
+  [0.0.11757466](https://hashscan.io/testnet/topic/0.0.11757466).
+- **First 20 minutes (read at 06:07 UTC):** every oracle voted HOLD on live prices (LTV 0.251 against the 0.40 line), and
+  at 06:06 the price had drifted 0.52% past the agreed LTV, so the lender node asked its model, which declined a top-up
+  (only 0.03 HBAR would restore the LTV, under the 0.1 HBAR minimum; the line was 2.5 daily sigmas away)
+  ([decision on HCS](https://hashscan.io/testnet/transaction/0.0.11754874@1796537160.925797056)). The lender's first
+  evaluation got a CoinGecko 429 and skipped a round.
+- **Not yet:** nobody repays it. The lender node asks its model about a top-up when the LTV drifts 0.5% past the agreed
+  one (a deliberately tight, operator-set trigger) or the line is under 2 daily sigmas away (at most every 20 min, 0.1 to 2 HBAR per request); the model decides, and no move is injected. Unrepaid, a default round opens at maturity (8 Dec, 05:46 UTC) if the lender node is still running;
+  otherwise the exit returns the collateral on 9 Dec.
 
 The topics: [lender 0.0.11754887](https://hashscan.io/testnet/topic/0.0.11754887), [oracle-a 0.0.11754889](https://hashscan.io/testnet/topic/0.0.11754889),
 [oracle-b 0.0.11754890](https://hashscan.io/testnet/topic/0.0.11754890) and [oracle-d 0.0.11755039](https://hashscan.io/testnet/topic/0.0.11755039).
@@ -110,14 +130,14 @@ Step by step, with the ENS records, the oracle checks and the AI measurement: [d
 
 | Ask | Status | Where |
 |---|---|---|
-| An AI agent decides on and executes a DeFi action on testnet | **met** | The LLM priced `loan-20` from live data and the open ran as one atomic transfer ([open](https://hashscan.io/testnet/transaction/0.0.11754874@1796522082.042953224), [log line 102](evidence/e2e-testnet.txt#L102)), and it declined a risky quote ([decline on HCS](https://hashscan.io/testnet/transaction/0.0.11754874@1796522051.175328143)); the committee votes that moved money came on an injected crash in demo mode ([liquidation](https://hashscan.io/testnet/schedule/0.0.11755056)). |
+| An AI agent decides on and executes a DeFi action on testnet | **met** | The LLM priced `loan-20` from live data and the open ran as one atomic transfer ([open](https://hashscan.io/testnet/transaction/0.0.11754874@1796522082.042953224), [log line 102](evidence/e2e-testnet.txt#L102)), and it declined a risky quote ([decline on HCS](https://hashscan.io/testnet/transaction/0.0.11754874@1796522051.175328143)); the same agent priced the loan that is [open now](#live-now) (`loan-25`, demo modes off); the committee votes that moved money came on an injected crash in demo mode ([liquidation](https://hashscan.io/testnet/schedule/0.0.11755056)). |
 | Public repo, README with setup, architecture, how the agent decides | **met** | [Run it](#run-it), [how it works](docs/how-it-works.md#how-it-works), [where the AI is load-bearing](docs/how-it-works.md#where-the-ai-is-load-bearing). |
 | Demo video ≤ 5 min | **met, dated** | [docs/keyring-credit-demo.mp4](docs/keyring-credit-demo.mp4), 4 min; it shows the 5 Dec runs, before the latest fixes. |
 | Extra: reacts to live data | **met** | Each oracle checks CoinGecko against the SaucerSwap pool read on chain and refuses when they disagree ([log line 132](evidence/e2e-testnet.txt#L132), [log line 371](evidence/e2e-testnet.txt#L371)). |
 | Extra: guardrails | **met** | Bounds on every model number, 2-of-3 keys, own-data checks, and a rewritten ENS loan record refused by every oracle ([log line 356](evidence/e2e-testnet.txt#L356)); a dust repayment did not block a default ([log line 410](evidence/e2e-testnet.txt#L410), [470](evidence/e2e-testnet.txt#L470)). |
 | Extra: decision audit trail on HCS | **met** | One topic per agent ([lender agent 0.0.11754887](https://hashscan.io/testnet/topic/0.0.11754887)), exported in `evidence/hcs-testnet.jsonl`. |
 | Extra: multiple agents coordinating | **met** | Oracles in their own processes with their own keys: oracle-a, -b and -c on OpenAI gpt-5.4, the grown oracle-d on Qwen qwen3.8-27b via Groq ([who voted](docs/evidence.md#which-models-voted)); the lender node took `loan-23` to liquidation with no script step ([log line 461](evidence/e2e-testnet.txt#L461)). |
-| Extra: pays for its own data via x402 | **missing** | Free public APIs only. |
+| Extra: pays for its own data via x402 | **met** (local desk) | Each oracle can buy its market snapshot over standard x402 v2 (Hedera `exact` scheme, x402.org facilitator) at 0.001 HBAR a read from its own account ([client](src/x402.ts), [desk](web/api/x402/market.ts)). Four real paid reads against the desk served locally: [oracle-a](https://hashscan.io/testnet/transaction/0.0.9185802@1796534766.814059316), [oracle-b](https://hashscan.io/testnet/transaction/0.0.9185802@1796534784.981072696), [oracle-d](https://hashscan.io/testnet/transaction/0.0.9185802@1796534790.668642155), [oracle-a again](https://hashscan.io/testnet/transaction/0.0.9185802@1796534865.333618001); a replayed payment was refused. Team accounts pay the team operator. Verified locally before deploy; the [live](#live-now) oracles read free data until restarted with `MARKET_X402_URL`, so no paid read from the live run yet. |
 | Extra: on-chain identity (ERC-8004, HCS-14) | **met** | Every agent self-registers in ERC-8004 and holds an HCS-14 UAID, both checked before every open ([detail](docs/agent-identity.md)). |
 | Default handling (never-repaid loan) | **met** (demo clock) | `loan-23` matured with only dust repaid and was liquidated by rule for the unpaid rest before its exit ([schedule](https://hashscan.io/testnet/schedule/0.0.11755195), [log lines 466-471](evidence/e2e-testnet.txt#L466)). |
 
@@ -130,7 +150,7 @@ Step by step, with the ENS records, the oracle checks and the AI measurement: [d
 | Functional demo, no hard-coded values; working live demo link | **met** | [run.html](https://keyring-credit.vercel.app/run.html) resolves ENS in the browser, and tampering flips it to MISMATCH. |
 | Fleet as a subtree: spawn, prune, regrow | **met** | oracle-c was pruned and oracle-d grown ([committee.members](https://sepolia.etherscan.io/tx/0x52e35c61eae68c4b63abf3d030e9bdd09804076386db924c0689709a97b0b364)), and oracle-c's name was retired ([retire](https://sepolia.etherscan.io/tx/0xa3c3d7373581cfdc5f84852378d5537856532927547c35d9c63b8613010dbc59)). |
 | Enhanced Access Control: delegate rights to edit specific records | **met** | Each agent's own key may write only `status` and `last-vote` on its own resolver ([log line 69](evidence/e2e-testnet.txt#L69), [an own write](https://sepolia.etherscan.io/tx/0xa799241d546b7c246d1c9013e8a8aa21e589bf26a777d0ec8caf0f6caaaf8e7c)); each loan name is written once, then the lender's role is revoked ([revoke](https://sepolia.etherscan.io/tx/0x55c00c7123f66f5b2fe21050a77cf29f24aa7b8de54c4732100b68e22d80f55d), [log line 404](evidence/e2e-testnet.txt#L404)). |
-| Publish what an agent does and how to reach it (MCP or A2A) | **met** (A2A) · MCP **missing** | `agent-context` and `agent-endpoint[a2a]` on every name point at an A2A v1.0 card ([lender's card](https://keyring-credit.vercel.app/agents/lender/.well-known/agent-card.json)) with a read-only endpoint ([try it](#live-state)). The card is now built from ENS on each request and the `loan` skill returns each loan's outcome; both are unit-tested and were run locally against Sepolia and the mirror node, and go live with the next deploy (until then the site serves the static cards). |
+| Publish what an agent does and how to reach it (MCP or A2A) | **met** (A2A; MCP records, server verified locally before deploy) | `agent-context` and `agent-endpoint[a2a]` on every name point at an A2A v1.0 card built from ENS on each request ([lender's card](https://keyring-credit.vercel.app/agents/lender/.well-known/agent-card.json), header `x-card-source: ens-live`) with a read-only endpoint whose `loan` skill returns each loan's outcome ([try it](#live-now)). Every name also carries `agent-endpoint[mcp]`, a stateless MCP server (Streamable HTTP; tools `latest_decision`, `loan_status`, `agent_card`, `committee`; [code](web/api/mcp/%5Bagent%5D.ts)), checked locally with the official MCP SDK client: [lender](https://sepolia.etherscan.io/tx/0xe4c9027c45a2df7ace665cc8df87b647f82b1b2ded8114bc9f026b481398bca2), [liquidator](https://sepolia.etherscan.io/tx/0x75be6c736e88b8832d3915f9f9c802d339e9cc5446112a3ef6cef19742c89c10), [oracle-a](https://sepolia.etherscan.io/tx/0x57ac3082d1707d476caf22b966bc95c996c7b3ca73ad810cea4e685d8db0c48e), [oracle-b](https://sepolia.etherscan.io/tx/0x54b981278a072c075f943321f25c8eda2341359ca613780af74ab83531d5e50c), [oracle-d](https://sepolia.etherscan.io/tx/0xed8f9295d42d5e240f04115fdafc4ed967e39d69e222422b8744136cfe5f8fcf). |
 | Link the name to an on-chain agent registry | **met** | ERC-8004 on Hedera testnet, attested by ENSIP-25 `agent-registration[…]` on every name ([registry](https://hashscan.io/testnet/contract/0x8004A818BFB912233c491871b3d84c89A494BD9e)). |
 | List the accounts it operates, with signed consent (ENSIP-28) | **met** | Every name's consent proof recovers to its account by ENSIP-28 ecrecover as written, 5 of 5 ([log line 74](evidence/e2e-testnet.txt#L74)). |
 | Declare payment assets and chains (ENSIP-31) | **met** | `payment-preference` on every name, and the lender agent paid each voter at the address its name resolves to ([payment](https://hashscan.io/testnet/transaction/0.0.11754874@1796523378.497088089), [log lines 532-540](evidence/e2e-testnet.txt#L532)). |
@@ -158,9 +178,11 @@ One line each; the full text is in [docs/honest-limits.md](docs/honest-limits.md
 - **The demo clock, demo mode and one machine.** Exits and the default loan's maturity run minutes after the open,
   injected scenarios are accepted only in demo mode, and one operator runs every agent on one laptop.
 - **Own market data is two free public sources**, and a 429 can still silence an oracle for a round.
-- **Origination pricing has no committee**, and the lender agent's key is the hot key for lenders' allowances.
+- **Origination pricing has no committee.**
+- **The lender agent's key can spend lenders' approved tUSDC.** Allowances name its account as spender, so whoever holds that key can draw every lender's remaining allowance (each bounded and revocable); it cannot move collateral alone.
+- **A ledger flood can block liquidation.** A borrower who sends about 2,000 cheap transactions from its own account (roughly $0.20 in fees) stops the oracles reading its repayment history, so they refuse every liquidation; at the exit the borrower gets the collateral back and keeps the principal.
 - **Agents down at maturity:** the exit returns the collateral and the lenders are not repaid.
-- **ENS is on Sepolia, not mainnet. No x402 and no MCP server.**
+- **ENS is on Sepolia, not mainnet.** The x402 desk and the MCP server were verified locally before deploy; the x402 payments move between team accounts, and the live oracles do not pay yet.
 
 ## Run it
 

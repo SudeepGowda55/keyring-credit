@@ -152,13 +152,13 @@ Every agent name under the parent carries, besides its Hedera records:
   the latest Sepolia block on each request (cached 60 s; it adds the agent's own `status` / `last-vote` records). If ENS
   cannot be read it serves the static snapshot `scripts/ens-agent-cards.ts` writes to
   `web/public/agents/<label>/agent-card.snapshot.json` (response header `x-card-source: static-snapshot`); a retired or
-  unknown name answers 404. This is unit-tested and was run locally against Sepolia; it goes live with the next deploy, and
-  until then the deployed site serves the older static cards. The card lists two interfaces: a read-only A2A JSON-RPC endpoint,
+  unknown name answers 404. This is live in production (`curl -sI https://keyring-credit.vercel.app/agents/oracle-a/.well-known/agent-card.json`
+  shows `x-card-source: ens-live`). The card lists two interfaces: a read-only A2A JSON-RPC endpoint,
   `https://keyring-credit.vercel.app/api/a2a/<label>` (`web/api/a2a/[agent].ts`: A2A 1.0 `SendMessage`/`GetTask` and 0.3 `message/send`/`tasks/get`;
   skills `latest-decision` and `loan`; no key, no model call; the `loan` skill also returns the loan's outcome, joined
   from its open message on the lender topic: repaid, liquidated (liquidator topic) or the safety exit's result, with the tx
-  link, and `latest-decision` names both the run alias and the ENS loan, e.g. "terms for loan-3 (ENS loan-24)"), and the agent's HCS topic, where it actually acts. No MCP
-  endpoint.
+  link, and `latest-decision` names both the run alias and the ENS loan, e.g. "terms for loan-3 (ENS loan-24)"), and the agent's HCS topic, where it actually acts.
+- `agent-endpoint[mcp]`: a read-only MCP server per agent (`/api/mcp/<label>`, Streamable HTTP, tools `latest_decision`, `loan_status`, `agent_card`, `committee`; no key, no model call).
 - `accounts[<chain>]` and `accounts[<chain>][<account>]` (ENSIP-28, data records; chain 296 on Hedera testnet): the Hedera
   account the agent operates, with a consent proof signed by that account's own key: an EIP-712 `Consent` binding this
   name's namehash, the Hedera chain, the account and an expiry, under the domain "ENS Name Owned Accounts" on Sepolia.

@@ -161,11 +161,11 @@ is in the repo and covered by `npm test`, but has not yet run on Hedera testnet.
 - **An oracle cannot check an exit's amount when it signs it**, because the escrow is still empty then; the borrower's
   guardian checks the amount before the open. Until the open message exists, "one exit per escrow" is kept in each oracle
   process's memory.
-- **No x402.** Market data comes from free public APIs. **No MCP server.** The A2A endpoint (`web/api/a2a/[agent].ts`)
+- **x402 and MCP were verified locally before deploy.** Oracles can buy their CoinGecko snapshot over x402 from a team-run desk (`web/api/x402/market.ts`), paying the team operator from team accounts; four paid reads settled on testnet against a locally served desk, and a failed payment falls back to the free feed. The live oracles read free data until restarted with `MARKET_X402_URL`. The 30-day history is still read free, so a 429 can still hit. The MCP server (`web/api/mcp/[agent].ts`) is read-only like A2A. The A2A endpoint (`web/api/a2a/[agent].ts`)
   is read-only: it answers the latest decision from an agent's HCS topic, and a loan's ENS record with its outcome joined
   from the mirror node; it cannot ask an agent to act, and holds no key and calls no model. The agents act only on HCS. The
-  agent cards are built from ENS on request, with the static snapshot as the fallback when ENS cannot be read (unit-tested
-  and run locally against Sepolia; live after the next deploy, until then the site serves the static cards).
+  agent cards are built from ENS on request, with the static snapshot as the fallback when ENS cannot be read (live in
+  production: the deployed card answers with `x-card-source: ens-live`).
 - **The lender agent's HCS "stop".** An oracle honours a `stop` message on the lender agent's topic only in demo mode
   (`DEMO_SCENARIOS=1`, which the full story sets); otherwise it logs it as ignored, so the lender agent's hot key cannot
   silence the committee outside a demo (**unit-tested; runs in the next testnet run**). Oracles are stopped by their
