@@ -8,7 +8,7 @@
 //     the OPERATOR account (the test token's treasury): operator-run, labelled as such on HCS.
 //   RUN_DIR=runs/<time>/live npx tsx scripts/live-loan.ts runs/<time> open
 //     the e2e's open path, live: the borrower's request -> the lender agent's model prices it from live CoinGecko data (the borrower
-//     requires a LIVE_TERM_DAYS term, 1 or 2) -> escrow keyed to the ENS committee -> immutable safety exit, signed by the running
+//     requires a LIVE_TERM_DAYS term, 1-60) -> escrow keyed to the ENS committee -> immutable safety exit, signed by the running
 //     oracle processes (start scripts/watch.ts --oracles FIRST) -> the borrower's guardian (own ENS read) -> atomic open -> HCS open
 //     message -> ENS loan-N record written by the lender agent's per-run EVM key (funded and granted by the ENS owner, ENS_PK).
 //     Maturity is the full term (non-demo oracles accept nothing shorter); the exit fires one day later.
@@ -22,7 +22,7 @@ import { exec, hbarOf, linkOf, link, log, mirror, network, newAccount, operator,
 import { createEscrow, createExit, EXIT_FEE_RESERVE, openLoan, openMessage, verifyBeforeOpen, type Leg } from "../src/protocol.ts";
 import { awaitSignatures } from "../src/coordinator.ts";
 import { createTopic, publish, runDir } from "../src/hcs.ts";
-import { exitExpirySeconds, formatOwed, interestFor, principalFor } from "../src/math.ts";
+import { BOUNDS, exitExpirySeconds, formatOwed, interestFor, principalFor } from "../src/math.ts";
 import { liveSnapshot, marketInputs, median } from "../src/market.ts";
 import { model } from "../src/llm.ts";
 import { quoteTerms } from "../src/agents/lender.ts";
@@ -40,7 +40,7 @@ if (!new RegExp(`^${run}/live\\d*$`).test(runDir)) throw new Error(`set RUN_DIR=
 const num = (k: string, d: number) => { const v = Number(process.env[k] ?? d); if (!Number.isFinite(v) || v < 0) throw new Error(`${k} must be a non-negative number`); return v; };
 const COLLATERAL = num("LIVE_COLLATERAL_HBAR", 5), SPARE = num("LIVE_BORROWER_SPARE_HBAR", 3), TERM = num("LIVE_TERM_DAYS", 2), RESERVE = num("LIVE_RESERVE_HBAR", 10);
 if (COLLATERAL > 5 || COLLATERAL < 1) throw new Error("LIVE_COLLATERAL_HBAR must be 1..5");
-if (![1, 2].includes(TERM)) throw new Error("LIVE_TERM_DAYS must be 1 or 2");
+if (!Number.isInteger(TERM) || TERM < BOUNDS.termDays[0] || TERM > BOUNDS.termDays[1]) throw new Error(`LIVE_TERM_DAYS must be a whole number ${BOUNDS.termDays.join("-")}`);
 const ASK_LTV = num("LIVE_ASK_LTV", 0.6), MIN_LTV = num("LIVE_MIN_LTV", 0.25); // the borrower's ask and the least it takes, as LTVs of its collateral
 if (ASK_LTV > 0.6 || MIN_LTV > ASK_LTV) throw new Error("need LIVE_MIN_LTV <= LIVE_ASK_LTV <= 0.6");
 const LENDER_HBAR = 4, ORACLE_HBAR = 2, KEEPER_HBAR = 0.7, KEEPER_USDC = 1 * U, ALLOWANCE = 1 * U; // targets, topped up only to these
