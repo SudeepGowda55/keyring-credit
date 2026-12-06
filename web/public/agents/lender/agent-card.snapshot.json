@@ -1,6 +1,6 @@
 {
   "name": "lender.keyring-credit.eth",
-  "description": "keyring-credit lender agent on Hedera testnet (account 0.0.11754874). Static discovery card generated from ENS lender.keyring-credit.eth at Sepolia block 12279641. Read-only A2A JSON-RPC endpoint: https://keyring-credit.vercel.app/api/a2a/lender (skills latest-decision and loan; public HCS and ENS reads, no key, no model call). The agent acts only on HCS: every decision it makes is a message on topic 0.0.11754887, readable through the mirror node interface below.",
+  "description": "keyring-credit lender agent on Hedera testnet (account 0.0.11754874). Static snapshot generated from ENS lender.keyring-credit.eth at Sepolia block 12279961; served only when the live ENS read fails. Read-only A2A JSON-RPC endpoint: https://keyring-credit.vercel.app/api/a2a/lender (skills latest-decision and loan; public HCS and ENS reads, no key, no model call). The agent acts only on HCS: every decision it makes is a message on topic 0.0.11754887, readable through the mirror node interface below.",
   "supportedInterfaces": [
     {
       "url": "https://keyring-credit.vercel.app/api/a2a/lender",
@@ -22,7 +22,7 @@
     "organization": "keyring-credit",
     "url": "https://keyring-credit.vercel.app"
   },
-  "version": "ens-block-12279641",
+  "version": "ens-block-12279961",
   "documentationUrl": "https://keyring-credit.vercel.app/run.html#agent-lender",
   "capabilities": {
     "streaming": false,
@@ -59,7 +59,7 @@
     {
       "id": "latest-decision",
       "name": "Latest decision on HCS",
-      "description": "Returns the agent's newest decision message from its own HCS topic (mirror node), with its sequence number and consensus time. Optional data field \"type\": one of terms, decline, open, committee, liquidation, repaid, vote, watch.",
+      "description": "Returns the agent's newest decision message from its own HCS topic (mirror node), with its sequence number and consensus time. Optional data field \"type\": one of terms, decline, open, committee, liquidation, repaid, vote, watch, decision.",
       "tags": [
         "hedera",
         "hcs",
@@ -72,8 +72,8 @@
     },
     {
       "id": "loan",
-      "name": "Read a loan's ENS record",
-      "description": "Resolves loan-N.keyring-credit.eth on Sepolia through the ENSv2 Universal Resolver (escrow, exit schedule, terms, debt, owed per lender) and adds the escrow's HBAR balance from the Hedera mirror node.",
+      "name": "Read a loan's ENS record and its outcome",
+      "description": "Resolves loan-N.keyring-credit.eth on Sepolia through the ENSv2 Universal Resolver (escrow, exit schedule, terms, debt and owed per lender as of opening) and joins what happened since from the Hedera mirror node: the run alias from its open message, then repaid, liquidation or safety-exit, with the transaction link, and the escrow's state now.",
       "tags": [
         "ens",
         "ensv2",

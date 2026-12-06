@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    { "source": "/agents/:label/.well-known/agent-card.json", "destination": "/api/a2a/:label?card=1&agent=:label" }
+  ]
+}

@@ -1,37 +1,42 @@
 {
   "parent": "keyring-credit.eth",
-  "ensBlock": "12279641",
+  "ensBlock": "12279961",
   "network": "testnet",
-  "note": "Generated from ENS by scripts/ens-agent-cards.ts. Each agent-card.json is an A2A v1.0 AgentCard; its JSONRPC interface is a read-only endpoint (latest HCS decision, loan records). The agents act on HCS.",
+  "note": "Generated from ENS by scripts/ens-agent-cards.ts. Each url is an A2A v1.0 AgentCard built from ENS on request (web/api/a2a/[agent].ts); snapshot is the static fallback written at ensBlock. Its JSONRPC interface is a read-only endpoint (latest HCS decision, loan records and outcomes). The agents act on HCS.",
   "agents": [
     {
       "label": "lender",
       "name": "lender.keyring-credit.eth",
       "url": "https://keyring-credit.vercel.app/agents/lender/.well-known/agent-card.json",
+      "snapshot": "https://keyring-credit.vercel.app/agents/lender/agent-card.snapshot.json",
       "endpoint": "https://keyring-credit.vercel.app/api/a2a/lender"
     },
     {
       "label": "liquidator",
       "name": "liquidator.keyring-credit.eth",
       "url": "https://keyring-credit.vercel.app/agents/liquidator/.well-known/agent-card.json",
+      "snapshot": "https://keyring-credit.vercel.app/agents/liquidator/agent-card.snapshot.json",
       "endpoint": "https://keyring-credit.vercel.app/api/a2a/liquidator"
     },
     {
       "label": "oracle-a",
       "name": "oracle-a.keyring-credit.eth",
       "url": "https://keyring-credit.vercel.app/agents/oracle-a/.well-known/agent-card.json",
+      "snapshot": "https://keyring-credit.vercel.app/agents/oracle-a/agent-card.snapshot.json",
       "endpoint": "https://keyring-credit.vercel.app/api/a2a/oracle-a"
     },
     {
       "label": "oracle-b",
       "name": "oracle-b.keyring-credit.eth",
       "url": "https://keyring-credit.vercel.app/agents/oracle-b/.well-known/agent-card.json",
+      "snapshot": "https://keyring-credit.vercel.app/agents/oracle-b/agent-card.snapshot.json",
       "endpoint": "https://keyring-credit.vercel.app/api/a2a/oracle-b"
     },
     {
       "label": "oracle-d",
       "name": "oracle-d.keyring-credit.eth",
       "url": "https://keyring-credit.vercel.app/agents/oracle-d/.well-known/agent-card.json",
+      "snapshot": "https://keyring-credit.vercel.app/agents/oracle-d/agent-card.snapshot.json",
       "endpoint": "https://keyring-credit.vercel.app/api/a2a/oracle-d"
     }
   ]
