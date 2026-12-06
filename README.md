@@ -95,6 +95,12 @@ both top-up policies are operator-written):
 - **Not yet:** nobody repays it. The lender node asks its model about a top-up when the LTV drifts 0.5% past the agreed
   one (a deliberately tight, operator-set trigger) or the line is under 2 daily sigmas away (at most every 20 min, 0.1 to 2 HBAR per request); the model decides, and no move is injected. Unrepaid, a default round opens at maturity (8 Dec, 05:46 UTC) if the lender node is still running;
   otherwise the exit returns the collateral on 9 Dec.
+- **If the agents look idle (written 6 Dec, 08:45 UTC):** they run on the operator's laptop under
+  `scripts/live-resume.sh` with no supervisor, and the oracle topics went silent from 07:50 to 08:19 UTC today after a
+  reboot until a manual restart. The lender and each oracle post to HCS about every 10 min, and the strip shows the age
+  of each newest message: if it is over 30 min old, the agents are down and the loan, escrow and exit stay as the chain
+  shows them. After maturity (8 Dec, 05:46 UTC) a running lender node opens a default round; if nothing runs, the exit
+  returns 4.95 HBAR to the borrower at 05:46 UTC on 9 Dec, and any topped-up HBAR stays in the escrow.
 
 The topics: [lender 0.0.11754887](https://hashscan.io/testnet/topic/0.0.11754887), [oracle-a 0.0.11754889](https://hashscan.io/testnet/topic/0.0.11754889),
 [oracle-b 0.0.11754890](https://hashscan.io/testnet/topic/0.0.11754890) and [oracle-d 0.0.11755039](https://hashscan.io/testnet/topic/0.0.11755039).
