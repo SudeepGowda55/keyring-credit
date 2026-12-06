@@ -119,20 +119,29 @@ export async function openTxFacts(txId: string): Promise<OpenTx | null> {
  *  there is no mirror node (local) or it cannot be read. */
 export async function loanRepayment(o: { borrower: string; token: string; owed: Owed; escrow: string; sinceConsensus: string; untilConsensus?: string | null;
   untagged?: boolean }): Promise<Repayment | null> {
-  const rows = await borrowerRows(o.borrower, o.sinceConsensus, o.untilConsensus ?? null);
-  return rows && repaymentOf(rows, { borrower: o.borrower, token: o.token, owed: o.owed, escrow: o.escrow, untagged: o.untagged, until: o.untilConsensus ?? null });
+  const read = await borrowerRows(o.borrower, o.sinceConsensus, o.untilConsensus ?? null);
+  if (!read) return null;
+  const r = repaymentOf(read.rows, { borrower: o.borrower, token: o.token, owed: o.owed, escrow: o.escrow, untagged: o.untagged, until: o.untilConsensus ?? null });
+  return read.truncated ? { ...r, truncated: read.rows.length } : r;
 }
 /** Micro-USDC counted toward the loan's owed legs (loanRepayment().paidUsdc). Without `escrow`, every payment from the borrower
  *  to these lenders since the open counts: right only when the borrower has no other loan with them. */
 export async function borrowerRepaidUsdc(o: { borrower: string; token: string; owed: Owed; sinceConsensus: string; escrow?: string }): Promise<number | null> {
-  const rows = await borrowerRows(o.borrower, o.sinceConsensus, null);
-  return rows && repaymentOf(rows, { ...o, escrow: o.escrow ?? null }).paidUsdc;
+  const read = await borrowerRows(o.borrower, o.sinceConsensus, null);
+  return read && repaymentOf(read.rows, { ...o, escrow: o.escrow ?? null }).paidUsdc;
 }
-async function borrowerRows(borrower: string, sinceConsensus: string, untilConsensus: string | null): Promise<any[] | null> {
+/** The borrower's ledger rows after the open, oldest first. null only when the mirror node cannot be read (HTTP error, timeout):
+ *  oracles then hold (fail closed). More rows than BORROWER_PAGES pages (a ledger flood of cheap transfers was enough to make
+ *  every oracle hold and the borrower keep the principal): the rows read are returned with `truncated`, and only the repayments in
+ *  them count (see Repayment.truncated for the limit). An honest borrower repays early in the window or through the atomic
+ *  repay, which empties the escrow (a liquidation then has nothing to take). */
+export const BORROWER_PAGES = 20;
+async function borrowerRows(borrower: string, sinceConsensus: string, untilConsensus: string | null): Promise<{ rows: any[]; truncated: boolean } | null> {
   if (!mirrorBase) return null;
-  return mirrorRows(`/api/v1/transactions?account.id=${borrower}&timestamp=gt:${sinceConsensus}${untilConsensus ? `&timestamp=lte:${untilConsensus}` : ""}&order=asc&limit=100`, 20)
-    .catch(() => null);
+  const first = `/api/v1/transactions?account.id=${borrower}&timestamp=gt:${sinceConsensus}${untilConsensus ? `&timestamp=lte:${untilConsensus}` : ""}&order=asc&limit=100`;
+  return mirrorRows(first, BORROWER_PAGES).then((rows) => ({ rows, truncated: false }), (e) => e instanceof TooManyRows ? { rows: e.rows, truncated: true } : null);
 }
+class TooManyRows extends Error { constructor(msg: string, readonly rows: any[]) { super(msg); } }
 /** Every row of a paged mirror-node transactions query; throws when it cannot be read or has more than `pages` pages (never a guess). */
 async function mirrorRows(first: string, pages: number): Promise<any[]> {
   const rows: any[] = [];
@@ -143,7 +152,7 @@ async function mirrorRows(first: string, pages: number): Promise<any[]> {
     rows.push(...(r.body.transactions ?? []));
     path = r.body.links?.next ?? null;
   }
-  if (path) throw new Error(`mirror node: more than ${pages * 100} transactions on ${first}`);
+  if (path) throw new TooManyRows(`mirror node: more than ${pages * 100} transactions on ${first}`, rows);
   return rows;
 }
 

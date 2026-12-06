@@ -235,7 +235,12 @@ export const repayMemo = (escrow: string) => `${REPAY_MEMO} ${escrow}`;
 
 /** What the borrower has paid back on ONE loan, per lender. `paid`: counted toward each lender's owed leg, capped at it (paying
  *  one lender twice does not pay another). `remaining`: each lender's unpaid rest, zero legs dropped. `settled`: nothing remains. */
-export type Repayment = { paid: Owed; remaining: Owed; paidUsdc: number; remainingUsdc: number; settled: boolean };
+export type Repayment = { paid: Owed; remaining: Owed; paidUsdc: number; remainingUsdc: number; settled: boolean;
+  /** the borrower's ledger after the open held more rows than an oracle reads (src/protocol.ts BORROWER_PAGES): only the rows read
+   *  counted, so a flood no longer makes the ledger "unreadable" (hold). shortcut: anyone (a lender too) can send into the borrower's
+   *  account, so a flood can hide a LATE plain-transfer repayment; the atomic repay empties the escrow and is unaffected. Upgrade:
+   *  read the repayment from the lenders' token-transfer history keyed by the escrow memo. */
+  truncated?: number };
 export function repaymentFrom(paidRaw: Owed, owed: Owed): Repayment {
   const paid = owed.map((l) => ({ acct: l.acct, amount: Math.min(l.amount, paidRaw.filter((p) => p.acct === l.acct).reduce((s, p) => s + p.amount, 0)) }));
   const remaining = owed.map((l, i) => ({ acct: l.acct, amount: l.amount - paid[i].amount })).filter((l) => l.amount > 0);
@@ -317,9 +322,10 @@ export function maturityVote(o: { nowSec: number; maturitySec: number; repayment
   const at = new Date(o.maturitySec * 1000).toISOString(), r = o.repayment;
   if (r === null) return { vote: "hold", reason: `matured at ${at}, but I could not read the ledger to see whether the lenders were repaid: hold (fail closed)` };
   if (r.settled) return { vote: "hold", reason: `matured at ${at}; the borrower repaid the lenders in full (${r.paidUsdc / 1e6} of ${o.debtUsdc / 1e6} USDC, tagged to this loan): not a default to liquidate` };
+  const busy = r.truncated ? ` (the borrower's account holds over ${r.truncated} transactions since the open; I counted the repayments in the first ${r.truncated}: ledger volume cannot block a default)` : "";
   if (r.paidUsdc > 0) return { vote: "liquidate", reason: `DEFAULT: matured at ${at} and the borrower repaid only ${r.paidUsdc / 1e6} of ${o.debtUsdc / 1e6} USDC to its lenders: ` +
-    `liquidate the unpaid ${r.remainingUsdc / 1e6} USDC by rule` };
-  return { vote: "liquidate", reason: `DEFAULT: matured at ${at} and the ledger shows no USDC from the borrower to its lenders for this loan since the open (${o.debtUsdc / 1e6} USDC owed): liquidate by rule` };
+    `liquidate the unpaid ${r.remainingUsdc / 1e6} USDC by rule${busy}` };
+  return { vote: "liquidate", reason: `DEFAULT: matured at ${at} and the ledger shows no USDC from the borrower to its lenders for this loan since the open (${o.debtUsdc / 1e6} USDC owed): liquidate by rule${busy}` };
 }
 
 /** The code gate an oracle applies before it signs a liquidation, with its OWN price: the LTV of what is still owed is at or past
