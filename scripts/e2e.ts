@@ -735,7 +735,7 @@ try {
               const r = await exec(`${l4.label}: ${HDUST} tinybar HBAR sent into escrow ${l4.escrow} after the lender node created liquidation schedule ${s.schedule_id} (dust)`,
                 new TransferTransaction().addHbarTransfer(operator.id, Hbar.fromTinybars(-HDUST)).addHbarTransfer(l4.escrow, Hbar.fromTinybars(HDUST)));
               hdust = { sched: String(s.schedule_id), schedAt: String(s.consensus_timestamp), txId: r.ok ? r.txId ?? null : null };
-            } else await new Promise((r) => setTimeout(r, 1500));
+            } else await new Promise((r) => setTimeout(r, 500)); // the dust must land before two oracles sign
           }
         })();
         log(`  ${l4.label}: the borrower does not repay. From here the script sends nothing but ${HDUST} tinybar of dust: the lender node (pid ${lenderNode.pid}) watches the loan on its own ` +
