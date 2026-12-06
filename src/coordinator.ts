@@ -13,7 +13,7 @@ import { decodeReserves, SAUCERSWAP_V1_HBAR_USDC } from "./market.ts";
 
 // What the oracle process must not inherit: every signing key and secret in this process's env (the ENS owner key, the operator
 // keys, any *_KEY / *_PK), and the operator ids. It gets back only its own account and key, and the one LLM key its model needs.
-// Each oracle runs on its own provider and model (src/llm.ts ORACLE_MODELS), so the one key differs per oracle.
+// Each oracle runs on the provider and model src/llm.ts ORACLE_MODELS assigns it, so the one key can differ per oracle.
 const STRIP = ["OPERATOR_EVM", "TESTNET_OPERATOR_ID", "MAINNET_OPERATOR_ID", "LOCAL_OPERATOR_ID", "OPERATOR_ID", "HEDERA_OPERATOR_ID"];
 export { isSecretEnv }; // defined in the pure ./agents/lender-policy.ts so the test checks the real predicate
 export const LLM_KEY_ENV = PROVIDERS[provider].keyEnv; // in an oracle process: the key of the provider it was started on

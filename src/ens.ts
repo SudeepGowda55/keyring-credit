@@ -12,6 +12,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { AGENT_REGISTRY, ensip25Key } from "./erc7930.ts";
 import { accountsKey, decodeAccounts, decodePayment, HEDERA_CHAIN, hederaCoinType, longZeroId, PAYMENT_KEY, pickPayment, proofKey, retiredContext, SELF_KEYS, selfRecordsFor,
   type PayAsset, type PayEntry } from "./ensRecords.ts";
+import { directoryProblems } from "./checks.ts";
 
 const load = (n: string) => JSON.parse(readFileSync(new URL(`./ens-abi/${n}.json`, import.meta.url), "utf8")) as { address: Address; abi: any[] };
 const REG = load("ETHRegistrar"), ETHREG = load("ETHRegistry"), RES = load("PermissionedResolverImpl"), USER = load("UserRegistryImpl"),
@@ -115,9 +116,15 @@ export async function resolveDirectory(o: { parent?: string; network: string; pu
   };
   const members = (await text(`committee.${parent}`, KEY.members)).split(",").map((s) => s.trim()).filter(Boolean);
   const threshold = Number(await text(`committee.${parent}`, KEY.threshold));
-  if (!Number.isInteger(threshold) || threshold < 1 || threshold > members.length) throw new Error(`ENS: committee threshold ${threshold} does not fit ${members.length} members`);
+  // a threshold of 1 would hand the committee's vote in every escrow to any single oracle
+  if (!Number.isInteger(threshold) || threshold < 2 || threshold > members.length)
+    throw new Error(`ENS: committee threshold ${threshold} does not fit ${members.length} members (at least 2, at most the member count)`);
   const [lender, liquidator, ...committee] = await Promise.all([card("lender"), card("liquidator"), ...members.map(card)]);
-  return { parent, block: blockNumber.toString(), lender, liquidator, committee: { threshold, members: committee } };
+  const dir = { parent, block: blockNumber.toString(), lender, liquidator, committee: { threshold, members: committee } };
+  // no member twice (key or account), no member key that is the lender agent's or the liquidator's (src/checks.ts directoryProblems)
+  const bad = directoryProblems(dir);
+  if (bad.length) throw new Error(`ENS: the committee under ${parent} cannot protect a borrower: ${bad.join("; ")}`);
+  return dir;
 }
 
 /** The PermissionedResolver resource that gates setText(<any name>, key, ...) for a setter role: keccak256(key) (what the resolver's
