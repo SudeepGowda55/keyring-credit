@@ -8,4 +8,5 @@ agents 393 to 397 and 399, lender topic 0.0.11750358, loans `loan-13` to `loan-1
 CoinGecko read. It ran the code from before the 6 Dec changes: no loan 4 (default liquidated at maturity), no lender node
 process, no SaucerSwap second price source, no open memo binding the terms, every oracle on gpt-5.4, agent accounts
 without an EVM alias (ENSIP-28 consent by Hedera key match), and one shared resolver for the loan names.
-It is superseded by the run of 5 Dec 22:56 UTC in the folder above.
+It is superseded by the run of 5 Dec 22:56 UTC (`../testnet-run-2026-12-05-r6/`), itself superseded by the run of
+6 Dec 01:47 UTC in the folder above.

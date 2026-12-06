@@ -1,0 +1,67 @@
+[
+ {
+  "ens": "lender.keyring-credit.eth",
+  "records": {
+   "hedera.network": "testnet",
+   "hedera.account": "0.0.11753068",
+   "hedera.topic": "0.0.11753080",
+   "hedera.publicKey": "302d300706052b8104000a03220002170d0889725da0246630405cb1870a0773e911cefd96af269dcdd2089d419467",
+   "hcs14.uaid": "uaid:aid:ECV4SsoKGGXtyvcvHD43XRGB1CKpfKgKqF6ZY2C6fK6kwkURBPUK76opgQXQXPL3N;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:testnet:0.0.11753068;domain=lender.keyring-credit.eth",
+   "erc8004.agentId": "432",
+   "hcs11Profile": "0.0.11753085",
+   "description": "keyring-credit lender agent"
+  }
+ },
+ {
+  "ens": "liquidator.keyring-credit.eth",
+  "records": {
+   "hedera.network": "testnet",
+   "hedera.account": "0.0.11753073",
+   "hedera.topic": "0.0.11753081",
+   "hedera.publicKey": "302d300706052b8104000a032200033c1103a46427a78bf988885205700e253c502c311e45db6d662b673093df0e46",
+   "hcs14.uaid": "uaid:aid:6w2ACVVyRh5mCqNQkVWMNW5XUybAXpYF1qHufU9BGt1xZmDC2h2XrdTKpZYLHcpSqU;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:testnet:0.0.11753073;domain=liquidator.keyring-credit.eth",
+   "erc8004.agentId": "433",
+   "hcs11Profile": "0.0.11753088",
+   "description": "keyring-credit liquidator agent"
+  }
+ },
+ {
+  "ens": "oracle-a.keyring-credit.eth",
+  "records": {
+   "hedera.network": "testnet",
+   "hedera.account": "0.0.11753070",
+   "hedera.topic": "0.0.11753082",
+   "hedera.publicKey": "302d300706052b8104000a0322000200537b16959628f47e17064c1012a818c6556622cd8a59932a5851c46a7f9905",
+   "hcs14.uaid": "uaid:aid:9v37tSYs1UmmEpTcVEvGuXwE7C2pMW3TgjeLgP6HGfi5vbxncpCiYQRxs4Us1SGqKL;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:testnet:0.0.11753070;domain=oracle-a.keyring-credit.eth",
+   "erc8004.agentId": "434",
+   "hcs11Profile": "0.0.11753092",
+   "description": "keyring-credit venue-watcher agent"
+  }
+ },
+ {
+  "ens": "oracle-b.keyring-credit.eth",
+  "records": {
+   "hedera.network": "testnet",
+   "hedera.account": "0.0.11753071",
+   "hedera.topic": "0.0.11753083",
+   "hedera.publicKey": "302d300706052b8104000a03220003137fe38e6735bf8cff0a38a3a55f7874529dbe621dea178cbbcbf498c8f66d82",
+   "hcs14.uaid": "uaid:aid:9Rgb96MCRqmRzW1jTUKtWXKXdEkPCjZZTmEmzTf7QRz6oF9SLMdUEjPSp4bzzDpFeL;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:testnet:0.0.11753071;domain=oracle-b.keyring-credit.eth",
+   "erc8004.agentId": "435",
+   "hcs11Profile": "0.0.11753096",
+   "description": "keyring-credit trend-reader agent"
+  }
+ },
+ {
+  "ens": "oracle-c.keyring-credit.eth",
+  "records": {
+   "hedera.network": "testnet",
+   "hedera.account": "0.0.11753072",
+   "hedera.topic": "0.0.11753084",
+   "hedera.publicKey": "302d300706052b8104000a03220002f914dfd832885771bce84efb7a5635d57fa7e604c5929765804235c50bec77af",
+   "hcs14.uaid": "uaid:aid:3DwTaAjvZF1E4WzgTfA6aBWrdxEQL6d3kHtLvYk2Z859uhsdmWVMaVVxNS53YcTbF5;uid=0;registry=self;proto=keyring-credit;nativeId=hedera:testnet:0.0.11753072;domain=oracle-c.keyring-credit.eth",
+   "erc8004.agentId": "436",
+   "hcs11Profile": "0.0.11753099",
+   "description": "keyring-credit risk-officer agent"
+  }
+ }
+]

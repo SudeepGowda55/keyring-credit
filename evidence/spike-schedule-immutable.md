@@ -29,10 +29,12 @@ funds. It still shows in the schedule's signature list.
 | [0.0.11754308](https://hashscan.io/testnet/schedule/0.0.11754308) | a client with no operator, the same exit signed by the lender agent only | lender agent |
 
 A client with no operator ran on testnet in this probe only. The run's own exits and liquidations are now created through such a
-client (`bareClient` in `src/hedera.ts`, used by `createExit` and `scheduleLiquidation` in `src/protocol.ts`); typechecked only,
-it runs in the next testnet run. Until then, schedule 0.0.11753375 (the lender node's default liquidation, created in the lender
-node's own process, whose client operator is the lender agent itself) is the example: its 4 signatures on the mirror node do not
-include the run operator 0.0.11742468's key.
+client (`bareClient` in `src/hedera.ts`, used by `createExit` and `scheduleLiquidation` in `src/protocol.ts`). It ran in the
+testnet run of 6 Dec 2026, 01:47 UTC (`evidence/e2e-testnet.txt`): the 4 signatures the mirror node lists on that run's
+schedules (loan 1's exit [0.0.11754985](https://hashscan.io/testnet/schedule/0.0.11754985), loan 3's exit
+[0.0.11755202](https://hashscan.io/testnet/schedule/0.0.11755202), the liquidations
+[0.0.11755056](https://hashscan.io/testnet/schedule/0.0.11755056) and [0.0.11755195](https://hashscan.io/testnet/schedule/0.0.11755195))
+are agent keys only; none is the run operator 0.0.11742468's key.
 
 ## Paying an EVM address credits the Hedera account behind it
 
