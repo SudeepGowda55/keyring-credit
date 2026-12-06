@@ -163,6 +163,12 @@ is in the repo and covered by `npm test`, but has not yet run on Hedera testnet.
 - **An oracle cannot check an exit's amount when it signs it**, because the escrow is still empty then; the borrower's
   guardian checks the amount before the open. Until the open message exists, "one exit per escrow" is kept in each oracle
   process's memory.
+- **HBAR topped up after the open is not covered by the pre-signed exit.** The exit is a fixed transfer of the collateral
+  minus a fee reserve (`scripts/live-loan.ts`: 4.95 HBAR on `loan-25`, whose escrow holds 5.1 HBAR after its 0.1 HBAR
+  top-up), and each oracle allows one exit per escrow. Topped-up HBAR returns on repayment (which sweeps the whole
+  balance) or liquidation, or with any two of the escrow's three keys (borrower, lender agent, committee). While the
+  agents are down past maturity the exit returns only the original amount, and the borrower may top up as much as its
+  budget allows (3 HBAR per loan by default).
 - **x402 and MCP are live; the money is the team's.** Oracles can buy their CoinGecko snapshot over x402 from a team-run desk (`web/api/x402/market.ts`), paying the team operator from team accounts; the live oracles have paid the production desk since 06:19 UTC on 6 Dec, and a failed payment falls back to the free feed. The desk is one shared data point for the whole committee: it caches one snapshot for 60 s, so every oracle gets the same CoinGecko numbers, and the team that runs it could shade them for all oracles at once. Each oracle's direct SaucerSwap read still has to agree within 3%, which bounds how far. The 30-day history is still read free, so a 429 can still hit. The MCP server (`web/api/mcp/[agent].ts`) is read-only like A2A. The A2A endpoint (`web/api/a2a/[agent].ts`)
   is read-only: it answers the latest decision from an agent's HCS topic, and a loan's ENS record with its outcome joined
   from the mirror node; it cannot ask an agent to act, and holds no key and calls no model. The agents act only on HCS. The

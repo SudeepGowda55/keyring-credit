@@ -195,6 +195,9 @@ One line each; the full text is in [docs/honest-limits.md](docs/honest-limits.md
 - **The lender agent's key can spend lenders' approved tUSDC.** Allowances name its account as spender, so whoever holds that key can draw every lender's remaining allowance (each bounded and revocable); it cannot move collateral alone.
 - **Ledger floods: closed for the borrower, open the other way.** A borrower who floods its own account with about 2,000 cheap transactions (roughly $0.20) used to stop the oracles reading its repayment history, so they refused every liquidation. Now an oracle counts the repayments in the first 2,000 rows after the open and votes; the flood no longer blocks a default ([src/protocol.ts](src/protocol.ts) `borrowerRows`). This path has not yet run on testnet. The limit: anyone, a lender included, can send into the borrower's account, so a flood can hide a late repayment made by plain transfer. The atomic repay empties the escrow, so it is not affected. The fix is to read repayments from the lenders' token history keyed by the escrow memo.
 - **Agents down at maturity:** the exit returns the collateral and the lenders are not repaid.
+- **Top-ups are outside the safety exit.** The exit is a fixed transfer signed at the open (4.95 HBAR on `loan-25`, whose
+  escrow now holds 5.1 HBAR). HBAR topped up after the open returns on repayment or liquidation, or with any two of the
+  escrow's three keys (borrower, lender agent, committee); the exit does not cover it.
 - **ENS is on Sepolia, not mainnet.** The x402 payments move between team accounts (team oracles pay the team operator), and the 30-day price history is still read free.
 
 ## Run it
