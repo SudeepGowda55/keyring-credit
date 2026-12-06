@@ -17,14 +17,17 @@ if (!p) throw new Error(`unknown LLM_PROVIDER ${provider}`);
 export const model = process.env.LLM_MODEL ?? p.model;
 const CACHE = "llm-cache";
 
-// Each oracle runs on its own model: four models on two API providers (OpenAI; Groq serving OpenAI's open-weight gpt-oss and
-// Alibaba's Qwen), so one vendor's bias or outage is not the whole
-// committee. Override with ORACLE_MODELS="oracle-a=openai:gpt-5.4,oracle-b=groq:openai/gpt-oss-20b,..." or ORACLE_MODELS=off
-// (every oracle on this process's provider and model).
+// Which model each oracle runs on. The defaults are what the 6 Dec 2026 testnet run used: the founding committee (oracle-a, -b, -c)
+// all on OpenAI gpt-5.4, and the oracle grown after a prune (oracle-d) on Alibaba's Qwen qwen3.8-27b served by Groq. So the
+// committee is one model until the first regrowth, then two models from two providers; it is not four different models.
+// (Measured before the run, scripts/committee-sample.ts: gpt-5.4-mini as trend-reader never voted liquidate, and Groq's daily
+// token limit for gpt-oss-120b ran out, so neither was seated.) Override per oracle with
+// ORACLE_MODELS="oracle-b=openai:gpt-5.4-mini,oracle-c=groq:openai/gpt-oss-120b,..." or ORACLE_MODELS=off (every oracle on this
+// process's provider and model).
 export const ORACLE_MODELS: Record<string, string> = {
   "oracle-a": "openai:gpt-5.4",
-  "oracle-b": "openai:gpt-5.4-mini",
-  "oracle-c": "groq:openai/gpt-oss-120b",
+  "oracle-b": "openai:gpt-5.4",
+  "oracle-c": "openai:gpt-5.4",
   "oracle-d": "groq:qwen/qwen3.8-27b", // the oracle grown when one is pruned
 };
 export type LlmSpec = { provider: string; model: string };
