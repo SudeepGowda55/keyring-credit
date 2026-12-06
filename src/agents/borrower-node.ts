@@ -4,7 +4,7 @@
 // other signing key or if its topic is not keyed to it.
 // What it does, on its own, until stopped:
 //   - finds its loans in ENS: loan-N.<parent> records whose loan.borrower is this account and whose hcs.topic is the lender agent's
-//     topic ENS publishes today, with the escrow still open;
+//     topic ENS publishes today, with the escrow still open and, on the ledger, keyed to it (its key holds mine) and staking to it;
 //   - reads the lender agent's topic for "topup-request" messages naming one of its loans, this account and that loan's escrow;
 //   - checks the request with its OWN live read (CoinGecko venue median, the escrow balance from the mirror node) and its spare
 //     HBAR, then asks its own MODEL whether to agree (all or part) or refuse. Code caps the amount: the request, BORROWER_MAX_REQUEST_HBAR
@@ -12,8 +12,9 @@
 //   - if it agrees, sends the HBAR to the escrow in one transfer whose memo names the escrow and the request (topic#seq), so a
 //     request is paid at most once (it checks the mirror node for that memo first, also after a restart);
 //   - posts every answer ("topup-reply": agree or refuse, amount, transaction, reason, model) on its own topic.
-import { Hbar, TopicId, TransactionId, TransferTransaction } from "@hashgraph/sdk";
-import { exec, hbarOf, log, mirror, mirrorBase, network, operator, sleep } from "../hedera.ts";
+import { AccountInfoQuery, Hbar, TopicId, TransactionId, TransferTransaction } from "@hashgraph/sdk";
+import { client, exec, hbarOf, log, mirror, mirrorBase, network, operator, sleep } from "../hedera.ts";
+import { keyContains } from "../checks.ts";
 import { ensParent, ensPublic, resolveDirectory, UNIVERSAL_RESOLVER } from "../ens.ts";
 import { publish } from "../hcs.ts";
 import { lastSeq, readTopic, type Msg } from "../bus.ts";
@@ -67,6 +68,14 @@ async function scan() {
     if (bal === null) continue;
     if (bal <= EXIT_FEE_RESERVE) { closed.add(name); loans.delete(name); continue; }
     if (loans.has(name)) continue;
+    // ENS names the escrow; the ledger must agree it is mine before I ever pay into it: my key in its key, staking to me
+    const info = await new AccountInfoQuery().setAccountId(escrow).execute(client).catch(() => null);
+    if (!info) continue; // unreadable: try again next scan
+    const staked = info.stakingInfo?.stakedAccountId?.toString();
+    if (!keyContains(info.key, me.key.publicKey.toStringRaw()) || staked !== me.id.toString()) {
+      say(`${name}: escrow ${escrow} ${keyContains(info.key, me.key.publicKey.toStringRaw()) ? "" : "key does not include my key; "}stakes to ${staked ?? "nobody"}, not me: never paying it`);
+      notMine.add(name); continue;
+    }
     const [ltv, liq, debt, mat] = await Promise.all(["terms.ltv", "terms.liqLtv", "loan.debtUsdc", "loan.maturity"].map((k) => text(name, k)));
     const l = { name, escrow, termsLtv: Number(ltv), liqLtv: Number(liq), debtUsdc: Number(debt), maturitySec: Number(mat) };
     if (!(l.termsLtv > 0 && l.liqLtv > 0 && l.debtUsdc > 0 && l.maturitySec > 0)) continue;
