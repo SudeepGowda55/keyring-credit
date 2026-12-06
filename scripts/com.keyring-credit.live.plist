@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.keyring-credit.live</string>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>-c</string>
+    <string>cd /Users/sudeepgowda/projects/keyring-credit &amp;&amp; scripts/live-resume.sh runs/2026-12-06T01-47-33-926Z || true</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>120</integer>
+  <key>StandardOutPath</key><string>/Users/sudeepgowda/projects/keyring-credit/runs/live-logs/supervisor.log</string>
+  <key>StandardErrorPath</key><string>/Users/sudeepgowda/projects/keyring-credit/runs/live-logs/supervisor.log</string>
+</dict></plist>
