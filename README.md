@@ -180,15 +180,15 @@ One line each; the full text is in [docs/honest-limits.md](docs/honest-limits.md
 - **Repayment gaps, fixed in code (unit-tested; runs in the next testnet run).** Each oracle now requires the liquidation
   to pay each lender exactly its unpaid rest when the schedule was created, so the repaid part is not paid twice, and an
   untagged payment counts when the borrower has only this one open loan with these lenders. What remains: an oracle that
-  cannot read the borrower's ledger now refuses every liquidation, price breach included (a borrower who floods its own
-  account with transactions can force that), and the exit then returns the collateral.
+  cannot reach the mirror node at all (HTTP error, timeout) refuses the liquidation (fail closed), and the exit then
+  returns the collateral.
 - **The committee holds too often:** 24% to 34% false holds over seven scripted scenarios, written by the prompt's author.
 - **The demo clock, demo mode and one machine.** Exits and the default loan's maturity run minutes after the open,
   injected scenarios are accepted only in demo mode, and one operator runs every agent on one laptop.
 - **Own market data is two free public sources**, and a 429 can still silence an oracle for a round.
 - **Origination pricing has no committee.**
 - **The lender agent's key can spend lenders' approved tUSDC.** Allowances name its account as spender, so whoever holds that key can draw every lender's remaining allowance (each bounded and revocable); it cannot move collateral alone.
-- **A ledger flood can block liquidation.** A borrower who sends about 2,000 cheap transactions from its own account (roughly $0.20 in fees) stops the oracles reading its repayment history, so they refuse every liquidation; at the exit the borrower gets the collateral back and keeps the principal.
+- **Ledger floods: closed for the borrower, open the other way.** A borrower who floods its own account with about 2,000 cheap transactions (roughly $0.20) used to stop the oracles reading its repayment history, so they refused every liquidation. Now an oracle counts the repayments in the first 2,000 rows after the open and votes; the flood no longer blocks a default ([src/protocol.ts](src/protocol.ts) `borrowerRows`). This path has not yet run on testnet. The limit: anyone, a lender included, can send into the borrower's account, so a flood can hide a late repayment made by plain transfer. The atomic repay empties the escrow, so it is not affected. The fix is to read repayments from the lenders' token history keyed by the escrow memo.
 - **Agents down at maturity:** the exit returns the collateral and the lenders are not repaid.
 - **ENS is on Sepolia, not mainnet.** The x402 payments move between team accounts (team oracles pay the team operator), and the 30-day price history is still read free.
 
