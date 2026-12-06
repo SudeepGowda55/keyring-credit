@@ -148,10 +148,11 @@ test("a liquidation pays each lender its unpaid rest, and the oracles accept tho
   assert.deepEqual(liquidationLegs(OWED, null), { legs: OWED, debtUsdc: 500_000 }, "ledger unreadable: the full owed legs");
   assert.deepEqual(liquidationLegs(OWED, repaid(1, 0)), { legs: [{ acct: "0.0.1001", amount: 299_999 }, OWED[1]], debtUsdc: 499_999 });
   assert.deepEqual(liquidationLegs(OWED, repaid(300_000, 50_000)), { legs: [{ acct: "0.0.1002", amount: 150_000 }], debtUsdc: 150_000 });
-  // the oracle read the ledger a moment later and saw one more payment: the lender agent's (larger) legs are still accepted
+  // both sides read the ledger up to the schedule's consensus time, so the lender agent's legs are exactly the oracle's rest
   const lender = liquidationLegs(OWED, repaid(300_000, 50_000)).legs;
-  assert.deepEqual(liquidationLegsProblems(lender, { owed: OWED, remaining: repaid(300_000, 60_000).remaining }), []);
-  // the other way round (the lender agent's legs smaller than the oracle's remainder): refused
+  assert.deepEqual(liquidationLegsProblems(lender, { owed: OWED, remaining: repaid(300_000, 50_000).remaining }), []);
+  // a payment the lender agent did not count (larger legs) or counted twice (smaller legs): refused either way (r3 item 9)
+  assert.equal(liquidationLegsProblems(lender, { owed: OWED, remaining: repaid(300_000, 60_000).remaining }).length, 1);
   assert.equal(liquidationLegsProblems(liquidationLegs(OWED, repaid(300_000, 60_000)).legs, { owed: OWED, remaining: repaid(300_000, 50_000).remaining }).length, 1);
 });
 
@@ -227,4 +228,12 @@ test("only a definite answer marks a name as another run's loan; an unread recor
   assert.equal(!u.ok && !u.foreign, true);
   const d = loanFromRecords("loan-2.k.eth", { ...recs, "loan.owed": null }, opts);
   assert.equal(!d.ok && !d.foreign, true);
+});
+
+test("r3 item 3: after a liquidation: ran, nothing pending; announced but unsigned, pending 30 min; stale (never announced), nothing pending and retried at once", async () => {
+  const { afterLiquidation } = await import("../src/agents/lender-policy.ts");
+  assert.deepEqual(afterLiquidation({ executedAt: "1796522460.063051105", stale: null, scheduleId: "0.0.9", nowSec: 100 }), { pending: null, retryNow: false });
+  assert.deepEqual(afterLiquidation({ executedAt: null, stale: null, scheduleId: "0.0.9", nowSec: 100 }), { pending: { id: "0.0.9", until: 1900 }, retryNow: false });
+  assert.deepEqual(afterLiquidation({ executedAt: null, stale: ["the schedule takes 4000000000 tinybar from the escrow, which held 4000000001 when it was created"],
+    scheduleId: "0.0.9", nowSec: 100 }), { pending: null, retryNow: true });
 });

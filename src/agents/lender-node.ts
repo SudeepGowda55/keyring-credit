@@ -13,7 +13,7 @@
 //   - every LENDER_EVAL_MINUTES prices every open loan from its own live market read and opens a live round when the median
 //     LTV is within LENDER_MARGIN of the liquidation line, or when the loan is past maturity and the mirror node shows the
 //     lenders not paid in full (the maturity-default round, src/checks.ts maturityVote; only payments tagged to the loan's escrow
-//     count; a partial repayment is no defence: each lender's unpaid rest is liquidated; a loan is evaluated within one poll of maturing,
+//     count, plus untagged ones when it is the borrower's only open loan with these lenders; a partial repayment is no defence: each lender's unpaid rest is liquidated; a loan is evaluated within one poll of maturing,
 //     and no round opens when its exit is due within LENDER_EXIT_LEAD_SECONDS, 600 by default: the exit then returns the collateral);
 //   - if a round votes liquidate and the code gate agrees, schedules the keeper liquidation and asks the voters to co-sign it;
 //   - logs every decision, including "nothing to do", to its own HCS topic (type "decision").
@@ -25,10 +25,10 @@ import { publish } from "../hcs.ts";
 import { lastSeq, readTopic } from "../bus.ts";
 import { isSecretEnv, OWN_KEY_ENV, type Member } from "../coordinator.ts";
 import { EXIT_FEE_RESERVE, loanRepayment, openTxFacts, scheduleSignatures } from "../protocol.ts";
-import { bindLoan, earlyMaturityProblem, type BoundLoan } from "../checks.ts";
+import { bindLoan, earlyMaturityProblem, soleOpenLoan, type BoundLoan } from "../checks.ts";
 import { liveSnapshot, median, type Snapshot } from "../market.ts";
 import { liquidate, runRound } from "../round.ts";
-import { afterRound, consensusSec, decideLoan, DEFAULTS, foreignSecrets, labelOf, LOAN_KEYS, liquidationLegs, loanFromRecords, ltvAt, openFromMessage, seizePrice,
+import { afterLiquidation, afterRound, consensusSec, decideLoan, DEFAULTS, foreignSecrets, labelOf, LOAN_KEYS, liquidationLegs, loanFromRecords, ltvAt, openFromMessage, seizePrice,
   watchTrigger, type Decision, type OpenRecord, type WatchMsg } from "./lender-policy.ts";
 
 const envNum = (k: string, d: number) => { const v = Number(process.env[k]); return process.env[k] && Number.isFinite(v) && v >= 0 ? v : d; };
@@ -74,6 +74,7 @@ const seenOpen = new Set<string>();
 const foreignLoans = new Set<string>(); // other runs' loans, not mine
 const maturityChecked = new Set<string>(); // loans evaluated at least once after their maturity
 const unbound = new Set<string>(); // mine, but the oracles would not believe them (src/checks.ts bindLoan): never acted on
+const retrySoon = new Set<string>(); // a liquidation whose schedules all went stale: evaluated again at the next poll
 const lastRound = new Map<string, number>(), lastWatchAct = new Map<string, number>(), pending = new Map<string, { id: string; until: number }>();
 const text = (name: string, key: string, blockNumber?: bigint) => pub.getEnsText({ name, key, universalResolverAddress: UNIVERSAL_RESOLVER, ...(blockNumber ? { blockNumber } : {}) }).catch(() => null);
 
@@ -152,9 +153,11 @@ const triggerFor = (t: Tracked, nowSec: number) => watchTrigger(watchMsgs, { loa
   nowSec, windowSec: cfg.watchWindowMinutes * 60, sinceSec: lastWatchAct.get(t.loan.name) ?? 0 });
 
 // ---------- one loan: gather, decide, act ----------
-/** What the borrower paid back on this loan (only payments tagged to its escrow); null if the mirror node cannot be read. */
-const repaymentOf = (t: Tracked) => loanRepayment({ borrower: t.loan.borrower, token: t.loan.usdcToken, owed: t.loan.owed, escrow: t.loan.escrow,
-  sinceConsensus: t.loan.openConsensus }).catch(() => null);
+/** What the borrower paid back on this loan: payments tagged to its escrow, and untagged ones when it is the borrower's only open
+ *  loan with these lenders (src/checks.ts soleOpenLoan over the loans this node tracks: open, bound, on its topic; the oracles
+ *  count the same way). `until`: only up to a liquidation schedule's creation. null if the mirror node cannot be read. */
+const repaymentOf = (t: Tracked, until?: string | null) => loanRepayment({ borrower: t.loan.borrower, token: t.loan.usdcToken, owed: t.loan.owed, escrow: t.loan.escrow,
+  sinceConsensus: t.loan.openConsensus, untilConsensus: until, untagged: soleOpenLoan(t.loan, [...tracked.values()].map((x) => x.loan)) }).catch(() => null);
 let snapCache: { snap: Snapshot; at: number } | null = null;
 async function ownSnap(maxAgeMs: number) {
   if (!snapCache || Date.now() - snapCache.at > maxAgeMs) snapCache = { snap: await liveSnapshot(), at: Date.now() };
@@ -208,13 +211,24 @@ async function act(t: Tracked, d: Decision, snap: Snapshot | null) {
   const due = liquidationLegs(t.loan.owed, repayment);
   const part = repayment && repayment.paidUsdc > 0 ? `; the borrower repaid ${repayment.paidUsdc / 1e6} USDC, so the lenders get the unpaid ${due.debtUsdc / 1e6}` : "";
   await decide({ loan: t.loan.name, round, act: "liquidate", trigger: d.trigger, why: `${a.why}; seizure priced at ${sp.price.toFixed(6)} (${sp.basis})${part}` });
+  const asLegs = (legs: { acct: string; amount: number }[]) => legs.map((l) => ({ lender: AccountId.fromString(l.acct), amount: l.amount }));
+  // the oracles judge the schedule as of its own consensus time; liquidate() checks it the same way first (restAt: the unpaid rest
+  // up to then) and replaces a stale one
   const L = await liquidate({ lender: me, keeper, topic: myTopic, keeperTopic, usdc: TokenId.fromString(t.loan.usdcToken), round, signers: r.t.signers, price: sp.price,
     trigger: d.trigger === "maturity" ? "maturity default" : `lender node: ${d.trigger}`,
     escrowBal: await hbarOf(t.loan.escrow), loan: { ens: t.loan.name, label: t.label, escrow: AccountId.fromString(t.loan.escrow), borrower: AccountId.fromString(t.loan.borrower),
-      debt: due.debtUsdc, owed: due.legs.map((l) => ({ lender: AccountId.fromString(l.acct), amount: l.amount })) } });
-  if (!L.sig.executedAt) pending.set(t.loan.name, { id: L.sched.scheduleId.toString(), until: Date.now() / 1000 + 1800 }); // an unsigned schedule expires in 30 min
+      debt: due.debtUsdc, owed: asLegs(due.legs) },
+    restAt: async (until) => { const rep = await repaymentOf(t, until); return rep ? asLegs(liquidationLegs(t.loan.owed, rep).legs) : null; } });
+  const next = afterLiquidation({ executedAt: L.sig.executedAt, stale: L.stale, scheduleId: L.sched.scheduleId.toString(), nowSec: Date.now() / 1000 });
+  if (next.pending) pending.set(t.loan.name, next.pending);
+  if (next.retryNow) {
+    lastRound.delete(t.loan.name); retrySoon.add(t.loan.name);
+    await decide({ loan: t.loan.name, round, act: "liquidation-stale", schedule: L.sched.scheduleId.toString(),
+      why: `every schedule drifted before the oracles could check it (${L.stale!.join("; ")}): none announced; trying again at the next poll` });
+    return;
+  }
   await decide({ loan: t.loan.name, round, act: L.sig.executedAt ? "liquidated" : "liquidation-unsigned", schedule: L.sched.scheduleId.toString(),
-    why: L.sig.executedAt ? `schedule ${L.sched.scheduleId} ran at ${L.sig.executedAt}: keeper took ${L.plan.seize / 1e8} HBAR, lenders paid ${due.debtUsdc / 1e6} USDC, borrower got ${L.plan.toBorrower / 1e8} HBAR back`
+    why: L.sig.executedAt ? `schedule ${L.sched.scheduleId} ran at ${L.sig.executedAt}: keeper took ${L.plan.seize / 1e8} HBAR, lenders paid ${L.debt / 1e6} USDC, borrower got ${L.plan.toBorrower / 1e8} HBAR back`
       : `schedule ${L.sched.scheduleId} did not gather the committee's signatures in time; it stays open until it expires, then this loan can be tried again` });
 }
 
@@ -255,6 +269,7 @@ for (;;) {
       for (const t of [...tracked.values()]) if (triggerFor(t, nowSec).fire) await evaluate(t, "watch");
       // a loan that just matured is evaluated at once, not at the next timer tick: its exit (maturity + grace) must not win by waiting
       for (const t of [...tracked.values()]) if (nowSec >= t.loan.maturitySec && !maturityChecked.has(t.loan.name)) await evaluate(t, "timer");
+      for (const t of [...tracked.values()]) if (retrySoon.delete(t.loan.name)) await evaluate(t, "timer");
     }
     if (Date.now() >= nextEval) {
       nextEval = Date.now() + cfg.evalMinutes * 60_000;

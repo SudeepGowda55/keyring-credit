@@ -134,11 +134,23 @@ export function seizePrice(lenderMedian: number, ballots: { label: string; vote:
   return p !== null ? { price: p, basis: "highest signer price" } : { price: lenderMedian * (1 + PRICE_TOLERANCE / 2), basis: `own median x ${1 + PRICE_TOLERANCE / 2} (signers published no price)` };
 }
 
-/** The USDC legs a liquidation pays: each lender's unpaid rest when the ledger was read, the full owed legs when it could not be
- *  (a price breach is liquidated then too; the oracles accept the full legs when their own read fails as well). */
+/** The USDC legs a liquidation pays: each lender's unpaid rest when the ledger was read, the full owed legs when it could not be.
+ *  The oracles require exactly the rest as of the schedule's creation (src/checks.ts liquidationCheck); the full legs only
+ *  locally, where there is no mirror node: off-local an oracle that cannot read the ledger does not sign. */
 export function liquidationLegs(owed: Owed, repayment: Repayment | null): { legs: Owed; debtUsdc: number } {
   const legs = repayment ? repayment.remaining : owed;
   return { legs, debtUsdc: legs.reduce((s, l) => s + l.amount, 0) };
+}
+
+/** After liquidate() returns: ran (nothing pending); announced but not yet signed (pending until the schedule expires, no new
+ *  round on this loan meanwhile); or `stale`: never announced because HBAR or a repayment kept landing between the lender
+ *  agent's read and the schedule's consensus. A stale schedule can never be signed, so nothing is pending and the round
+ *  cooldown is cleared: the loan is tried again at the next poll, not 30 minutes later. */
+export function afterLiquidation(o: { executedAt: string | null; stale: string[] | null; scheduleId: string; nowSec: number }):
+  { pending: { id: string; until: number } | null; retryNow: boolean } {
+  if (o.executedAt) return { pending: null, retryNow: false };
+  if (o.stale) return { pending: null, retryNow: true };
+  return { pending: { id: o.scheduleId, until: o.nowSec + 1800 }, retryNow: false }; // an unsigned schedule expires in 30 min
 }
 
 export const ltvAt = (debtUsdc: number, escrowTinybar: number, price: number) => escrowTinybar > 0 && price > 0 ? ltvOf(debtUsdc, escrowTinybar, price) : null;

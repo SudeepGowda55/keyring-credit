@@ -12,13 +12,15 @@
 //                     against this oracle's OWN market read first (more than 3% apart: it votes hold and says why); an injected
 //                     scenario (wick, wash, crash) is accepted only if this process was started with DEMO_SCENARIOS=1
 //                     A loan past maturity whose lenders the ledger shows not paid in full (only payments tagged to the loan's
-//                     escrow count) is a default: it votes liquidate by rule (no model call), priced at its own live median.
+//                     escrow count, plus untagged ones when it is the borrower's only open loan with these lenders) is a default: it votes liquidate by rule (no model call), priced at its own live median.
 //                     Every vote carries the price it was cast at. If its own market history cannot be read it publishes a
 //                     hold refused "own-data-unavailable" (fail closed, on the record), never silence.
-//   sign-liquidation  if it voted liquidate on that loan in that round (and recently), the code gate holds at its OWN price (LTV
-//                     of what is still owed past the line, or matured and not paid in full; never once every lender is paid in
-//                     full), no lender gets more than its owed leg nor less than the unpaid rest this oracle reads (the lender node
-//                     schedules the rest; a full-owed schedule is accepted too), and the transfer matches the bound loan and its own plan, it signs
+//   sign-liquidation  judged as of the schedule's own consensus timestamp (read from the mirror node): if it voted liquidate on that
+//                     loan in that round (and recently), the code gate holds at its OWN price on the escrow balance THEN (LTV of
+//                     what was still owed past the line, or matured and not paid in full; never once every lender is paid in full),
+//                     the escrow is debited exactly its balance then (HBAR sent later stays in the escrow and blocks nothing), each
+//                     lender gets exactly its unpaid rest then, and the transfer matches the bound loan and its own plan, it signs
+//                     (the decision is src/checks.ts liquidationCheck, pure and unit-tested; this file only gathers its inputs)
 //   timer (WATCH_SECONDS) re-reads its seat in ENS (committee.retired: it stops; removed from committee.members: it stops once no
 //                     open escrow holds its key), then re-checks every open loan whose escrow holds its key against live market
 //                     data and posts a "watch" vote
@@ -27,19 +29,19 @@
 // Started by the coordinator it gets a clean env and does not read .env (NO_DOTENV=1); it refuses to start if it can see any
 // signing key other than its own.
 import { AccountInfoQuery, PublicKey, ScheduleInfoQuery, ScheduleSignTransaction, TransactionId } from "@hashgraph/sdk";
-import { client, exec, hbarOf, log, network, operator, sleep } from "../hedera.ts";
+import { client, exec, hbarOf, log, mirrorBase, network, operator, sleep } from "../hedera.ts";
 import { agentSelfWriter, ensParent, ensPublic, KEY, resolveDirectory, UNIVERSAL_RESOLVER, type Directory } from "../ens.ts";
 import { labelOf } from "./lender-policy.ts";
 import { publish as publishHcs } from "../hcs.ts";
 import { readTopic, lastSeq } from "../bus.ts";
 import { castVote, oracleNamed, type Ballot } from "./oracles.ts";
 import { admitSnapshot, marketInputs, median, ownLiveRead, type Market, type Snapshot } from "../market.ts";
-import { daysToMaturity, LIVE_SEIZE_SLACK, liquidateVoteProblem, liquidationPlan, liquidationProblems, voteKey, type CastVote } from "../math.ts";
-import { bindLoan, earlyMaturityProblem, keyContains, liquidationGateProblem, liquidationLegsProblems, maturityVote, oracleExitProblems, scheduleFacts, seatDecision,
-  type OpenTx, type TopicMsg } from "../checks.ts";
+import { daysToMaturity, liquidateVoteProblem, voteKey, type CastVote, type Owed } from "../math.ts";
+import { ALREADY_RAN, bindLoan, earlyMaturityProblem, exitCheck, keyContains, liquidationCheck, liquidationScheduleFacts, maturityVote, scheduleFacts, seatDecision,
+  soleOpenLoan, type OpenTx, type TopicMsg } from "../checks.ts";
 import { isSecretEnv, LLM_KEY_ENV, OWN_KEY_ENV } from "../coordinator.ts";
 import { KEEPER_BUFFER_BPS } from "./liquidator.ts";
-import { EXIT_FEE_RESERVE, loanRepayment, openTxFacts, scheduleSignatures } from "../protocol.ts";
+import { EXIT_FEE_RESERVE, hbarAt, loanRepayment, openTxFacts, scheduleCreatedAt, scheduleSignatures } from "../protocol.ts";
 import { model } from "../llm.ts";
 
 const label = process.argv[2], persona = process.argv[3];
@@ -137,9 +139,46 @@ async function boundLoan(name: string) {
   if (early) return { ok: false as const, problems: [early], ens, keyHasMe: esc.keyHasMe };
   return { ...b, ens, keyHasMe: esc.keyHasMe };
 }
-/** What the borrower paid back on this loan, per lender (only payments tagged to its escrow); null if the ledger cannot be read. */
-const repaid = (l: { borrower: string; usdcToken: string; owed: { acct: string; amount: number }[]; openConsensus: string; escrow: string }) =>
-  loanRepayment({ borrower: l.borrower, token: l.usdcToken, owed: l.owed, escrow: l.escrow, sinceConsensus: l.openConsensus }).catch(() => null);
+/** The lender agent's open, bound loans (borrower = the account each escrow stakes to, lenders from its open message), to decide
+ *  whether a borrower's untagged payments count for one of them (src/checks.ts soleOpenLoan): only loans whose loan.borrower
+ *  record names `borrower` are bound and checked. null if any read failed (then only tagged payments count). Cached 60 s. */
+const openLoansOf = new Map<string, { at: number; loans: { name: string; borrower: string; owed: Owed }[] | null }>();
+async function openLoansWith(borrower: string) {
+  const hit = openLoansOf.get(borrower);
+  if (hit && Date.now() - hit.at < 60_000) return hit.loans;
+  const loans = await (async () => {
+    // loan-N names in batches of 6 (the same "three misses in a row end the list" rule as the timer), then only the names whose
+    // loan.borrower record is this borrower are bound and checked for being open
+    const mine: string[] = [];
+    for (let n = 1, miss = 0; miss < 3 && n < 500; n += 6) {
+      const names = Array.from({ length: 6 }, (_, i) => `loan-${n + i}.${parent}`);
+      const recs = await Promise.all(names.map((name) => Promise.all([textOrThrow(name, "hedera.escrow"), textOrThrow(name, "loan.borrower")])));
+      for (let i = 0; i < names.length && miss < 3; i++) {
+        if (!recs[i][0]) { miss++; continue; }
+        miss = 0;
+        if (recs[i][1] === borrower) mine.push(`${names[i]}|${recs[i][0]}`);
+      }
+    }
+    const out: { name: string; borrower: string; owed: Owed }[] = [];
+    for (const hit of mine) {
+      const [name, escrow] = hit.split("|");
+      if (!(await isOpen(name, escrow))) continue; // closed (a swept escrow may be deleted: never queried for its key)
+      const b = await boundLoan(name);
+      if (b.ok && b.loan.borrower === borrower && b.loan.escrow === escrow) out.push({ name, borrower, owed: b.loan.owed }); // else not a loan the oracles would believe
+    }
+    return out;
+  })().catch((e) => { say(`could not list ${borrower}'s open loans (${String(e.message).split("\n")[0]}): only payments tagged to a loan count`); return null; });
+  openLoansOf.set(borrower, { at: Date.now(), loans });
+  return loans;
+}
+/** What the borrower paid back on this loan, per lender: payments tagged to its escrow, and untagged ones when it is the borrower's
+ *  only open loan with these lenders. `until`: up to a liquidation schedule's creation. null if the ledger cannot be read. */
+async function repaid(l: { name: string; borrower: string; usdcToken: string; owed: Owed; openConsensus: string; escrow: string }, until?: string | null) {
+  if (!mirrorBase) return null; // locally there is no ledger history to read
+  const untagged = soleOpenLoan(l, await openLoansWith(l.borrower));
+  return loanRepayment({ borrower: l.borrower, token: l.usdcToken, owed: l.owed, escrow: l.escrow, sinceConsensus: l.openConsensus, untilConsensus: until, untagged })
+    .catch(() => null);
+}
 const myVotes = new Map<string, CastVote>(); // round|loan -> my vote, the price it was cast at, whether it was an injected scenario, when
 
 // This oracle's own market read, to check a snapshot labelled live against: off-local, live CoinGecko venues, used only if the
@@ -247,49 +286,38 @@ async function vote(kind: string, loanName: string, snap: Snapshot, round: strin
 const signedExit = new Map<string, string>(); // escrow -> exit schedule this process signed
 async function checkExit(r: any) {
   const s = scheduleFacts(await new ScheduleInfoQuery().setScheduleId(r.scheduleId).execute(client));
-  if (s.executed) return [RAN];
+  if (s.executed) return [ALREADY_RAN];
   const esc = await escrowInfo(r.escrow);
   const open = await firstOpen(r.escrow);
-  return oracleExitProblems(s, { escrow: r.escrow, borrower: esc.borrower, keyInEscrow: esc.keyHasMe, nowSec: Date.now() / 1000,
+  return exitCheck(s, { escrow: r.escrow, borrower: esc.borrower, keyInEscrow: esc.keyHasMe, nowSec: Date.now() / 1000,
     scheduleId: String(r.scheduleId), pinnedExit: open?.body?.exitSchedule ?? signedExit.get(r.escrow) ?? null });
 }
+// The inputs of src/checks.ts liquidationCheck, read from the network. Off-local the schedule is judged as of its consensus
+// timestamp (mirror node): the escrow balance then, and the repayments up to then; an unreadable ledger throws (not signed).
+// Locally there is no mirror node: the live balance, and the full owed legs.
 async function checkLiquidation(r: any) {
   const vp = liquidateVoteProblem(myVotes, r.round, r.loan, Date.now());
   if (vp) return [vp];
-  const mine = myVotes.get(voteKey(r.round, r.loan))!;
-  const s = await new ScheduleInfoQuery().setScheduleId(r.scheduleId).execute(client);
-  if (s.executed) return [RAN]; // a late signer: nothing to check or sign
+  const schedule = liquidationScheduleFacts(await new ScheduleInfoQuery().setScheduleId(r.scheduleId).execute(client));
+  if (schedule.executed) return [ALREADY_RAN]; // a late signer: nothing to check or sign
   let bound = await boundLoan(r.loan).catch(() => null);
   if (!bound?.ok) { await sleep(3000); bound = await boundLoan(r.loan); } // one retry for a transient read failure; a second failure throws (not signed)
-  if (!bound.ok) return bound.problems;
-  if (!bound.keyHasMe) return ["my key is not in this escrow's key"];
+  const facts = { round: r.round, loan: r.loan, votes: myVotes, schedule, keeper: dir.liquidator.account, bufferBps: KEEPER_BUFFER_BPS };
+  if (!bound.ok) return liquidationCheck({ ...facts, nowMs: Date.now(), bound, balAtSchedule: 0, balNow: 0, repaidAtSchedule: null, repaidNow: null });
   const loan = bound.loan;
-  const body = s.schedulableTransactionBody?.cryptoTransfer;
-  const legs = (xs: any[] | null | undefined) => (xs ?? []).map((x) => ({ acct: acctNum(x.accountID), amount: Number(x.amount) }));
-  const tokens = (body?.tokenTransfers ?? []).map((t) => ({ token: `0.0.${t.token?.tokenNum?.toString()}`, transfers: legs(t.transfers), nfts: t.nftTransfers?.length ?? 0 }));
-  const keeper = dir.liquidator.account;
-  const bal = await hbarOf(loan.escrow);
-  const why = s.deleted ? ["deleted"] : [];
-  // the code gate, at the price this oracle voted at: a breach, or matured with the lenders not paid in full (no liquidation of a
-  // healthy loan before maturity, whatever the votes say; none once every lender is paid in full)
-  const repayment = await repaid(loan);
-  const gate = liquidationGateProblem({ debtUsdc: loan.debtUsdc, escrowTinybar: bal, price: mine.price, liqLtv: loan.liqLtv, nowSec: Date.now() / 1000,
-    maturitySec: loan.maturitySec, repayment });
-  if (gate) why.push(gate);
-  // each lender gets its unpaid rest: from what I read is still owed up to its full owed leg (the lender agent read the ledger a
-  // moment earlier); an unreadable ledger: exactly the full owed legs
-  const usdcLegs = tokens.find((t) => t.token === loan.usdcToken)?.transfers.filter((l) => l.amount > 0) ?? [];
-  const legWhy = liquidationLegsProblems(usdcLegs, { owed: loan.owed, remaining: repayment ? repayment.remaining : loan.owed });
-  why.push(...legWhy);
-  const payLegs = legWhy.length ? loan.owed : usdcLegs, due = payLegs.reduce((s, l) => s + l.amount, 0);
-  // the seizure is priced from what this oracle voted on: the injected scenario in demo mode (exact), its own median for a live round
-  const plan = liquidationPlan({ debtUsdc: due, escrowTinybar: bal, price: mine.price, bufferBps: KEEPER_BUFFER_BPS });
-  why.push(...liquidationProblems({ hbar: legs(body?.transfers?.accountAmounts), tokens, escrow: loan.escrow, escrowBal: bal, keeper, borrower: loan.borrower,
-    seize: plan.seize, exact: mine.demo, usdcToken: loan.usdcToken, owed: payLegs, debtUsdc: due, slackFraction: LIVE_SEIZE_SLACK }));
-  return why;
+  const balNow = await hbarOf(loan.escrow);
+  let balAtSchedule = balNow, repaidAtSchedule = null, repaidNow = null;
+  if (mirrorBase) {
+    const at = await scheduleCreatedAt(r.scheduleId);
+    balAtSchedule = await hbarAt(loan.escrow, at);
+    const must = <T,>(x: T | null, what: string) => { if (x === null) throw new Error(`the mirror node could not show the borrower's ${what}`); return x; };
+    repaidAtSchedule = must(await repaid(loan, at), `repayments up to the schedule (${at})`);
+    repaidNow = must(await repaid(loan), "repayments");
+    say(`${r.scheduleId} created at ${at}: escrow then ${balAtSchedule} tinybar (now ${balNow}), still owed then ${repaidAtSchedule.remainingUsdc / 1e6} USDC`);
+  }
+  return liquidationCheck({ ...facts, nowMs: Date.now(), bound: { ok: true, loan, keyHasMe: bound.keyHasMe }, balAtSchedule, balNow, repaidAtSchedule, repaidNow });
 }
-const acctNum = (x: any) => `0.0.${x?.accountNum?.toString()}`;
-const RAN = "already-ran"; // a late signer: the threshold was met before this oracle got to it
+const RAN = ALREADY_RAN; // a late signer: the threshold was met before this oracle got to it
 async function sign(what: string, r: any, check: (r: any) => Promise<string[]>) {
   const why = await check(r).catch((e) => [`could not check: ${e.message}`]);
   if (why[0] === RAN) { say(`${what} ${r.scheduleId} already ran on the other signatures: nothing left to sign`); return; }

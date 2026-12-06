@@ -2,7 +2,8 @@
 // long-running lender agent (src/agents/lender-node.ts), so both send the oracles exactly the same requests.
 //   runRound:  publish the snapshot on the lender agent's HCS topic, read each member's vote back from the member's OWN topic,
 //              tally 2-of-3, apply the code gate (median breach or maturity), publish the outcome.
-//   liquidate: schedule the atomic keeper transfer (lender agent + keeper sign), ask the voters to check and co-sign it,
+//   liquidate: schedule the atomic keeper transfer (lender agent + keeper sign), check it as the oracles will (escrow balance and
+//              unpaid rest at the schedule's consensus time; a stale one is replaced), ask the voters to check and co-sign it,
 //              wait until the network runs it on the committee threshold's signature.
 //   payViaEns: pay agents by their ENS names (ENSIP-31 payment preference + ENSIP-11 addr, resolved at payment time), and read
 //              the receivers back from the ledger.
@@ -11,7 +12,8 @@ import { client, exec, hbarOf, log, mirrorBase, mirrorTx, waitMirror, type Party
 import type { PaymentTarget } from "./ens.ts";
 import { publish } from "./hcs.ts";
 import { awaitSignatures, awaitVotes, cursorsOf, type Member } from "./coordinator.ts";
-import { scheduleLiquidation, type Leg } from "./protocol.ts";
+import { hbarAt, scheduleCreatedAt, scheduleLiquidation, type Leg } from "./protocol.ts";
+import { scheduleDrift } from "./checks.ts";
 import { isLiquidatable, liquidationPlan, ltvOf, tally } from "./math.ts";
 import { median, vwap, type Snapshot } from "./market.ts";
 import { KEEPER_BUFFER_BPS } from "./agents/liquidator.ts";
@@ -45,22 +47,56 @@ export async function runRound(o: { lender: Party; topic: TopicId; loan: RoundLo
   return { t, gate, gateOpenedBy, med, escrowBal, ballots, round, vwapRule, ltvMedian, ltvVwap };
 }
 
+/** Schedules the keeper liquidation and asks the voters to co-sign it. Each oracle judges the schedule as of its consensus
+ *  timestamp (src/checks.ts liquidationCheck: the escrow balance and the unpaid rest then), so off-local the lender agent first
+ *  runs the same reads on its own schedule (src/checks.ts scheduleDrift). If HBAR reached the escrow, or a repayment landed,
+ *  between its read and the schedule's consensus, the oracles would refuse it: it is left unannounced (it never gets the
+ *  committee's signatures and expires) and a fresh one is made from fresh reads, at most MAX_RESCHEDULES times. If the last one
+ *  still drifts it is not announced either: `stale` says why, and the caller tries again (the lender node at its next poll).
+ *  `restAt(until)`: each lender's unpaid rest from the ledger up to `until` (null: now); omitted: the legs passed in are final. */
+const MAX_RESCHEDULES = 4;
 export async function liquidate(o: { lender: Party; keeper: Party; topic: TopicId; keeperTopic?: TopicId | null; usdc: TokenId;
   loan: { ens: string; label: string; escrow: AccountId; borrower: AccountId; debt: number; owed: Leg[] };
-  round: string; signers: string[]; price: number; escrowBal: number; timeoutMs?: number; trigger?: string; deferKeeperMessage?: boolean }) {
+  round: string; signers: string[]; price: number; escrowBal: number; timeoutMs?: number; trigger?: string; deferKeeperMessage?: boolean;
+  restAt?: (until: string | null) => Promise<Leg[] | null> }) {
   const tag = o.trigger ? { trigger: o.trigger } : {}; // e.g. "maturity default", carried on both HCS messages
-  const plan = liquidationPlan({ debtUsdc: o.loan.debt, escrowTinybar: o.escrowBal, price: o.price, bufferBps: KEEPER_BUFFER_BPS });
-  const sched = await scheduleLiquidation({ escrow: o.loan.escrow, borrower: o.loan.borrower, ...plan, lender: o.lender, keeper: o.keeper, usdc: o.usdc, owed: o.loan.owed });
+  const asOwed = (legs: Leg[]) => legs.map((l) => ({ acct: l.lender.toString(), amount: l.amount }));
+  let escrowBal = o.escrowBal, owed = o.loan.owed, debt = o.loan.debt;
+  let plan = liquidationPlan({ debtUsdc: debt, escrowTinybar: escrowBal, price: o.price, bufferBps: KEEPER_BUFFER_BPS });
+  let sched = await scheduleLiquidation({ escrow: o.loan.escrow, borrower: o.loan.borrower, ...plan, lender: o.lender, keeper: o.keeper, usdc: o.usdc, owed });
+  let stale: string[] | null = null;
+  for (let n = 0; mirrorBase; n++) {
+    // advisory: a failed read here is logged and the schedule is announced anyway (each oracle makes the same reads itself)
+    const pre = await (async () => {
+      const at = await scheduleCreatedAt(sched.scheduleId);
+      const rest = o.restAt ? await o.restAt(at) : null;
+      return { at, drift: scheduleDrift({ escrowDebit: plan.seize + plan.toBorrower, balAtSchedule: await hbarAt(o.loan.escrow.toString(), at), legs: asOwed(owed),
+        owed: asOwed(o.loan.owed), restAtSchedule: rest ? asOwed(rest) : null }) };
+    })().catch((e) => { log(`  could not pre-check schedule ${sched.scheduleId} (${String(e?.message ?? e).split("\n")[0]}): announcing it; the oracles check it themselves`); return null; });
+    if (!pre || !pre.drift.length) break;
+    const { at, drift } = pre;
+    if (n >= MAX_RESCHEDULES) { log(`  schedule ${sched.scheduleId} still drifts after ${n} reschedules (${drift.join("; ")}): not announced; try again later`); stale = drift; break; }
+    log(`  schedule ${sched.scheduleId} is stale as of its own consensus time ${at} (${drift.join("; ")}): not announced; scheduling again from fresh reads`);
+    const fresh = o.restAt ? await o.restAt(null) : null;
+    if (fresh && !fresh.length) { log(`  the lenders are now paid in full: no new schedule (the oracles refuse ${sched.scheduleId} for the same reason)`); break; }
+    escrowBal = await hbarOf(o.loan.escrow);
+    if (fresh) { owed = fresh; debt = fresh.reduce((s, l) => s + l.amount, 0); }
+    plan = liquidationPlan({ debtUsdc: debt, escrowTinybar: escrowBal, price: o.price, bufferBps: KEEPER_BUFFER_BPS });
+    sched = await scheduleLiquidation({ escrow: o.loan.escrow, borrower: o.loan.borrower, ...plan, lender: o.lender, keeper: o.keeper, usdc: o.usdc, owed });
+  }
+  if (stale) return { plan, sched, sig: { signers: [] as { raw: string; at: string }[], executedAt: null as string | null, deleted: false }, announce: async () => {},
+    owed, debt, stale };
   await publish(o.topic, o.lender, { type: "sign-liquidation", round: o.round, loan: o.loan.ens, scheduleId: sched.scheduleId.toString(),
     seizeHbar: plan.seize / 1e8, toBorrowerHbar: plan.toBorrower / 1e8, price: o.price, signers: o.signers, ...tag });
   const sig = await awaitSignatures(sched.scheduleId, [], { untilExecuted: true, timeoutMs: o.timeoutMs ?? 240_000 });
   // the keeper's own record of the liquidation (the keeper pays its HCS fee). deferKeeperMessage: the caller publishes it later
   // with announce(), e.g. after checking the keeper's balance moved by exactly the seizure
+  const paid = owed;
   const announce = async () => { if (sig.executedAt && o.keeperTopic)
     await publish(o.keeperTopic, o.keeper, { type: "liquidation", loan: o.loan.label, ...tag, schedule: sched.scheduleId.toString(), seizedHbar: plan.seize / 1e8, priceUsed: o.price,
-      returnedHbarToBorrower: plan.toBorrower / 1e8, paidLendersUsdc: o.loan.owed.map((l) => l.amount / 1e6), venue: "keeper float, one atomic scheduled transfer (no DEX)" }); };
+      returnedHbarToBorrower: plan.toBorrower / 1e8, paidLendersUsdc: paid.map((l) => l.amount / 1e6), venue: "keeper float, one atomic scheduled transfer (no DEX)" }); };
   if (!o.deferKeeperMessage) await announce();
-  return { plan, sched, sig, announce };
+  return { plan, sched, sig, announce, owed: paid, debt, stale: null as string[] | null };
 }
 
 /** Pays each agent `tinybarEach` HBAR in ONE transfer from `payer`, to the address its ENS name resolved to at payment time
