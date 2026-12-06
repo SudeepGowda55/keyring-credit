@@ -13,7 +13,24 @@ Loan names below are the ENS names of the testnet run of 6 Dec 2026, 01:47 UTC, 
 script's alias in brackets: `loan-20` (loan 1), `loan-21` (loan 2), `loan-22` (the fault loan), `loan-23` (loan 4),
 `loan-24` (loan 3).
 
+**TL;DR for judges:**
+- The live loan and its agents posting now: [run.html#live-now](https://keyring-credit.vercel.app/run.html#live-now)
+- The ENS directory checked in your browser, with a tamper test (step 5): [run.html#ens-live](https://keyring-credit.vercel.app/run.html#ens-live)
+- The model-priced open of the live loan `loan-25` (memo `keyring-credit open terms 0.25/0.4/22/2`): [HashScan](https://hashscan.io/testnet/transaction/0.0.11754874@1796535992.031673955)
+- oracle-a in the ENS app, linked to ERC-8004 agent id 469: [oracle-a.keyring-credit.eth](https://sepolia.app.ens.domains/oracle-a.keyring-credit.eth)
+
 ## Verify in 60 seconds
+
+**Model-made vs rule-made.** Model-made (an LLM chose, on live data):
+- Step 1, the decline ([decline on HCS](https://hashscan.io/testnet/transaction/0.0.11754874@1796522051.175328143)).
+- Step 2, the `loan-20` terms ([loan-20 open](https://hashscan.io/testnet/transaction/0.0.11754874@1796522082.042953224)).
+- The `loan-25` open terms, memo `keyring-credit open terms 0.25/0.4/22/2` ([open](https://hashscan.io/testnet/transaction/0.0.11754874@1796535992.031673955)).
+- The 08:09 UTC `loan-25` top-up, made under the old 0.5% demo trigger, before the 08:48 UTC rule ([request](https://hashscan.io/testnet/transaction/0.0.11754874@1796544552.649658084),
+  [borrower's reply](https://hashscan.io/testnet/transaction/0.0.11757465@1796544630.057645891), [transfer](https://hashscan.io/testnet/transaction/0.0.11757465@1796544627.930352611)).
+
+Rule-made (code decides, no model asked): steps 3 and 4 (the own-data refusals, [oracle-node.ts:210](src/agents/oracle-node.ts#L210); a loan whose
+ENS records disagree with its open is refused the same way, [oracle-node.ts:245](src/agents/oracle-node.ts#L245)), step 7 (the maturity vote,
+[oracle-node.ts:259](src/agents/oracle-node.ts#L259)) and the lender node's "healthy" checks ([lender-policy.ts:109](src/agents/lender-policy.ts#L109)).
 
 From that run (Hedera testnet, ENS on Sepolia; log [`evidence/e2e-testnet.txt`](evidence/e2e-testnet.txt), 107 passing
 assertions). Steps 1 and 2 are model decisions on **live market data**; steps 3 and 4 are the oracles' own-data checks on
@@ -90,7 +107,7 @@ both top-up policies are operator-written):
   ([transfer](https://hashscan.io/testnet/transaction/0.0.11757465@1796544627.930352611)). Two models on two keys, live data,
   real money moved; the 0.5% trigger is a deliberately tight demo setting. The same model had declined two earlier
   below-minimum gaps (lender topic #57 and #71); the lender prompt now states one rule for that case (ask for the minimum
-  only when the line is under 2 daily sigmas or the drift is over twice the trigger), effective from the next agent restart. Under
+  only when the line is under 2 daily sigmas or the drift is over twice the trigger; commit `de73294`, 08:44 UTC), live since the agents restarted at 08:48 UTC. Under
   that rule the 08:09 request (0.85% drift, 2.36 sigmas) would have been a hold.
 - **Not yet:** nobody repays it. The lender node asks its model about a top-up when the LTV drifts 0.5% past the agreed
   one (a deliberately tight, operator-set trigger) or the line is under 2 daily sigmas away (at most every 20 min, 0.1 to 2 HBAR per request); the model decides, and no move is injected. Unrepaid, a default round opens at maturity (8 Dec, 05:46 UTC) if the lender node is still running;
