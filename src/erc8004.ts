@@ -31,10 +31,12 @@ export function registrationFile(o: { agentId: string; ensName: string; descript
 const dataUri = (j: unknown) => `data:application/json;base64,${Buffer.from(JSON.stringify(j)).toString("base64")}`;
 
 // eth_call / gas estimate through the mirror node (free)
-async function call(data: Hex, from?: string, estimate = false) {
+async function call(data: Hex, from?: string, estimate = false, tries = 5): Promise<Hex> {
   const r = await fetch(`https://testnet.mirrornode.hedera.com/api/v1/contracts/call`, { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ to: REGISTRY, data, estimate, ...(from ? { from } : {}), gas: 15_000_000 }) });
   const j = (await r.json()) as any;
+  // shortcut: retry a 5xx (testnet mirror answered FAIL_INVALID right after a register on 6 Dec) 5 times, 5 s apart; back off properly if it recurs
+  if (r.status >= 500 && tries > 1) { await new Promise((ok) => setTimeout(ok, 5000)); return call(data, from, estimate, tries - 1); }
   if (!r.ok) throw new Error(`mirror contracts/call ${r.status}: ${JSON.stringify(j).slice(0, 200)}`);
   return j.result as Hex;
 }
