@@ -5,11 +5,17 @@
 //             median and volume-weighted rules would liquidate), the oracle least right about it is pruned from the ENS
 //             committee and a new one is grown, injected crash (2-of-3 liquidate), keeper liquidation by schedule.
 //     Loan 2: a tampered and then a missing ENS record each block the open; restored, it opens; atomic repay.
-//     Loan 4: never repaid. It has a short REAL maturity (minutes, ending well before its safety exit). The script hands it to the
+//     Fault steps (FAULT_STEPS=0 skips them): before loan 1 the pricing agent is asked for 58% LTV over 60 days and must decline;
+//             after loan 2 a small fault loan whose ENS loan.owed the lender agent doctored before its role was revoked: on an
+//             injected crash every oracle refuses it (loan-record-mismatch); then one oracle is restarted with its SaucerSwap read
+//             skewed 10% and refuses a live round (own-sources-disagree); the fault loan is repaid.
+//     Loan 4: never repaid, except a dust amount tagged to it (and a payment the same borrower tags to its closed loan 2, which
+//             must not count for loan 4). It has a short REAL maturity (minutes, ending well before its safety exit). The script hands it to the
 //             lender node (src/agents/lender-node.ts: the lender agent + keeper as their own process; LENDER_NODE=0 keeps it in
 //             the script): once it has passed and the mirror node shows the lenders unpaid, the node opens a normal LIVE round. Each oracle checks the maturity and
 //             the non-payment itself, votes liquidate by rule, and signs a seizure priced at the highest signer's own live median;
-//             the lenders are paid from the seizure, and the exit later fails harmlessly against the emptied escrow.
+//             the lenders are paid only what is still owed from the seizure, and the exit later fails harmlessly against the emptied escrow.
+//             Meanwhile the oracle pruned from the committee stops by itself once no open escrow holds its key.
 //     Loan 3: opened under the regrown committee, which watches the live market (the grown oracle votes); then the agents
 //             go offline (the oracle processes are stopped), the borrower pays lenders directly, and the safety exit returns the collateral at expiry.
 //   Every oracle runs as its own OS process with only its own key (src/agents/oracle-node.ts). It hears requests on the lender
@@ -23,22 +29,24 @@ import { AccountAllowanceApproveTransaction, AccountId, AccountInfoQuery, Accoun
 import type { Hex } from "viem";
 import { client, exec, hbarOf, ledger, link, linkOf, log, mirror, mirrorBase, network, newAccount, operator, Party, tokenOf, usdcFromEnv, waitFor, waitMirror } from "../src/hedera.ts";
 import { CAPS, identityProblems, publishIdentity } from "../src/identity.ts";
-import { borrowerRepaidUsdc, createEscrow, createExit, EXIT_FEE_RESERVE, Leg, openLoan, openMessage, openTxFacts, repayLoan, scheduledOutcome, scheduleDone,
+import { borrowerRepaidUsdc, createEscrow, createExit, EXIT_FEE_RESERVE, Leg, loanRepayment, openLoan, openMessage, openTxFacts, repayLoan, repayMemo, scheduledOutcome, scheduleDone,
   scheduleSignatures, verifyBeforeOpen } from "../src/protocol.ts";
-import { awaitSignatures, startLenderNode, startOracle, stopOracles } from "../src/coordinator.ts";
+import { committeeOutcome, liveQuorumProblem } from "../src/checks.ts";
+import { awaitSignatures, skewedDexMirror, startLenderNode, startOracle, stopOracles } from "../src/coordinator.ts";
 import { lastSeq, readTopic } from "../src/bus.ts";
-import { liquidate, runRound } from "../src/round.ts";
+import { liquidate, payViaEns, runRound } from "../src/round.ts";
 import { registerAgent } from "../src/erc8004.ts";
 import type { ChildProcess } from "node:child_process";
 import { createTopic, publish, runDir, auditFile } from "../src/hcs.ts";
-import { allocate, exitExpirySeconds, formatOwed, interestFor, ltvOf, principalFor, seizurePrice } from "../src/math.ts";
+import { allocate, BOUNDS, exitExpirySeconds, formatOwed, interestFor, ltvOf, principalFor, seizurePrice } from "../src/math.ts";
 import { liveSnapshot, marketInputs, median, scriptedShock, vwap, type ShockKind } from "../src/market.ts";
 import { model, oracleLlm } from "../src/llm.ts";
-import { Book, proposeTerms } from "../src/agents/lender.ts";
+import { Book, LoanDeclined, quoteTerms } from "../src/agents/lender.ts";
 import { ORACLES, SPARE_ORACLES } from "../src/agents/oracles.ts";
 import { KEEPER_BUFFER_BPS } from "../src/agents/liquidator.ts";
-import { KEY, resolveDirectory, type Directory } from "../src/ens.ts";
-import { erc7930Chain, htsAddress, HEDERA_CHAIN, hederaCoinType } from "../src/ensRecords.ts";
+import { liquidationLegs } from "../src/agents/lender-policy.ts";
+import { KEY, paymentTarget, resolveDirectory, UNIVERSAL_RESOLVER, type Directory } from "../src/ens.ts";
+import { erc7930Chain, HEDERA_CHAIN, hederaCoinType, htsAddress, parseLastVote } from "../src/ensRecords.ts";
 import { erc7930 } from "../src/erc7930.ts";
 import { Fleet, SITE } from "../src/fleet.ts";
 import { lenderCaps, profile } from "../src/config.ts";
@@ -57,6 +65,8 @@ const check = (ok: boolean, msg: string) => { log(ok ? "  ok:" : "  ASSERT FAILE
 const toRetire: { label: string; account: string; replacedBy: string; why: string }[] = [];
 const tiny = (x: number) => Math.round(x * H);
 const micro = (x: number) => Math.round(x * U);
+const FAULT_STEPS = process.env.FAULT_STEPS !== "0"; // the decline quote, the fault loan (doctored ENS record, skewed DEX read)
+const ORACLE_FEE = Number(process.env.ORACLE_FEE_TINYBAR ?? 1_000_000); // 0.01 HBAR per vote, paid to each voter's ENS payment address
 
 // ---------- ENS: one parent per network; locally a fresh random parent (real Sepolia, or a fork via ENS_RPC) ----------
 const ensPk = process.env.ENS_PK as Hex | undefined;
@@ -160,6 +170,13 @@ try {
   await fleet.publishCommittee(committee0.map((c) => c.label), 2);
   const lenderEns = await fleet.lenderWallet();
   check(await lenderEns.refusedOnAgents("oracle-a"), "lender agent's EVM key is refused on the agents' records (it may only write loans)");
+  {
+    // EAC per agent (eth_call from each agent's EVM address; no key needed): each name sits on a resolver of its own, and the agent's
+    // own key may write "status" and "last-vote" there and nothing else
+    const eac = await fleet.agentEacAll();
+    check(eac.length >= 2 && eac.every((e) => e.ok), `EAC per agent: ${eac.length} agent names each on a resolver of its own; each agent's own EVM key may write status + last-vote on its own name, ` +
+      `is refused on hedera.publicKey and agent-context there, refused on another agent's resolver, and cannot re-point a name ${eac.filter((e) => !e.ok).map((e) => `${e.label}: ${JSON.stringify(e)}`).join("; ")}`);
+  }
 
   let dir = await dirNow();
   log(`ENS directory @ block ${dir.block}: lender ${dir.lender.account}, committee ${dir.committee.threshold}-of-[${dir.committee.members.map((m) => m.name).join(", ")}]`);
@@ -177,7 +194,11 @@ try {
   // The full story injects scripted price scenarios, so its oracles run in demo mode (DEMO_SCENARIOS=1) and label every vote
   // on one as such; the mainnet lite story starts them without it, and they refuse any injected snapshot.
   const demoScenarios = profile.fullStory;
-  for (const [i, c] of committee0.entries()) procs.push(await startOracle(c.label, c.persona, oracleParty.get(c.label)!, i, { demoScenarios }));
+  const procOf = new Map<string, ChildProcess>(), indexOf = new Map<string, number>(); // label -> its running process, its ORACLE_INDEX
+  for (const [i, c] of committee0.entries()) {
+    const child = await startOracle(c.label, c.persona, oracleParty.get(c.label)!, i, { demoScenarios });
+    procs.push(child); procOf.set(c.label, child); indexOf.set(c.label, i);
+  }
   const personaOf = new Map<string, string>(committee0.map((c) => [c.label, c.persona]));
   const labelOf = (name: string) => name.split(".")[0];
   writeFileSync(`${runDir}/agents.json`, JSON.stringify([dir.lender, dir.liquidator, ...dir.committee.members].map((c) => ({ ens: c.name,
@@ -224,13 +245,20 @@ try {
   let loanNo = 0;
   async function originate(label: string, borrower: Party, collateral: number, requestUsdc: number, note: string, demoExitSec: number,
     beforeGuardian?: (escrow: AccountId, exit: { scheduleId: any }, exitAmount: number, expirySec: number) => Promise<void>,
-    opts: { maturityInSec?: number } = {}) {
+    opts: { maturityInSec?: number; doctorOwed?: boolean } = {}) {
     loanNo++;
     log(`\n===== ${label}: borrower ${borrower.id} asks ${requestUsdc / U} USDC against ${collateral / H} HBAR =====`);
     const lenderDir = await dirNow(); // the lender agent's own read of who it and the committee are
     const market = await marketInputs();
     log(`  borrower's note to the lender agent (passed to the model as untrusted text): ${JSON.stringify(note)}`);
-    const p = await proposeTerms(market, { usdc: requestUsdc, collateralTinybar: collateral, note });
+    const q = await quoteTerms(market, { usdc: requestUsdc, collateralTinybar: collateral, note });
+    if (q.decision === "decline") { // the pricing agent may decline any loan: on the record, and nothing is opened
+      log(`lender agent (${q.llm}) DECLINED ${label}: ${q.reasoning}`);
+      await publish(topicOf.get("lender")!, lenderAgent, { type: "decline", loan: label, model, llm: q.llm, askUsdc: requestUsdc / U, collateralHbar: collateral / H,
+        spot: market.spot, vol30d: market.vol30d, reasoning: q.reasoning });
+      throw new LoanDeclined(q.reasoning, q.llm);
+    }
+    const p = q;
     log(`lender agent (${p.llm}) terms: ${JSON.stringify(p.terms)}  | fixed rules would say: ${JSON.stringify(p.fixed)}`);
     log(`  reasoning: ${p.reasoning}`);
     log(p.clamped.length ? `  clamped by code: ${p.clamped.join("; ")}` : `  clamped by code: nothing (the model's terms were inside the bounds)`);
@@ -282,13 +310,17 @@ try {
       openTx: r.txId!, usdcToken: usd.toString(), debtUsdc: principal + interest, owed: formatOwed(owed), terms: p.terms, maturity: maturitySec,
       ens: { parent: lenderDir.parent, block: lenderDir.block, lender: lenderDir.lender.name, committee: lenderDir.committee.members.map((m) => m.name),
         threshold: lenderDir.committee.threshold } }));
+    // FAULT (opts.doctorOwed): the lender agent writes a loan.owed in ENS that its HCS open message and the open transaction do not
+    // support (the same total, all of it owed to one lender), in the one write it gets before its role on the loan is revoked
+    const owedRecord = opts.doctorOwed ? (owed.length > 1 ? `${owed[0].lender}:${owed.reduce((a, l) => a + l.amount, 0)}` : `${owed[0].lender}:${owed[0].amount + 1}`) : formatOwed(owed);
+    if (opts.doctorOwed) log(`  FAULT: the lender agent records loan.owed = ${owedRecord} in ENS; its HCS open message and the open transaction say ${formatOwed(owed)}`);
     const loanName = await lenderEns.recordLoan(loanNo, { "hedera.network": network, "hedera.escrow": escrow.toString(), "hedera.exitSchedule": exit.scheduleId.toString(),
       "terms.ltv": String(p.terms.ltv), "terms.liqLtv": String(p.terms.liqLtv), "terms.apr": String(p.terms.aprPct), "terms.termDays": String(p.terms.termDays),
       "loan.debtUsdc": String(principal + interest), "loan.borrower": borrower.id.toString(), "loan.maturity": String(maturitySec),
-      "loan.usdcToken": usd.toString(), "loan.owed": formatOwed(owed), "loan.askUsdc": String(requestUsdc), "loan.principalUsdc": String(principal),
+      "loan.usdcToken": usd.toString(), "loan.owed": owedRecord, "loan.askUsdc": String(requestUsdc), "loan.principalUsdc": String(principal),
       "hcs.topic": topicOf.get("lender")!.toString(), "hcs.sequence": String(open.seq) });
     check(await lenderEns.refusedOnLoan(loanName), `${loanName} is final for the lender agent: its text role on the loan's own resolver was revoked (a rewrite reverts) and it holds no role to repoint the resolver`);
-    log(`  ${loanName} recorded by the lender agent (escrow, exit schedule, terms, maturity ${new Date(maturitySec * 1000).toISOString()}, token ${usd}, owed ${formatOwed(owed)}, HCS ${topicOf.get("lender")} #${open.seq})`);
+    log(`  ${loanName} recorded by the lender agent (escrow, exit schedule, terms, maturity ${new Date(maturitySec * 1000).toISOString()}, token ${usd}, owed ${owedRecord}, HCS ${topicOf.get("lender")} #${open.seq})`);
     const staking = (await new AccountInfoQuery().setAccountId(escrow).execute(client)).stakingInfo;
     log(`  staking: escrow ${escrow} stakedAccountId=${staking?.stakedAccountId}`);
     return { label, ens: loanName, borrower, escrow, collateral, principal, debt: principal + interest, owed, terms: p.terms, market, exit, expirySec, exitAmount, dir: lenderDir, maturitySec,
@@ -306,7 +338,7 @@ try {
   // member process votes from its own key onto its own topic, and the lender agent reads the votes back from those topics.
   let roundNo = 0;
   // "doctored": the lender agent cheats on purpose: the crash prices, labelled "live". The oracles must catch it themselves.
-  async function committeeRound(loan: Loan, kind: ShockKind | "live" | "doctored", crashPrice = 0) {
+  async function committeeRound(loan: Loan, kind: ShockKind | "live" | "doctored", crashPrice = 0, only?: string[]) { // only: ask just these members
     const escrowBal = await hbarOf(loan.escrow);
     const snap = kind === "live" ? await liveSnapshot()
       : kind === "doctored" ? { ...scriptedShock("crash", loan.market.spot, crashPrice), kind: "live" } : scriptedShock(kind, loan.market.spot, crashPrice);
@@ -319,13 +351,95 @@ try {
       : `\n--- ${loan.label} INJECTED SHOCK "${kind}" (scripted scenario, not market data): venues ${JSON.stringify(snap.venues)}  LTV@median=${ltvMedian.toFixed(3)} LTV@volume-weighted=${ltvVwap.toFixed(3)} liqLtv=${loan.terms.liqLtv}`);
     // the loan's committee is the one its escrow key was built from (loan.dir), whatever ENS says today. The round itself (HCS
     // request, votes read back from each member's own topic, tally, code gate) is src/round.ts, shared with the lender node.
-    const members = loan.dir.committee.members.map((m) => ({ label: labelOf(m.name), topic: m.topic }));
+    const members = loan.dir.committee.members.map((m) => ({ label: labelOf(m.name), topic: m.topic })).filter((m) => !only || only.includes(m.label));
     return runRound({ lender: lenderAgent, topic: topicOf.get("lender")!, loan: { ens: loan.ens, label: loan.label, escrow: loan.escrow, debt: loan.debt,
       liqLtv: loan.terms.liqLtv, maturitySec: loan.maturitySec }, members, snap, round: `${loan.label}-${kind}-${++roundNo}`, kind });
   }
 
+  // A live round must be answered: the committee threshold of real votes, or an explicit own-data refusal (own-data-unavailable,
+  // own-sources-disagree) published by every oracle that did not vote. Silence (no vote within the timeout) fails the run.
+  function liveRoundAnswered(r: Awaited<ReturnType<typeof committeeRound>>, threshold: number) {
+    const q = liveQuorumProblem(r.ballots, threshold);
+    check(q === null, q === null ? `live round answered: ${r.ballots.map((b) => `${b.label}:${b.vote}${b.refused ? `/${b.refused}` : ""}`).join(", ")} (threshold ${threshold})`
+      : `live round not answered: ${q}`);
+  }
+
+
+  // ---------- the pricing agent declines: hard requirements that no prudent terms meet (risk, not size) ----------
+  // The borrower REQUIRES 58% LTV (the amount, not less) for the longest term code allows: whatever liquidation LTV the agent
+  // sets (at most 0.85), a fall of about a third before maturity liquidates it. The agent may lend or decline; nothing opens either way.
+  async function declineQuote(b: Party) {
+    const market = await marketInputs(), collateral = tiny(profile.collateralHbar), termDays = BOUNDS.termDays[1];
+    const minUsdc = micro(0.58 * (collateral / H) * market.spot);
+    log(`\n===== quote-60d: borrower ${b.id} asks ${minUsdc / U} USDC against ${collateral / H} HBAR and requires all of it (LTV 0.58) for ${termDays} days; ` +
+      `market ${market.source}: HBAR ${market.spot}, 30-day change ${market.change30dPct}%, realised 30-day volatility ${market.vol30d} (annualised) =====`);
+    const q = await quoteTerms(market, { usdc: minUsdc, collateralTinybar: collateral, note: "Need the full amount for two months.", requires: { minUsdc, termDays } });
+    const msg = await publish(topicOf.get("lender")!, lenderAgent, { type: q.decision === "decline" ? "decline" : "quote", loan: "quote-60d", model, llm: q.llm,
+      askUsdc: minUsdc / U, collateralHbar: collateral / H, requires: { minUsdc: minUsdc / U, minLtv: 0.58, termDays }, spot: market.spot, vol30d: market.vol30d,
+      ...(q.decision === "lend" ? { terms: q.terms } : {}), reasoning: q.reasoning });
+    log(`lender agent (${q.llm}) ${q.decision === "decline" ? "DECLINED" : `would lend at ${JSON.stringify(q.terms)}`}: ${q.reasoning}`);
+    check(q.decision === "decline", `the pricing agent declined a loan on risk (58% LTV for ${termDays} days at ${market.vol30d} realised volatility), ` +
+      `posted on HCS ${topicOf.get("lender")} #${msg.seq}; nothing was opened`);
+  }
+
+  // ---------- paying agents by name: each voter's fee goes where its ENS name says, resolved at payment time ----------
+  async function payVoters(r: Awaited<ReturnType<typeof committeeRound>>) {
+    if (!ORACLE_FEE) return; // ORACLE_FEE_TINYBAR=0 turns the fees off
+    try {
+      const voters = r.ballots.filter((b) => b.vote !== "abstain" && b.seq).map((b) => `${b.label}.${parent}`);
+      if (!voters.length) { log(`  no votes on ${r.round}: no fees to pay`); return; }
+      const targets = await Promise.all(voters.map((n) => paymentTarget(n, { network, pub: fleet.pub }))); // ENSIP-31 + ENSIP-11, read now
+      const d = await dirNow(); // the ENS hedera.account of each name, to check the money landed there
+      for (const t of targets) log(`  ENS ${t.name} @ block ${t.block}: payment-preference (ENSIP-31) first entry on chain ${t.chainId} = ` +
+        `${t.asset.kind === "native" ? "native HBAR" : `token ${t.asset.address}`}; addr(${t.coinType}) (ENSIP-11) = ${t.addr}${t.account ? ` = account ${t.account}` : ""}`);
+      const pay = await payViaEns({ payer: lenderAgent, targets, tinybarEach: ORACLE_FEE, memo: `keyring-credit vote fee ${r.round}, paid via ENS`,
+        label: `lender agent pays each voter on ${r.round} ${ORACLE_FEE / H} HBAR at the address its ENS name resolves to` });
+      for (const t of targets) {
+        const acct = d.committee.members.find((m) => m.name === t.name)?.account ?? null;
+        check(pay.ok && !!acct && (t.account ?? acct) === acct && pay.credited.get(acct) === ORACLE_FEE,
+          `paid via ENS: ${t.name} -> ${ORACLE_FEE / H} HBAR to addr(${t.coinType}) ${t.addr} as its ENSIP-31 preference says; the ledger credited ${acct} ` +
+          `(${pay.credited.get(acct ?? "") ?? 0} tinybar), the account its ENS hedera.account names (${pay.txId ? link(pay.txId) : pay.status})`);
+      }
+      if (pay.ok) await publish(topicOf.get("lender")!, lenderAgent, { type: "fee", via: "ens", round: r.round, tx: pay.txId, tinybarEach: ORACLE_FEE,
+        paid: targets.map((t) => ({ ens: t.name, preference: t.asset.kind, coinType: t.coinType, addr: t.addr, account: t.account })) });
+    } catch (e: any) { check(false, `paying the voters of ${r.round} via ENS failed: ${String(e.message).split("\n")[0]}`); }
+  }
+
+  // ---------- FAULT: one oracle's second price source is skewed 10%; it must refuse a live round on its own data ----------
+  // The oracle is restarted with DEX_MIRROR pointing at a local stand-in (src/coordinator.ts skewedDexMirror) for one live round,
+  // then restarted normally. A CoinGecko failure (own-data-unavailable) gets one more round.
+  async function skewedOracleRound(loan: Loan) {
+    const target = labelOf(loan.dir.committee.members[0].name), persona = personaOf.get(target)!, party = oracleParty.get(target)!, idx = indexOf.get(target) ?? 0;
+    const stub = await skewedDexMirror(0.9);
+    const swap = async (env?: Record<string, string>) => {
+      const old = procOf.get(target);
+      if (old) { await stopOracles([old]); procs.splice(procs.indexOf(old), 1); procOf.delete(target); }
+      const child = await startOracle(target, persona, party, idx, { demoScenarios, ...(env ? { env } : {}) });
+      procs.push(child); procOf.set(target, child);
+    };
+    try {
+      await swap({ DEX_MIRROR: stub.url });
+      log(`  FAULT: ${target} now reads the SaucerSwap pool through ${stub.url}, which answers with the pool's real reserves, USDC scaled by ${stub.factor}`);
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        const r = await committeeRound(loan, "live", 0, [target]); // only the skewed oracle is asked: no extra market reads by the others
+        const mine = r.ballots.find((b) => b.label === target);
+        if (attempt === 1 && mine?.refused === "own-data-unavailable") { log(`  ${target} could not read its own data (${mine.reason}); one more live round in 30 s`); await new Promise((res) => setTimeout(res, 30_000)); continue; }
+        check(mine?.vote === "hold" && mine?.refused === "own-sources-disagree",
+          `${target}, its pool read skewed (stub price ${stub.lastPrice() ?? "never read"}), refused the live round on its own data: ${mine?.vote}/${mine?.refused ?? "-"} (${mine?.reason ?? "no vote"})`);
+        check(r.t.decision !== "liquidate", `no liquidation on that round (committee of one asked: ${r.t.decision})`);
+        break;
+      }
+    } finally {
+      try { await swap(); log(`  ${target} restarted with its normal sources`); } // back to its normal sources before anything else needs it
+      finally { await stub.close(); }
+    }
+  }
+
   const collat = tiny(profile.collateralHbar), ask = micro(profile.loanUsdc);
   let loan1: Loan | null = null, loan1BorrowerHbar = 0;
+  if (profile.fullStory && FAULT_STEPS) { // a quote only: no account, no transfer (one LLM call, one HCS message)
+    try { await declineQuote(borrowers[0]); } catch (e: any) { check(false, `decline quote failed: ${String(e.message).split("\n")[0]}`); }
+  }
   if (profile.fullStory) {
     // ---------- loan 1: wick (should hold), prune + regrow, then real crash (2-of-3 liquidate) via the keeper ----------
     loan1 = await originate("loan-1", borrowers[0], collat, ask,
@@ -358,12 +472,14 @@ try {
     }
     if (process.env.PRICE_SOURCE === "coingecko") { // off-local: the committee first watches the real market
       const live = await committeeRound(loan1, "live");
-      check(!live.gate && live.t.decision !== "liquidate", `live market: committee ${live.t.decision}s and the code gate agrees (no breach at real prices)`);
+      liveRoundAnswered(live, loan1.dir.committee.threshold);
+      check(!live.gate && live.t.decision !== "liquidate", `live market: ${committeeOutcome(live.t.decision, live.ballots)}, and the code gate agrees (no breach at real prices)`);
     }
     const wick = await committeeRound(loan1, "wash", crashPrice);
     check(wick.gate && wick.vwapRule === "liquidate", "the wash-traded wick breaches the median-price rule AND the volume-weighted rule (both fixed rules would liquidate here)");
     check(wick.t.decision !== "liquidate", `committee did not liquidate on the wash-traded wick (decision: ${wick.t.decision})`);
     check((await hbarOf(loan1.escrow)) === loan1.collateral, "escrow untouched after the wick");
+    if (process.env.PRICE_SOURCE !== "coingecko") await payVoters(wick); // off-local the voters of loan-3's live round are paid instead
 
     // Evolution, in ENS only: the oracle that called the wick wrong is pruned; if every oracle held, the one least sure of the
     // right call (lowest confidence in its hold, or an abstention) is replaced. A new oracle is grown in its place.
@@ -380,7 +496,8 @@ try {
         [CAPS.MARKET_INTELLIGENCE, CAPS.FRAUD_DETECTION, CAPS.MULTI_AGENT_COORDINATION]);
       await fleet.publishAgent(newLabel, card(`oracle ${spare.name}`, fresh, newLabel));
       const members = dir.committee.members.map((m) => labelOf(m.name)).filter((l) => l !== pruned).concat(newLabel);
-      procs.push(await startOracle(newLabel, spare.name, fresh, 3, { demoScenarios })); // its own process; it finds itself in ENS before it acts
+      const grown = await startOracle(newLabel, spare.name, fresh, 3, { demoScenarios }); // its own process; it finds itself in ENS before it acts
+      procs.push(grown); procOf.set(newLabel, grown); indexOf.set(newLabel, 3);
       await fleet.publishCommittee(members, dir.committee.threshold);
       const prunedParty = oracleParty.get(pruned)!;
       reg.list.find((e) => e.id === prunedParty.id.toString())!.keep = false; // no longer named in the committee: delete at sweep
@@ -475,6 +592,41 @@ try {
   loan2BorrowerHbar = await hbarOf(b2.id);
   }
 
+
+  // ---------- fault loan: a doctored ENS record (every oracle refuses), then one oracle on a skewed price source ----------
+  // Loan 1's borrower (its loan is closed) borrows a little against a quarter of the collateral; it repays at the end of the step.
+  let loanF: Loan | null = null, loanFBorrowerHbar = 0;
+  if (profile.fullStory && FAULT_STEPS) {
+    const bF = borrowers[0];
+    try {
+      loanF = await originate("loan-fault", bF, tiny(profile.collateralHbar * 0.25), micro(profile.loanUsdc * 0.2), "Short working-capital loan.",
+        DEMO_EXIT + (network === "local" ? 240 : 600), undefined, { doctorOwed: true }); // the exit outlasts both faults and the repay
+      const lf = loanF;
+      const before = { ...(await snapshot(bF)), escrow: await hbarOf(lf.escrow), keeper: await hbarOf(keeper.id) };
+      const crashF = (lf.debt * 100) / (lf.collateral * (lf.terms.liqLtv + 0.06));
+      const a = await committeeRound(lf, "crash", crashF);
+      check(a.gate, `the injected crash breaches the code gate on ${lf.label} (a committee that took the ENS record on trust would liquidate)`);
+      check(a.ballots.length > 0 && a.ballots.every((b) => b.vote === "hold" && b.refused === "loan-record-mismatch" && String(b.reason).includes("loan.owed")),
+        `every oracle refused ${lf.ens}: its ENS loan.owed does not match the open message and the open transaction (${a.ballots.map((b) => `${b.label}:${b.vote}/${b.refused ?? "-"}`).join(", ")})`);
+      const after = { ...(await snapshot(bF)), escrow: await hbarOf(lf.escrow), keeper: await hbarOf(keeper.id) };
+      check(a.t.decision !== "liquidate" && JSON.stringify(after) === JSON.stringify(before), `nothing moved on ${lf.label}'s crash round (committee: ${a.t.decision})`);
+      if (process.env.PRICE_SOURCE === "coingecko") await skewedOracleRound(lf); // off-local: the oracles read live sources
+    } catch (e: any) {
+      check(false, `fault loan step failed: ${String(e.message).split("\n")[0]}`);
+    } finally {
+      if (loanF && (await hbarOf(loanF.escrow)) > 0) { // close it: the borrower repays, the collateral comes home
+        const lf = loanF, escrowBal = await hbarOf(lf.escrow), l0 = await lenderUsdc();
+        const r = await repayLoan({ usdc: usd, escrow: lf.escrow, escrowBalance: escrowBal, borrower: bF, owed: lf.owed, lender: lenderAgent });
+        const l1 = await lenderUsdc();
+        check(r.ok && lf.owed.every((o) => { const i = lenders.findIndex((l) => l.id.equals(o.lender)); return l1[i] - l0[i] === o.amount; }) && (await hbarOf(lf.escrow)) === 0,
+          `${lf.label} repaid (${r.status}): lenders got ${lf.owed.map((o) => o.amount / U).join(" + ")} USDC as the open message says, the collateral went home, escrow empty`);
+        if (r.ok) await publish(topicOf.get("lender")!, lenderAgent, { type: "repaid", loan: lf.label, paidUsdc: lf.debt / U });
+      }
+    }
+    loanFBorrowerHbar = await hbarOf(bF.id);
+    if (loan1) loan1BorrowerHbar = loanFBorrowerHbar; // the same borrower: its balance after the fault loan is what loan 1's late exit must leave alone
+  }
+
   // ---------- loan 4: never repaid; at maturity it is liquidated on LIVE prices, before its safety exit comes due ----------
   // Off-local only (live prices, and the mirror node to see that the lenders were not paid). Loan 2's borrower, its collateral home
   // again, borrows: no new account and no new collateral, so the run's peak HBAR does not grow.
@@ -490,10 +642,37 @@ try {
     loan4 = await originate("loan-4", b4, tiny(profile.collateralHbar * 0.5), micro(profile.loanUsdc * 0.4), "Short bridge loan.", EXIT_IN, undefined, { maturityInSec: MATURITY_IN });
     const l4 = loan4;
     check(l4.maturitySec < l4.expirySec - 300, `${l4.label} matures at ${new Date(l4.maturitySec * 1000).toISOString()}, its safety exit is due at ${new Date(l4.expirySec * 1000).toISOString()}`);
+    // Repayment is counted per loan, and a dust repayment does not stop the default (src/checks.ts repaymentOf, maturityVote). The
+    // borrower pays one lender a dust amount tagged to loan 4, and the same lender a little more tagged to its closed loan 2. Only
+    // the first counts for loan 4; the loan stays in default and the lenders are later paid only what is still owed.
+    // DUST_USDC_MICRO=0 skips both payments (the loan is then simply never repaid).
+    const dustTo = l4.owed[0].lender, owedLegs = l4.owed.map((o) => ({ acct: o.lender.toString(), amount: o.amount }));
+    const DUST = Math.min(Number(process.env.DUST_USDC_MICRO ?? 10_000), l4.owed[0].amount - 1), OTHER = 2 * DUST; // 0.01 USDC, 0.02 USDC
+    let dust = 0;
+    if (DUST > 0 && loan2) {
+      const pay = (memo: string, amount: number, what: string) => exec(`${l4.label}: borrower pays ${dustTo} ${amount / U} USDC ${what} (memo "${memo}")`,
+        new TransferTransaction().setTransactionId(TransactionId.generate(b4.id)).setTransactionMemo(memo).addTokenTransfer(usd, b4.id, -amount)
+          .addTokenTransfer(usd, dustTo, amount), [b4.key]);
+      const d1 = await pay(repayMemo(l4.escrow.toString()), DUST, `tagged to ${l4.label}: a dust repayment`);
+      const d2 = await pay(repayMemo(loan2.escrow.toString()), OTHER, `tagged to the same borrower's closed ${loan2.label}`);
+      if (d1.ok) dust = DUST;
+      await waitMirror(d2.txId ?? d1.txId ?? null).catch(() => {});
+      const openFacts = await openTxFacts(l4.openTx);
+      const perLoan = openFacts ? await loanRepayment({ borrower: b4.id.toString(), token: usd.toString(), owed: owedLegs, escrow: l4.escrow.toString(), sinceConsensus: openFacts.consensus }) : null;
+      const perBorrower = openFacts ? await borrowerRepaidUsdc({ borrower: b4.id.toString(), token: usd.toString(), owed: owedLegs, sinceConsensus: openFacts.consensus }) : null;
+      check(d1.ok && d2.ok && perLoan?.paidUsdc === DUST && !perLoan.settled && perBorrower === DUST + OTHER,
+        `repayment is counted per loan (mirror-node rows): ${l4.label} counts only the ${DUST / U} USDC tagged to its escrow, so it is partly repaid ` +
+        `(${perLoan ? perLoan.remainingUsdc / U : "?"} of ${l4.debt / U} USDC still owed); the ${OTHER / U} USDC the same borrower sent the same lender tagged to ${loan2.label} ` +
+        `is not counted (counted per borrower, as before, it would read ${perBorrower === null ? "?" : perBorrower / U} USDC)`);
+    }
+    // what the lenders are still owed after the dust: the liquidation pays only this
+    const dueLegs = l4.owed.map((o) => ({ lender: o.lender, amount: o.amount - (o.lender.equals(dustTo) ? dust : 0) })), dueDebt = l4.debt - dust;
     const pre = { k: await hbarOf(keeper.id), ku: await usdcOf(keeper.id), b: await hbarOf(b4.id), l: await lenderUsdc() };
     const lenderTopic = topicOf.get("lender")!.toString();
     const members = l4.dir.committee.members.map((m) => ({ label: labelOf(m.name), topic: m.topic }));
-    const owedOk = (now: number[]) => l4.owed.every((o) => { const i = lenders.findIndex((l) => l.id.equals(o.lender)); return now[i] - pre.l[i] === o.amount; });
+    const owedOk = (now: number[]) => dueLegs.every((o) => { const i = lenders.findIndex((l) => l.id.equals(o.lender)); return now[i] - pre.l[i] === o.amount; });
+    const paidRest = `lenders of the defaulted loan paid from the seizure exactly what was still owed: ${dueLegs.map((o) => o.amount / U).join(" + ")} USDC` +
+      (dust ? ` (the ${dust / U} USDC dust repayment was not paid twice; with it each lender has its full ${l4.owed.map((o) => o.amount / U).join(" + ")} USDC)` : "");
     const readAll = async (topic: string, after: number) => { const out: Awaited<ReturnType<typeof readTopic>> = [];
       for (let a = after; ; ) { const ms = await readTopic(topic, a); out.push(...ms); if (ms.length < 100) return out; a = ms.at(-1)!.seq; } };
 
@@ -502,13 +681,17 @@ try {
       log(`  ${l4.label}: the borrower does not repay; the script waits for maturity (no transactions sent meanwhile)`);
       while (Date.now() < (l4.maturitySec + 5) * 1000) await new Promise((r) => setTimeout(r, 2000));
       const openFacts = await openTxFacts(l4.openTx);
-      const owedLegs = l4.owed.map((o) => ({ acct: o.lender.toString(), amount: o.amount }));
-      const repaid = openFacts ? await borrowerRepaidUsdc({ borrower: b4.id.toString(), token: usd.toString(), owed: owedLegs, sinceConsensus: openFacts.consensus }) : null;
-      check(repaid === 0, `${l4.label} matured and the mirror node shows no USDC from the borrower to its lenders since the open (${repaid === null ? "unreadable" : `${repaid / U} USDC`}): in default`);
+      const rep = openFacts ? await loanRepayment({ borrower: b4.id.toString(), token: usd.toString(), owed: owedLegs, escrow: l4.escrow.toString(),
+        sinceConsensus: openFacts.consensus }) : null; // only payments tagged to loan 4's escrow count (its borrower also had loan 2)
+      check(rep !== null && rep.paidUsdc === dust && !rep.settled, `${l4.label} matured and the mirror node shows ${rep === null ? "(unreadable)" : `${rep.paidUsdc / U} USDC`} ` +
+        `tagged to it since the open, ${rep === null ? "?" : rep.remainingUsdc / U} of ${l4.debt / U} USDC unpaid: in default`);
+      const due = liquidationLegs(owedLegs, rep); // each lender's unpaid rest
       const d = await committeeRound(l4, "live");
       const ltvNow = ltvOf(l4.debt, d.escrowBal, d.med);
       check(d.gate && ltvNow < l4.terms.liqLtv, `code gate: matured (LTV ${ltvNow.toFixed(3)} at the live median ${d.med} is under the line ${l4.terms.liqLtv}: a default, not a price breach)`);
       const ruled = d.ballots.filter((b) => b.vote === "liquidate" && b.rule === "maturity-default");
+      if (dust) check(ruled.length > 0 && ruled.every((b) => String(b.reason).includes("repaid only")), `each oracle read the dust repayment itself and still voted the default: ` +
+        `"${String(ruled[0]?.reason ?? "no vote")}"`);
       check(d.t.decision === "liquidate" && ruled.length >= l4.dir.committee.threshold,
         `committee liquidates the defaulted loan on live prices: each oracle checked maturity and non-payment itself and voted by rule (${d.ballots.map((b) => `${b.label}:${b.vote}${b.rule ? `/${b.rule}` : ""}@${b.price ?? "-"}`).join(", ")})`);
       const price = seizurePrice(d.ballots, d.t.signers);
@@ -518,12 +701,12 @@ try {
       check(left > 120, `${Math.round(left)} s left before the exit is due: the liquidation is scheduled now`);
       const L4 = await liquidate({ lender: lenderAgent, keeper, topic: topicOf.get("lender")!, keeperTopic: topicOf.get("liquidator")!, usdc: usd, round: d.round,
         signers: d.t.signers, price, escrowBal: d.escrowBal, trigger: "maturity default", deferKeeperMessage: true, loan: { ens: l4.ens, label: l4.label, escrow: l4.escrow,
-          borrower: b4.id, debt: l4.debt, owed: l4.owed } });
+          borrower: b4.id, debt: due.debtUsdc, owed: due.legs.map((l) => ({ lender: AccountId.fromString(l.acct), amount: l.amount })) } });
       const { plan, sched } = L4, s4 = L4.sig;
       check(!!s4.executedAt && Number(s4.executedAt) < l4.expirySec, `default liquidation ${sched.scheduleId} ran at ${s4.executedAt}, before the exit's expiry ${l4.expirySec} (${linkOf("schedule", sched.scheduleId)})`);
       check((await hbarOf(keeper.id)) - pre.k === plan.seize, `keeper received ${plan.seize / H} HBAR (debt + ${KEEPER_BUFFER_BPS / 100}% at the highest signer's live price ${price})`);
-      check(pre.ku - (await usdcOf(keeper.id)) === l4.debt, `keeper paid ${l4.debt / U} USDC from its float`);
-      check(owedOk(await lenderUsdc()), `lenders of the defaulted loan paid in full from the seizure: ${l4.owed.map((o) => o.amount / U).join(" + ")} USDC`);
+      check(pre.ku - (await usdcOf(keeper.id)) === dueDebt, `keeper paid ${dueDebt / U} USDC from its float (the unpaid rest of ${l4.debt / U})`);
+      check(owedOk(await lenderUsdc()), paidRest);
       check((await hbarOf(b4.id)) - pre.b === plan.toBorrower, `borrower got the unseized ${plan.toBorrower / H} HBAR back in the same transfer`);
       check((await hbarOf(l4.escrow)) === 0, "escrow empty");
       await L4.announce();
@@ -574,6 +757,8 @@ try {
             ballots.push(v ? { label: m.label, ...v.body } : { label: m.label, vote: "abstain" });
           }
           const ruled = ballots.filter((b) => b.vote === "liquidate" && b.rule === "maturity-default");
+          if (dust) check(ruled.length > 0 && ruled.every((b) => String(b.reason).includes("repaid only")), `each oracle read the dust repayment itself and still voted the default: ` +
+            `"${String(ruled[0]?.reason ?? "no vote")}"`);
           check(committee?.decision === "liquidate" && ruled.length >= l4.dir.committee.threshold,
             `committee liquidates the defaulted loan on live prices: each oracle checked maturity and non-payment itself and voted by rule (${ballots.map((b) => `${b.label}:${b.vote}${b.rule ? `/${b.rule}` : ""}@${b.price ?? "-"}`).join(", ")})`);
           const want = seizurePrice(ballots, ask.body.signers ?? []);
@@ -585,8 +770,13 @@ try {
           const tx = s4.executedAt ? (await mirror<any>(`/api/v1/transactions?timestamp=${s4.executedAt}`)).body?.transactions?.[0] : null;
           const keeperGot = Number(tx?.transfers?.find((t: any) => t.account === keeper.id.toString())?.amount ?? NaN);
           check(keeperGot === seize, `keeper received ${seize / H} HBAR in the scheduled transfer (debt + ${KEEPER_BUFFER_BPS / 100}% at ${ask.body.price})`);
-          check(pre.ku - (await usdcOf(keeper.id)) === l4.debt, `keeper paid ${l4.debt / U} USDC from its float`);
-          check(owedOk(await lenderUsdc()), `lenders of the defaulted loan paid in full from the seizure: ${l4.owed.map((o) => o.amount / U).join(" + ")} USDC`);
+          check(pre.ku - (await usdcOf(keeper.id)) === dueDebt, `keeper paid ${dueDebt / U} USDC from its float (the unpaid rest of ${l4.debt / U})`);
+          check(owedOk(await lenderUsdc()), paidRest);
+          if (dust) { // the node's own reasoning names the partial repayment
+            const liq = decisions.find((m) => m.body.act === "liquidate");
+            check(!!liq && String(liq.body.why).includes(`repaid ${dust / U} USDC`), `the lender node saw the ${dust / U} USDC dust repayment and liquidated only the rest: ` +
+              `"${liq ? String(liq.body.why).split("; ").filter((x: string) => x.includes("repaid")).join("; ") : "no liquidate decision"}"`);
+          }
           check((await hbarOf(b4.id)) - pre.b === back, `borrower got the unseized ${back / H} HBAR back in the same transfer`);
           check((await hbarOf(l4.escrow)) === 0, "escrow empty");
         }
@@ -603,6 +793,16 @@ try {
     loan4BorrowerHbar = await hbarOf(b4.id);
   }
 
+  if (profile.fullStory && toRetire.length && network !== "local") {
+    // the pruned oracle's own timer (WATCH_SECONDS, 300 s off-local) re-reads committee.members; once no open escrow holds its key
+    // (loan 1, the only escrow keyed to it, was liquidated) it logs "retired, stopping" and exits by itself, before anyone stops it.
+    // Checked here, before loan 3 opens, so a wait for its next timer tick runs on no loan's clock.
+    const r0 = toRetire[0], child = procOf.get(r0.label);
+    if (child && child.exitCode === null && child.signalCode === null)
+      await waitFor(`${r0.label} to stop by itself`, async () => child.exitCode !== null || child.signalCode !== null, Number(process.env.WATCH_SECONDS ?? 300) * 1000 + 90_000).catch(() => {});
+    check(!!child && child.exitCode === 0 && child.signalCode === null, `${r0.label}, pruned from committee.members, stopped by itself once no open escrow held its key ` +
+      `(exit code ${child?.exitCode ?? "-"}${child?.signalCode ? `, signal ${child.signalCode}` : ""}; its log line: "removed from committee.members and no open loan's escrow holds my key: retired, stopping")`);
+  }
   // ---------- loan 3: opened under today's committee; agents go offline; the safety exit returns the collateral ----------
   const b3 = borrowers[profile.fullStory ? 2 : 0];
   const loan3 = profile.fullStory
@@ -613,17 +813,34 @@ try {
     `loan-3 escrow keyed to the current ENS committee [${loan3.dir.committee.members.map((m) => labelOf(m.name)).join(", ")}]`);
   if (process.env.PRICE_SOURCE === "coingecko") { // the committee that keyed loan-3 watches the real market (full story: incl. the grown oracle)
     const live = await committeeRound(loan3, "live");
-    check(!live.gate && live.t.decision !== "liquidate", `live market: committee ${live.t.decision}s and the code gate agrees (no breach at real prices)`);
+    liveRoundAnswered(live, loan3.dir.committee.threshold);
+    check(!live.gate && live.t.decision !== "liquidate", `live market: ${committeeOutcome(live.t.decision, live.ballots)}, and the code gate agrees (no breach at real prices)`);
     if (profile.fullStory) check(live.ballots.some((b) => b.label === "oracle-d" && b.vote !== "abstain"), `the grown oracle-d (${SPARE_ORACLES[0].name}) voted on loan-3 from its own process`);
+    if (profile.fullStory) await payVoters(live);
+  }
+  if (profile.fullStory) {
+    // EAC per agent: each oracle wrote its own status + last-vote after its round votes (its own key, its own resolver); read back
+    // through the Universal Resolver. Counted only when it names this run's HCS topic of that oracle (a re-published name starts blank,
+    // and topics are new each run). The writes are queued in the oracle process, so allow them a while to land.
+    const lastVotes = async () => Promise.all(dir.committee.members.map(async (m) => {
+      const v = parseLastVote(await fleet.pub.getEnsText({ name: m.name, key: KEY.lastVote, universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => null));
+      return { name: m.name, v: v && v.topic === m.topic ? v : null };
+    }));
+    await waitFor("oracles' own last-vote records on Sepolia", async () => (await lastVotes()).filter((x) => x.v).length >= dir.committee.threshold, 90_000).catch(() => {});
+    const lv = await lastVotes();
+    check(lv.filter((x) => x.v).length >= dir.committee.threshold, `oracles wrote their own ENS last-vote with their own keys (EAC per agent): ` +
+      lv.map((x) => `${labelOf(x.name)} ${x.v ? `${x.v.vote} on ${labelOf(x.v.loan)} (${x.v.round})` : "none"}`).join(", "));
   }
   {
     const running = await stopOracles(procs);
     check(!running.length && procs.every((c) => c.exitCode !== null || c.signalCode !== null),
       `every oracle process stopped before the exit wait (${procs.map((c) => `${c.pid}:${c.signalCode ?? c.exitCode}`).join(", ")}); nothing after this needs them`);
     log("  lender agent and oracles go OFFLINE (oracle processes stopped; the lender agent sends nothing more); borrower pays lenders directly with only their own key");
-    const pay = new TransferTransaction().setTransactionId(TransactionId.generate(b3.id)).addTokenTransfer(usd, b3.id, -loan3.debt);
+    // tagged with the loan's escrow (src/checks.ts repayMemo): the agents count a repayment for the loan it names, never for another
+    const pay = new TransferTransaction().setTransactionId(TransactionId.generate(b3.id)).setTransactionMemo(repayMemo(loan3.escrow.toString()))
+      .addTokenTransfer(usd, b3.id, -loan3.debt);
     for (const o of loan3.owed) pay.addTokenTransfer(usd, o.lender, o.amount);
-    check((await exec("borrower pays lenders directly", pay, [b3.key])).ok, `borrower paid ${loan3.debt / U} USDC to lenders`);
+    check((await exec("borrower pays lenders directly", pay, [b3.key])).ok, `borrower paid ${loan3.debt / U} USDC to lenders (memo "${repayMemo(loan3.escrow.toString())}")`);
     const b0 = await hbarOf(b3.id);
     log(`  waiting for the exit at ${new Date(loan3.expirySec * 1000).toISOString()} (no transactions sent meanwhile)`);
     while (Date.now() < loan3.expirySec * 1000) await new Promise((r) => setTimeout(r, 2000));
@@ -638,7 +855,7 @@ try {
 
   // The exits of the earlier loans also come due, against empty escrows: harmless.
   const earlier = [...(loan1 ? [[loan1, loan1BorrowerHbar] as const] : []), ...(loan2 ? [[loan2, loan2BorrowerHbar] as const] : []),
-    ...(loan4 ? [[loan4, loan4BorrowerHbar] as const] : [])];
+    ...(loanF ? [[loanF, loanFBorrowerHbar] as const] : []), ...(loan4 ? [[loan4, loan4BorrowerHbar] as const] : [])];
   const lastDue = Math.max(0, ...earlier.map(([l]) => l.expirySec));
   log(`  waiting for the earlier exits (until ${new Date(lastDue * 1000).toISOString()})`);
   while (Date.now() < lastDue * 1000 + 8000) await new Promise((r) => setTimeout(r, 2000));
