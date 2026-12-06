@@ -50,7 +50,7 @@ export function riskOf(o: { debtUsdc: number; escrowTinybar: number; price: numb
   return { price: o.price, escrowHbar: o.escrowTinybar / 1e8, debtUsdc: o.debtUsdc, ltv: r4(ltv), termsLtv: o.termsLtv, liqLtv: o.liqLtv,
     driftPct: r4((ltv / o.termsLtv - 1) * 100), fallToLinePct: r4(fall * 100), vol12hAnnualised: v12 === null ? null : r4(v12),
     vol30dAnnualised: v30 === null ? null : r4(v30), dailySigmaPct: dailySigma === null ? null : r4(dailySigma * 100),
-    sigmasToLine: dailySigma ? r4(fall / dailySigma) : null, restoreHbar: Math.max(0, Math.ceil(need * 100) / 100),
+    sigmasToLine: dailySigma ? r4(fall / dailySigma) : null, restoreHbar: need < 0.005 ? 0 : Math.ceil(need * 100) / 100, // a near-zero need is 0, not a 0.01 round-up
     hoursToMaturity: Math.max(0, Math.round(((o.maturitySec - o.nowSec) / 3600) * 10) / 10) };
 }
 
@@ -58,7 +58,8 @@ export function riskOf(o: { debtUsdc: number; escrowTinybar: number; price: numb
 export function topupTrigger(r: Risk, cfg: Pick<TopupCfg, "drift" | "sigmas">): string | null {
   const why: string[] = [];
   if (r.ltv >= r.termsLtv * (1 + cfg.drift)) why.push(`LTV ${r.ltv} is ${r.driftPct}% above the agreed ${r.termsLtv} (threshold ${cfg.drift * 100}%)`);
-  if (r.sigmasToLine !== null && r.sigmasToLine < cfg.sigmas) why.push(`the line is ${r.sigmasToLine} daily sigmas away (threshold ${cfg.sigmas})`);
+  // the sigma gate fires only once risk has also worsened since the open: a noisy 12 h vol alone no longer triggers (loan-26 #103)
+  if (r.sigmasToLine !== null && r.sigmasToLine < cfg.sigmas && r.driftPct >= (cfg.drift * 100) / 2) why.push(`the line is ${r.sigmasToLine} daily sigmas away (threshold ${cfg.sigmas})`);
   return why.length ? why.join("; ") : null;
 }
 
@@ -69,9 +70,11 @@ Code flagged this open loan because live risk rose (the reason is in trigger). D
 borrower to add HBAR collateral to the escrow now, and how much. Think about: the drift above the agreed LTV, how far the price
 can still fall before liqLtv, the realised volatility (12 h of hourly prices and 30 days of daily closes), the time left to maturity,
 and earlier requests on this loan. Asking too often or for too much annoys a healthy borrower; asking too late risks a liquidation.
+driftPct and fallToLinePct are already percentages (0.0056 means 0.0056%, not 0.56%).
 restoreHbar is what brings the LTV back to the agreed LTV at today's price. Your amount is capped by code at maxHbar.
-Rule for a small gap: if 0 < restoreHbar < minHbar, request exactly minHbar only when sigmasToLine < sigmasTrigger or
-driftPct > 2 x driftTriggerPct; otherwise do not request. Apply this the same way every time.
+Sizing: any request is between minHbar and maxHbar; size it from sigmasToLine, dailySigmaPct and hoursToMaturity (closer line,
+higher vol, longer time left -> more; at least restoreHbar when that is above minHbar). Ask nothing when restoreHbar is 0 and
+sigmasToLine >= 1.5. Apply the same sizing to the same numbers every time.
 Topped-up HBAR comes back to the borrower on repayment, not through the safety exit scheduled at the open.
 The pool's policy for the loan is in policy.
 Reply with JSON only: {"request": true|false, "topUpHbar": number, "reason": "at most 300 characters, cite the numbers you used"}`;
