@@ -36,7 +36,8 @@ creates, 8 topics, ~12 HCS messages, 1 associate, 1 approve, 1 schedule, ~6 tran
 **13.8 HBAR (~$0.68)**, ~25 HBAR peak (5 HBAR collateral of the operator's own, returned by the exit), and ≥ 0.3 Circle
 USDC on an operator that is associated with `0.0.456858`.
 
-Earlier spike results this design relies on:
+Earlier spike results this design relies on (the schedule-immutability and one-party-drain results were re-run on testnet on 6 Dec
+2026 with HashScan links: [evidence/spike-schedule-immutable.md](../evidence/spike-schedule-immutable.md)):
 - The spender of an allowance must be the transaction payer; with a third-party payer the transfer fails with
   `SPENDER_DOES_NOT_HAVE_ALLOWANCE`. Failed transactions do not consume allowance.
 - A scheduled transfer with `waitForExpiry` stays pending until expiry, then executes with no further traffic. Without an
