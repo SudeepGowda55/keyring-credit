@@ -1,6 +1,6 @@
 import { chrome, $, $$, esc, KEYS, counters, reveals, engrave, reduced, tags, REPO as REPO_URL } from "./common";
 import run from "./data/run.json";
-import liveQuotes from "../../evidence/quotes-live.json";
+import liveQuotes from "./data/quotes-live.json";
 
 type Loan = (typeof run.loans)[number];
 const OUTCOME: Record<string, [string, string]> = { "loan-1": ["liquidated on an injected crash", KEYS.seize], "loan-2": ["repaid", KEYS.hold], "loan-3": ["safety exit", KEYS.borrower],
@@ -104,7 +104,7 @@ const liveFirst = () => {
     <table class="terms"><tr><th>ask</th><th>LTV</th><th>Liq.</th><th>APR</th><th>Term</th></tr>
       ${(liveQuotes as any[]).map(({ ask: a, reply: r }) => `<tr><td class="mono">${a.usdc} USDC / ${a.collateralHbar} HBAR, ${a.termDays} d${a.minLtv ? `, min LTV ${a.minLtv}` : ""}</td>${r.decision === "lend"
         ? `<td class="ai">${r.terms.ltv}</td><td class="ai">${r.terms.liqLtv}</td><td class="ai">${r.terms.aprPct}%</td><td class="ai">${r.terms.termDays} d</td>` : `<td class="ai" colspan="4">declined</td>`}</tr>`).join("")}</table>
-    <p class="note">POST <a href="https://keyring-credit.vercel.app/api/quote" target="_blank" rel="noopener">/api/quote</a>, ${esc(String((liveQuotes as any[])[0]?.reply?.at ?? "").slice(0, 16).replace("T", " "))} UTC, HBAR $${(liveQuotes as any[])[0]?.reply?.market?.hbarUsd}: same prompt and code bounds as the lender agent, but the recorded lender above used gpt-5.4. Replies in <a href="${REPO_URL}/blob/main/evidence/quotes-live.json" target="_blank" rel="noopener">evidence/quotes-live.json</a>.</p></div>
+    <p class="note">POST <a href="https://keyring-credit.vercel.app/api/quote" target="_blank" rel="noopener">/api/quote</a>, ${esc(String((liveQuotes as any[])[0]?.reply?.at ?? "").slice(0, 16).replace("T", " "))} UTC, HBAR $${(liveQuotes as any[])[0]?.reply?.market?.hbarUsd}: same prompt and code bounds as the lender agent, but the recorded lender above used gpt-5.4. Replies in <a href="${REPO_URL}/blob/main/web/src/data/quotes-live.json" target="_blank" rel="noopener">web/src/data/quotes-live.json</a>.</p></div>
     <div><p class="note">Honest reading: ${floor != null ? `the code allows LTV ${R.bounds!.ltv![0]} to ${R.bounds!.ltv![1]} (src/math.ts), and on the run's live market${vol30 != null ? ` (30-day realised volatility ${Math.round(vol30 * 1000) / 10}% annualised, from its terms message)` : ""} the model went to the bottom of that range: ` : ""}${floorQuote ? `its own reasoning on ${esc(ensShort(floorQuote.l))}: “${esc(floorQuote.q.trim().replace(/[.;]$/, ""))}”. ` : ""}So the live terms mostly show the floor, not fine pricing. Where the model did vary its numbers is the measured run below, on a calmer real series.</p>
     ${R.pricing ? `<p class="label" style="margin-top:14px">MEASURED SEPARATELY · ${esc(R.pricing.title.toUpperCase())}</p><p class="note">${esc(R.pricing.note)} From <a href="${REPO_URL}/blob/main/${R.pricing.source}" target="_blank" rel="noopener">${esc(R.pricing.source)}</a>; the stress rows are synthetic series, not market data.</p>
       <div class="scroller"><table class="terms ptable"><tr>${R.pricing.head.filter((_, i) => i !== 1).map((h) => `<th>${esc(h)}</th>`).join("")}</tr>
