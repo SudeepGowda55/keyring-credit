@@ -5,12 +5,14 @@
 // preference. Nothing about the agents is baked in: the only build-time input is the parent name. The recorded run log
 // (data/run.json) is used only to label this run's loan-N names with the loan numbers this page uses, and for the ask and amount
 // lent of loans recorded before those were written to ENS.
-import { bytesToHex, createPublicClient, decodeAbiParameters, decodeFunctionResult, encodeFunctionData, hashTypedData, hexToBytes, http, keccak256, namehash,
+// Reads are batched into Multicall3 calls (one eth_call carries dozens of Universal Resolver reads). A read the RPC did not
+// answer is never taken for a missing record: the name shows "RPC unavailable, retry" instead of MISMATCH.
+import { BaseError, ContractFunctionRevertedError, bytesToHex, createPublicClient, decodeAbiParameters, decodeFunctionResult, encodeFunctionData, hashTypedData, hexToBytes, http, keccak256, namehash,
   parseAbi, recoverPublicKey, sliceHex, toHex, type Address, type Hex } from "viem";
 import { packetToBytes } from "viem/ens";
 import { sepolia } from "viem/chains";
 import { decompress } from "fzstd";
-import { esc } from "./common";
+import { esc, tags } from "./common";
 import run from "./data/run.json";
 import "./ensLive.css";
 
@@ -18,13 +20,21 @@ const PARENT: string = import.meta.env.VITE_ENS_PARENT ?? "keyring-credit.eth";
 const RPC: string = import.meta.env.VITE_ENS_RPC ?? "https://ethereum-sepolia-rpc.publicnode.com";
 const UR: Address = "0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe"; // ENSv2 Universal Resolver (Sepolia)
 const MIRROR: Record<string, string> = { testnet: "https://testnet.mirrornode.hedera.com", mainnet: "https://mainnet-public.mirrornode.hedera.com" };
-const pub = createPublicClient({ chain: sepolia, transport: http(RPC) });
+const pub = createPublicClient({ chain: sepolia, transport: http(RPC, { timeout: 15000 }), batch: { multicall: { batchSize: 16384, wait: 32 } } });
 
+// names with at least one read the RPC did not answer (a revert is an answer: the record is not set)
+const unread = new Set<string>();
+// a revert is an answer only when revert bytes came back; a JSON-RPC error body (-32603, -32005, ...) or no response is not
+const answered = (e: unknown) => {
+  const r = e instanceof BaseError ? e.walk((x) => x instanceof ContractFunctionRevertedError) : null;
+  return r instanceof ContractFunctionRevertedError && !!r.raw && r.raw !== "0x";
+};
+const miss = (name: string, e: unknown) => { if (!answered(e)) unread.add(name); };
 const text = async (name: string, key: string) => {
-  try { return (await pub.getEnsText({ name, key, universalResolverAddress: UR })) || null; } catch { return null; }
+  try { return (await pub.getEnsText({ name, key, universalResolverAddress: UR })) || null; } catch (e) { miss(name, e); return null; }
 };
 // the Sepolia ENS app renders ENSv2 names (app.ens.domains is mainnet, where these names do not exist)
-const ensLink = (name: string) => `<a href="https://sepolia.app.ens.domains/${name}" target="_blank" rel="noopener">${esc(name)}</a>`;
+const ensLink = (name: string) => `<a href="https://sepolia.app.ens.domains/${esc(name)}" target="_blank" rel="noopener">${esc(name)}</a>`;
 // ENSIP-24 data records through the Universal Resolver; "0x" when unset
 const UR_ABI = parseAbi(["function resolve(bytes name, bytes data) view returns (bytes, address)"]);
 const DATA_ABI = parseAbi(["function data(bytes32 node, string key) view returns (bytes)"]);
@@ -33,10 +43,10 @@ const data = async (name: string, key: string): Promise<Hex> => {
     const [res] = await pub.readContract({ address: UR, abi: UR_ABI, functionName: "resolve",
       args: [toHex(packetToBytes(name)), encodeFunctionData({ abi: DATA_ABI, functionName: "data", args: [namehash(name), key] })] });
     return decodeFunctionResult({ abi: DATA_ABI, functionName: "data", data: res });
-  } catch { return "0x"; }
+  } catch (e) { miss(name, e); return "0x"; }
 };
 const CHAIN: Record<string, number> = { mainnet: 295, testnet: 296 };
-const hashscan = (net: string, kind: string, id: string) => `<a href="https://hashscan.io/${net}/${kind}/${id}" target="_blank" rel="noopener">${esc(id)}</a>`;
+const hashscan = (net: string, kind: string, id: string) => `<a href="https://hashscan.io/${esc(net)}/${esc(kind)}/${esc(id)}" target="_blank" rel="noopener">${esc(id)}</a>`;
 
 // ---------- ERC-8004 in the browser: ENS erc8004.agentId + ENSIP-25 record -> registry on Hedera testnet -> owner and file ----------
 const REGISTRY = "0x8004A818BFB912233c491871b3d84c89A494BD9e";
@@ -119,7 +129,7 @@ async function payTo(name: string, network: string, evm: string): Promise<Mark> 
   const chain = CHAIN[network];
   if (!chain) return { ok: null, text: "no public Hedera chain" };
   const coinType = BigInt((0x80000000 | chain) >>> 0);
-  const got = await pub.getEnsAddress({ name, coinType, universalResolverAddress: UR }).catch(() => null);
+  const got = await pub.getEnsAddress({ name, coinType, universalResolverAddress: UR }).catch((e) => { miss(name, e); return null; });
   if (!got) return { ok: null, text: "not published" };
   return got.toLowerCase() === evm.toLowerCase()
     ? { ok: true, text: `${esc(got.slice(0, 10))}… = the agent's account · coin type ${coinType} (chain ${chain})` }
@@ -127,13 +137,16 @@ async function payTo(name: string, network: string, evm: string): Promise<Mark> 
 }
 // ---------- ENSIP-11 addr(60): set only for an agent whose Hedera account carries its ECDSA key's EVM alias (same key, same address on Ethereum) ----------
 async function ethAddr(name: string, evm: string): Promise<Mark | undefined> {
-  const got = await pub.getEnsAddress({ name, universalResolverAddress: UR }).catch(() => null);
+  const got = await pub.getEnsAddress({ name, universalResolverAddress: UR }).catch((e) => { miss(name, e); return null; });
   if (!got) return undefined;
   return got.toLowerCase() === evm.toLowerCase() ? { ok: true, text: `${esc(got.slice(0, 10))}… = the agent key's EVM alias` } : { ok: false, text: `${esc(got.slice(0, 10))}… is not the agent's alias` };
 }
+// on a row with unanswered reads an empty value means "not read", never "not published"
+const NOT_READ = `<span class="muted">not read (RPC unavailable)</span>`;
+const markRow = (r: { status: string }, m?: Mark) => (r.status === "unavailable" && (!m || m.ok === null) ? NOT_READ : mark(m));
 const mark = (m?: Mark) => !m ? "—" : `${m.ok === true ? `<span class="ens-ok">✓</span> ` : m.ok === false ? `<span class="ens-no">✗</span> ` : ""}${m.ok === null ? `<span class="muted">${esc(m.text)}</span>` : m.text}`;
 
-type Row = { name: string; role: string; account: string | null; topic: string | null; publicKey: string | null; network: string | null; status: "match" | "mismatch" | "missing" | "unknown"; note: string;
+type Row = { name: string; role: string; account: string | null; topic: string | null; publicKey: string | null; network: string | null; status: "match" | "mismatch" | "missing" | "unknown" | "unavailable"; note: string;
   id?: { ok: boolean; uaid: string | null; profile?: string; note: string }; erc?: { ok: boolean; id: string | null; note: string };
   owned?: Mark; pay?: Mark; to?: Mark; eth?: Mark; a2a?: string | null; context?: string | null };
 
@@ -182,7 +195,12 @@ async function hcs14(name: string, account: string, network: string, publicKey: 
   return { ok: true, uaid, profile: topic, note: "linked both ways" };
 }
 
+const UNAVAILABLE = "RPC unavailable: some of this name's records could not be read, so nothing is concluded. Retry.";
 async function agent(label: string, role: string): Promise<Row> {
+  const r = await agentRow(label, role);
+  return unread.has(r.name) ? { ...r, status: "unavailable", note: UNAVAILABLE } : r;
+}
+async function agentRow(label: string, role: string): Promise<Row> {
   const name = `${label}.${PARENT}`;
   const [account, topic, publicKey, network, uaid] = await Promise.all(["hedera.account", "hedera.topic", "hedera.publicKey", "hedera.network", "hcs14.uaid"].map((k) => text(name, k)));
   if (!account || !publicKey || !network) return { name, role, account, topic, publicKey, network, status: "missing", note: "record missing: no loan can open" };
@@ -211,15 +229,15 @@ async function agent(label: string, role: string): Promise<Row> {
 }
 
 // ---------- retired agents: committee.retired lists names that left the directory; each must point at nothing live any more ----------
-type Retired = { name: string; label: string; ok: boolean; context: string | null; left: string[] };
+type Retired = { name: string; label: string; ok: boolean; context: string | null; left: string[]; unavailable?: boolean };
 async function retired(label: string): Promise<Retired> {
   const name = `${label}.${PARENT}`;
   const keys = ["hedera.account", "hedera.publicKey", "hedera.topic", "hcs14.uaid", "erc8004.agentId", "agent-endpoint[a2a]"];
   const [context, ...vals] = await Promise.all([text(name, "agent-context"), ...keys.map((k) => text(name, k))]);
   const [accounts, pay, hedAddr] = await Promise.all([data(name, "accounts[296]"), data(name, "payment-preference"),
-    pub.getEnsAddress({ name, coinType: BigInt((0x80000000 | 296) >>> 0), universalResolverAddress: UR }).catch(() => null)]);
+    pub.getEnsAddress({ name, coinType: BigInt((0x80000000 | 296) >>> 0), universalResolverAddress: UR }).catch((e) => { miss(name, e); return null; })]);
   const left = [...keys.filter((_, i) => vals[i]), ...(accounts !== "0x" ? ["accounts[296]"] : []), ...(pay !== "0x" ? ["payment-preference"] : []), ...(hedAddr ? ["addr(Hedera)"] : [])];
-  return { name, label, context, left, ok: !left.length && !!context?.includes("RETIRED") };
+  return { name, label, context, left, ok: !left.length && !!context?.includes("RETIRED"), unavailable: unread.has(name) };
 }
 
 // ---------- loan directory: loan-N names grouped by run (a run = the lender agent's HCS topic its open message is on) ----------
@@ -228,7 +246,8 @@ type LoanRow = { name: string; topic: string | null; seq: string | null; escrow:
 const RUN_LOANS = (run.loans as { id: string; askUsdc: number; events: { text: string }[] }[]).map((l) => ({
   id: l.id, ask: l.askUsdc,
   ens: l.events.map((e) => e.text.match(/^(loan-\d+\.\S+) recorded by the lender agent/)?.[1]).find(Boolean) ?? null,
-  lent: l.events.map((e) => e.text.match(/^borrower received ([\d.]+) USDC/)?.[1]).find(Boolean) ?? null }));
+  lent: l.events.map((e) => e.text.match(/^borrower received ([\d.]+) USDC/)?.[1]).find(Boolean) ?? null,
+  opened: (l.events as { t: string; text: string }[]).find((e) => /^open succeeded/.test(e.text))?.t ?? null }));
 const usdc = (micro?: string | null) => (micro && /^\d+$/.test(micro) ? String(Number(micro) / 1e6) : null);
 async function loanRow(name: string, escrow: string, full: boolean): Promise<LoanRow> {
   const topic = await text(name, "hcs.topic");
@@ -243,22 +262,26 @@ function loanCard(l: LoanRow) {
   const fromLog = (!l.ask && r) || (!l.lent && r?.lent);
   const net = l.net ?? "testnet";
   return `<div class="card ens-loan">
-    <span class="label ens-loan-label">this run${r ? ` · ${esc(r.id.replace("-", " "))} on this page` : ""}</span>
-    <b>${r ? `${esc(r.id.replace("-", " "))} = ` : ""}${ensLink(l.name)}</b>
-    <p class="ens-loan-head">asked <b>${ask ? esc(ask) : "?"}</b> · lent <b>${lent ? esc(lent) : "?"}</b> USDC${l.debt ? ` · owes ${esc(l.debt)}` : ""}</p>
+    <span class="label ens-loan-label">this run${r?.opened ? ` · opened ${esc(r.opened.slice(0, 5))} UTC` : ""}${r ? ` · “${esc(r.id.replace("-", " "))}” in the run log` : ""}</span>
+    <b>${ensLink(l.name)}</b>
+    <p class="ens-loan-head">asked <b>${ask ? esc(ask) : "?"}</b> USDC, lent <b>${lent ? esc(lent) : "?"}</b>${l.debt ? ` · owes ${esc(l.debt)}` : ""}</p>
     <p class="mono note">escrow ${hashscan(net, "account", l.escrow)}${l.topic && l.seq ? ` · open = HCS ${hashscan(net, "topic", l.topic)} #${esc(l.seq)}` : ""}${l.maturity ? ` · matures ${new Date(Number(l.maturity) * 1000).toISOString().slice(0, 10)}` : ""}${fromLog ? ` · ask/lent from the run log` : ""}</p>
   </div>`;
 }
 
 const cardId = (name: string) => `agent-${name.slice(0, -(PARENT.length + 1))}`;
 // agent-endpoint[web] records point at run.html#agent-<label>: scroll there once the cards exist (and on later hash changes)
+// run.html#ens-live (README, the home page's "Live ENS check") lands on this panel; #call-agent on the A2A call box
 function goToHash() {
   const id = decodeURIComponent(location.hash.slice(1));
-  if (id.startsWith("agent-")) document.getElementById(id)?.scrollIntoView({ block: "start" });
+  if (id.startsWith("agent-") || id === "ens-live" || id === "call-agent") document.getElementById(id)?.scrollIntoView({ block: "start" });
 }
 
 export async function mountEnsLive(root: HTMLElement) {
   root.innerHTML = `<div class="ens-state">Resolving <b>${esc(PARENT)}</b> on Sepolia…</div>`;
+  unread.clear();
+  goToHash();
+  const retry = () => { root.querySelector<HTMLButtonElement>(".ens-retry")?.addEventListener("click", () => mountEnsLive(root)); tags(root); };
   try {
     const block = await pub.getBlockNumber();
     const [members, threshold] = await Promise.all([text(`committee.${PARENT}`, "committee.members"), text(`committee.${PARENT}`, "committee.threshold")]);
@@ -281,7 +304,7 @@ export async function mountEnsLive(root: HTMLElement) {
     const mine = loans.filter((_, i) => lenderTopic && topics[i] === lenderTopic);
     const thisRun = await Promise.all(mine.map((l) => loanRow(l.name, l.escrow, true)));
     // per-loan EAC: a loan-N with a resolver of its own (the lender agent's role on it revoked once written), or the older shared one
-    const loanResolvers = await Promise.all(mine.map((l) => pub.getEnsResolver({ name: l.name, universalResolverAddress: UR }).catch(() => null)));
+    const loanResolvers = await Promise.all(mine.map((l) => pub.getEnsResolver({ name: l.name, universalResolverAddress: UR }).catch((e) => { miss(l.name, e); return null; })));
     const ownResolvers = loanResolvers.length > 0 && loanResolvers.every(Boolean) && new Set(loanResolvers.map((x) => x!.toLowerCase())).size === loanResolvers.length;
     const earlier = new Map<string, string[]>();
     loans.forEach((l, i) => { if (!mine.includes(l)) earlier.set(topics[i] ?? "", [...(earlier.get(topics[i] ?? "") ?? []), l.name]); });
@@ -289,20 +312,25 @@ export async function mountEnsLive(root: HTMLElement) {
     const gone = await Promise.all(retiredLabels.map(retired));
     const bad = rows.filter((r) => r.status === "mismatch" || r.status === "missing");
     const unchecked = rows.some((r) => r.status === "unknown");
+    const committeeUnread = unread.has(`committee.${PARENT}`);
     const committeeOk = labels.length > 0 && Number(threshold) >= 1 && Number(threshold) <= labels.length;
+    // BROKEN only on what was read and is wrong; an unanswered read makes the verdict "unavailable", never broken
+    const broken = bad.length > 0 || (!committeeOk && !committeeUnread);
+    const loansUnread = [...unread].some((n) => n.startsWith("loan-"));
     const net = rows.find((r) => r.network)?.network ?? "testnet";
     root.innerHTML = `
       <div class="ens-head">
-        <span class="badge ${bad.length || !committeeOk ? "bad" : "good"}">${bad.length || !committeeOk ? "DIRECTORY BROKEN · loans cannot open" : unchecked ? "DIRECTORY RESOLVED · some keys not checkable" : "DIRECTORY VERIFIED · every key, HCS-14 and ERC-8004 identity matches Hedera"}</span>
+        <span class="badge ${broken ? "bad" : unread.size ? "warn" : "good"}">${broken ? "DIRECTORY BROKEN · loans cannot open" : unread.size ? "RPC UNAVAILABLE · some records could not be read, retry" : unchecked ? "DIRECTORY RESOLVED · some keys not checkable" : "DIRECTORY VERIFIED · every key, HCS-14 and ERC-8004 identity matches Hedera"}</span>
         <span class="mono">${ensLink(PARENT)} · Sepolia block ${block}</span>
+        ${unread.size ? `<button class="tag ghost ens-retry" type="button">Retry</button>` : ""}
       </div>
       <div class="ens-committee card">
         <span class="label">committee.${esc(PARENT)}</span>
-        <p>${committeeOk ? `Any <b>${threshold}</b> of <b>${labels.length}</b> sign: ${labels.map((l) => ensLink(`${l}.${PARENT}`)).join(", ")}` : "committee record missing or invalid: no escrow key can be built, so no loan can open"}</p>
+        <p>${committeeUnread && !committeeOk ? "RPC unavailable: the committee record could not be read. Retry." : committeeOk ? `Any <b>${threshold}</b> of <b>${labels.length}</b> sign: ${labels.map((l) => ensLink(`${l}.${PARENT}`)).join(", ")}` : "committee record missing or invalid: no escrow key can be built, so no loan can open"}</p>
       </div>
       <div class="ens-grid">${rows.map((r) => `
         <div class="card ens-agent ${r.status}" id="${esc(cardId(r.name))}">
-          <div class="top"><span class="label">${esc(r.role)}</span><span class="pill ${r.status}">${r.status.toUpperCase()}</span></div>
+          <div class="top"><span class="label">${esc(r.role)}</span><span class="pill ${r.status}">${r.status === "unavailable" ? "RPC UNAVAILABLE" : r.status.toUpperCase()}</span></div>
           <b>${ensLink(r.name)}</b>
           <table class="terms">
             <tr><td>account</td><td>${r.account && r.network ? hashscan(r.network, "account", r.account) : "—"}</td></tr>
@@ -310,30 +338,89 @@ export async function mountEnsLive(root: HTMLElement) {
             <tr><td>key</td><td class="mono">${r.publicKey ? esc(r.publicKey.slice(-16)) : "—"}</td></tr>
             <tr><td>ERC-8004</td><td class="mono">${r.erc?.id ? `<a href="https://hashscan.io/testnet/contract/${REGISTRY}" target="_blank" rel="noopener">agent ${esc(r.erc.id)}</a> · ENSIP-25 ✓` : "—"}</td></tr>
             <tr><td>HCS-14</td><td class="mono">${r.id?.uaid ? `<span title="${esc(r.id.uaid)}">${esc(r.id.uaid.split(";")[0].slice(0, 18))}…</span>${r.id.profile && r.network ? ` · profile ${hashscan(r.network, "topic", r.id.profile)}` : ""}` : "—"}</td></tr>
-            <tr><td title="ENSIP-28 owned account, consent signed by the account">account consent</td><td class="mono">${mark(r.owned)}</td></tr>
-            <tr><td title="ENSIP-31 payment-preference">paid in</td><td class="mono">${mark(r.pay)}</td></tr>
-            <tr><td title="ENSIP-11 addr record on the agent's Hedera chain">pay to</td><td class="mono">${mark(r.to)}</td></tr>
+            <tr><td title="ENSIP-28 owned account, consent signed by the account">account consent</td><td class="mono">${markRow(r, r.owned)}</td></tr>
+            <tr><td title="ENSIP-31 payment-preference">paid in</td><td class="mono">${markRow(r, r.pay)}</td></tr>
+            <tr><td title="ENSIP-11 addr record on the agent's Hedera chain">pay to</td><td class="mono">${markRow(r, r.to)}</td></tr>
             ${r.eth ? `<tr><td title="ENSIP-11 addr(60): the agent key's address on Ethereum">ETH addr</td><td class="mono">${mark(r.eth)}</td></tr>` : ""}
-            <tr><td title="ENSIP-26 agent-endpoint[a2a]: static A2A agent card (discovery; the agent speaks on HCS)">A2A card</td><td class="mono">${r.a2a && /^https:\/\//.test(r.a2a) ? `<a href="${esc(r.a2a)}" target="_blank" rel="noopener">agent-card.json</a>` : `<span class="muted">not published</span>`}</td></tr>
+            <tr><td title="ENSIP-26 agent-endpoint[a2a]: the agent's A2A card, which names a read-only JSON-RPC endpoint (the agent acts on HCS)">A2A</td><td class="mono">${r.a2a && /^https:\/\//.test(r.a2a) ? `<a href="${esc(r.a2a)}" target="_blank" rel="noopener">agent-card.json</a> · <a href="#call-agent" data-call="${esc(r.name)}">call it</a>` : r.status === "unavailable" ? NOT_READ : `<span class="muted">not published</span>`}</td></tr>
           </table>
           ${r.context ? `<details class="ens-context"><summary>agent-context (ENSIP-26)</summary><pre>${esc(r.context)}</pre></details>` : ""}
           <p class="note">${esc(r.note)}</p>
         </div>`).join("")}</div>
       ${gone.length ? `<div class="ens-retired"><span class="label">RETIRED FROM THE DIRECTORY (committee.retired)</span><div class="ens-grid">${gone.map((g) => `
         <div class="card ens-agent retired" id="${esc(cardId(g.name))}">
-          <div class="top"><span class="label">former committee member</span><span class="pill ${g.ok ? "retired" : "mismatch"}">${g.ok ? "RETIRED" : "STALE RECORDS"}</span></div>
+          <div class="top"><span class="label">former committee member</span><span class="pill ${g.unavailable ? "unavailable" : g.ok ? "retired" : "mismatch"}">${g.unavailable ? "RPC UNAVAILABLE" : g.ok ? "RETIRED" : "STALE RECORDS"}</span></div>
           <b>${ensLink(g.name)}</b>
           ${g.context ? `<pre class="ens-retired-note">${esc(g.context.replace(/^# .*\n+/, ""))}</pre>` : ""}
-          <p class="note">${g.ok ? "account, key, topic, HCS-14, ERC-8004, ENSIP-28, payment and addr records all read empty: the name points at nothing live" : `still resolves: ${esc(g.left.join(", "))}`}</p>
+          <p class="note">${g.unavailable ? esc(UNAVAILABLE) : g.ok ? "account, key, topic, HCS-14, ERC-8004, ENSIP-28, payment and addr records all read empty: the name points at nothing live" : `still resolves: ${esc(g.left.join(", "))}`}</p>
         </div>`).join("")}</div></div>` : ""}
       <div class="ens-loans-wrap"><span class="label">LOANS RECORDED BY THE LENDER AGENT · this run (opened on ${lenderTopic ? `HCS ${hashscan(net, "topic", lenderTopic)}` : "the lender's topic"})</span>
         ${thisRun.length ? `<div class="ens-grid">${thisRun.map(loanCard).join("")}</div>` : `<p class="muted">none on the lender agent's current topic</p>`}
         ${earlier.size ? `<details class="ens-earlier"><summary>earlier runs · ${[...earlier.values()].flat().length} loan names</summary>${[...earlier.entries()].map(([t, names]) => `
           <div class="ens-loans"><span class="muted">${t ? `lender topic ${hashscan(net, "topic", t)}:` : "older record format (no HCS topic):"}</span>${names.map((n) => `<span class="chip">${ensLink(n)}</span>`).join("")}</div>`).join("")}</details>` : ""}
-        <p class="muted ens-loan-foot">Hedera ${esc(net)} · ${ownResolvers ? "each of this run's loan names is served by its own resolver; the lender agent's write role on it was revoked once the record was final" : "this run's loan names share one loans resolver the lender agent can write (later runs give each loan its own resolver and revoke the role once written)"}</p></div>`;
+        ${loansUnread ? `<p class="ens-state">RPC unavailable: some loan names could not be read, so this list may be incomplete. Retry.</p>` : ""}
+        <p class="muted ens-loan-foot">Hedera ${esc(net)} · ${ownResolvers ? "each of this run's loan names is served by its own resolver; the lender agent's write role on it was revoked once the record was final" : "this run's loan names share one loans resolver the lender agent can write (later runs give each loan its own resolver and revoke the role once written)"}</p></div>
+      ${callBox(rows, thisRun.map((l) => l.name))}
+      <p class="muted ens-loan-foot">Tamper test: in your browser's DevTools, override the mirror node's answer for one agent's account (change its <span class="mono">key</span>) and reload this panel: that agent turns MISMATCH and the badge DIRECTORY BROKEN, because nothing here is cached or baked in.</p>`;
+    retry();
+    wireCall(root);
     goToHash();
     window.addEventListener("hashchange", goToHash);
   } catch (e) {
-    root.innerHTML = `<div class="ens-state bad">Could not reach Sepolia to resolve ${esc(PARENT)} (${esc(String((e as Error).message).slice(0, 120))}). The recorded directory below is from the run.</div>`;
+    root.innerHTML = `<div class="ens-state bad">RPC unavailable: could not reach Sepolia to resolve ${esc(PARENT)} (${esc(String((e as Error).message).slice(0, 120))}). Nothing is concluded from a failed read. <button class="tag ghost ens-retry" type="button">Retry</button> The recorded directory below is from the run.</div>`;
+    retry();
   }
+}
+
+// ---------- call an agent over A2A: ENS agent-endpoint[a2a] -> the agent card -> its JSONRPC interface -> SendMessage ----------
+function callBox(rows: Row[], loans: string[]) {
+  const callable = rows.filter((r) => r.a2a && /^https:\/\//.test(r.a2a));
+  if (!callable.length) return "";
+  const asks = [["latest decision", "latest decision"], ...(callable.some((r) => r.name.startsWith("lender.")) ? [["latest terms", "latest terms (lender)"]] : []),
+    ...loans.map((n) => [n.split(".")[0].replace("-", " "), `${n.split(".")[0]} record`])];
+  return `<div class="card ens-call" id="call-agent">
+    <span class="label">CALL AN AGENT OVER A2A · read-only</span>
+    <p class="note">Your browser follows the chain itself: the name's <span class="mono">agent-endpoint[a2a]</span> record, the agent card it points to, the card's <span class="mono">JSONRPC</span> interface, then an A2A <span class="mono">SendMessage</span>. The endpoint holds no key and calls no model: it answers from the agent's HCS topic (mirror node) and from ENS.</p>
+    <div class="ens-call-form">
+      <label><span class="label">agent</span><select id="call-name">${callable.map((r) => `<option value="${esc(r.name)}">${esc(r.name)}</option>`).join("")}</select></label>
+      <label><span class="label">message</span><select id="call-ask">${asks.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("")}</select></label>
+      <button class="tag" id="call-send" type="button">Send</button>
+    </div>
+    <p class="ens-call-chain mono" aria-live="polite"></p>
+    <p class="ens-call-answer"></p>
+    <details class="ens-context ens-call-json" hidden><summary>full JSON-RPC response</summary><pre></pre></details>
+    <pre class="cmd ens-call-curl" hidden></pre>
+  </div>`;
+}
+function wireCall(root: HTMLElement) {
+  const box = root.querySelector<HTMLElement>("#call-agent");
+  if (!box) return;
+  const name = box.querySelector<HTMLSelectElement>("#call-name")!, ask = box.querySelector<HTMLSelectElement>("#call-ask")!;
+  const chain = box.querySelector<HTMLElement>(".ens-call-chain")!, answer = box.querySelector<HTMLElement>(".ens-call-answer")!;
+  const json = box.querySelector<HTMLDetailsElement>(".ens-call-json")!, curl = box.querySelector<HTMLElement>(".ens-call-curl")!;
+  root.querySelectorAll<HTMLAnchorElement>("a[data-call]").forEach((a) => a.addEventListener("click", () => { name.value = a.dataset.call!; }));
+  const step = (html: string) => { chain.innerHTML += `${chain.innerHTML ? " → " : ""}${html}`; };
+  box.querySelector("#call-send")!.addEventListener("click", async () => {
+    chain.innerHTML = ""; answer.textContent = "…"; json.hidden = true; curl.hidden = true;
+    try {
+      const cardUrl = await text(name.value, "agent-endpoint[a2a]");
+      if (!cardUrl || !/^https:\/\//.test(cardUrl)) throw new Error(unread.has(name.value) ? "RPC unavailable, retry" : "no agent-endpoint[a2a] record");
+      step(`ENS agent-endpoint[a2a] = <a href="${esc(cardUrl)}" target="_blank" rel="noopener">agent card</a>`);
+      const card = await fetch(cardUrl).then((r) => { if (!r.ok) throw new Error(`agent card answered ${r.status}`); return r.json(); });
+      const rpc = (card.supportedInterfaces ?? []).find((i: any) => i.protocolBinding === "JSONRPC" && String(i.protocolVersion).startsWith("1."));
+      if (!rpc?.url || !/^https:\/\//.test(rpc.url)) throw new Error("this card names no JSONRPC interface");
+      step(`card JSONRPC = <span>${esc(rpc.url)}</span>`);
+      const body = { jsonrpc: "2.0", id: 1, method: "SendMessage", params: { message: { role: "ROLE_USER", messageId: crypto.randomUUID(), parts: [{ text: ask.value }] } } };
+      curl.textContent = `curl -s ${rpc.url} -H 'content-type: application/json' -H 'A2A-Version: 1.0' \\\n  -d '${JSON.stringify({ ...body, params: { message: { ...body.params.message, messageId: "m1" } } })}'`;
+      curl.hidden = false;
+      const res = await fetch(rpc.url, { method: "POST", headers: { "content-type": "application/json", "A2A-Version": "1.0" }, body: JSON.stringify(body) });
+      if (!res.ok) throw new Error(`endpoint answered HTTP ${res.status}`);
+      const out = await res.json();
+      json.querySelector("pre")!.textContent = JSON.stringify(out, null, 1); json.hidden = false;
+      if (out.error) throw new Error(`JSON-RPC error ${out.error.code}: ${out.error.message}`);
+      const t = out.result?.task;
+      step(`SendMessage · ${esc(String(t?.status?.state ?? "?").replace("TASK_STATE_", "").toLowerCase())}`);
+      answer.innerHTML = `<b>${esc(t?.status?.message?.parts?.[0]?.text ?? "(no text part)")}</b><br><span class="muted mono ens-call-task">task ${esc(t?.id ?? "?")}</span>`;
+    } catch (e) { answer.innerHTML = `<span class="ens-no">✗</span> ${esc((e as Error).message)}`; }
+  });
 }

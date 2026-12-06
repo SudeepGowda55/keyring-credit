@@ -26,3 +26,20 @@
 .ens-earlier .ens-loans { margin-top: 8px; }
 .ens-loan .ens-loan-label { display: block; margin-bottom: 6px; }
 .ens-loan-foot { font-size: 13px; color: var(--muted); margin: 10px 0 0; }
+/* an RPC read that got no answer: amber, never the red of a real mismatch */
+.ens-head .badge.warn { background: #b26a00; }
+.ens-agent .pill.unavailable { background: #b26a00; }
+.ens-agent.unavailable { box-shadow: inset 0 0 0 2px rgba(178, 106, 0, 0.55); }
+.ens-head .ens-retry, .ens-state .ens-retry { padding-top: 8px; padding-bottom: 8px; font-size: 13px; }
+/* call an agent over A2A */
+.ens-call { scroll-margin-top: 96px; }
+.ens-call .note { font-size: 14px; color: var(--muted); margin: 8px 0 0; }
+.ens-call-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-top: 14px; }
+.ens-call-form label { display: grid; gap: 6px; min-width: 0; }
+.ens-call-form select { font: 400 14px/1.2 var(--mono); padding: 10px 12px; border-radius: 10px; border: 0; background: var(--bg); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); max-width: 100%; }
+.ens-call-chain { margin: 14px 0 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.ens-call-answer { margin: 8px 0 0; font-size: 15px; overflow-wrap: anywhere; }
+.ens-call-curl { margin: 12px 0 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#ens-live { scroll-margin-top: 96px; }
+@media (max-width: 600px) { .ens-call-form { display: grid; grid-template-columns: minmax(0, 1fr); } .ens-call-form .tag { justify-self: start; } }
+.ens-call-task { font-size: 12px; }

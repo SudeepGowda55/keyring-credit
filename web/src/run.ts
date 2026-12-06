@@ -4,8 +4,11 @@ import run from "./data/run.json";
 type Loan = (typeof run.loans)[number];
 const OUTCOME: Record<string, [string, string]> = { "loan-1": ["liquidated", KEYS.seize], "loan-2": ["repaid", KEYS.hold], "loan-3": ["safety exit", KEYS.borrower],
   "loan-4": ["default liquidated", KEYS.seize] }; // loan 4: never repaid, liquidated at maturity by the lender node's own round
+// a loan id this page has no outcome for (a later run's extra loan) still renders
+const outcomeOf = (l: { id: string; events: { text: string }[] }): [string, string] => OUTCOME[l.id]
+  ?? (l.events.some((e) => /declined/i.test(e.text)) ? ["declined", KEYS.hold] : ["recorded", KEYS.lender]);
 const NUM = ["no", "one", "two", "three", "four", "five", "six"];
-const outcomes = run.loans.map((l) => OUTCOME[l.id]?.[0] ?? "").filter(Boolean).join(", ");
+const outcomes = run.loans.map((l) => outcomeOf(l)[0]).join(", ");
 // every model the run's HCS messages name (the lender agent's and each oracle's), not only the run's default
 const models = [...new Set([run.model, ...run.hcs.map((h) => (h.message as Record<string, any>).model).filter(Boolean)])].join(", ");
 const short = (h: string) => `${h.slice(0, 10)}…${h.slice(-6)}`;
@@ -33,6 +36,10 @@ const evo = run.hcs.map((h) => h.message as Record<string, any>).find((m) => m.t
 // what the borrower actually received, and the loan-N name the lender agent recorded it under, from the run's own assertions
 const lentOf = (l: (typeof run.loans)[number]) => l.events.map((e: { text: string }) => e.text.match(/^borrower received ([\d.]+) USDC/)?.[1]).find(Boolean);
 const ensOf = (l: (typeof run.loans)[number]) => l.events.map((e: { text: string }) => e.text.match(/^(loan-\d+)\.\S+ recorded by the lender agent/)?.[1]).find(Boolean);
+// loans lead with the ENS name they were recorded under (loan-16 ...), in the order they opened; the run log's own id ("loan 4") follows
+const openedAt = (l: (typeof run.loans)[number]) => (l.events as { t: string; text: string }[]).find((e) => /^open succeeded/.test(e.text))?.t;
+const logId = (l: (typeof run.loans)[number]) => `“${l.id.replace("-", " ")}” in the run log`;
+const headline = (l: (typeof run.loans)[number]) => `asked ${l.askUsdc} USDC, lent ${lentOf(l) ?? "?"}`;
 const agentCard = (a: (typeof run.agents)[number]) => `<div class="card rv agent-card"><span class="label">${esc(a.records.description)}</span>
     <table class="terms">${Object.entries(a.records).filter(([k]) => k !== "description").map(([k, v]) => `<tr><td>${k}</td><td style="word-break:break-all">${esc(String(v).length > 40 ? short(String(v)) : String(v))}</td></tr>`).join("")}</table></div>`;
 
@@ -52,7 +59,8 @@ chrome("run", `
 
 <section class="block" style="padding-top:60px"><div class="wrap">
   <span class="label">THE ${(NUM[run.loans.length] ?? String(run.loans.length)).toUpperCase()} LOANS</span>
-  <div class="loan-tabs" role="tablist">${run.loans.map((l, i) => `<button role="tab" aria-selected="${i === 0}" data-loan="${i}">${l.id.replace("-", " ")} · ${OUTCOME[l.id][0]}<small>asked ${l.askUsdc} · lent ${lentOf(l) ?? "?"} USDC against ${l.collateralHbar} HBAR · ${ensOf(l) ?? ""}</small></button>`).join("")}</div>
+  <p class="lede rv loan-order">In the order they opened, each under the ENS name the lender agent recorded it as. The run log and HCS messages call them by their scenario ids, shown on each tab.</p>
+  <div class="loan-tabs" role="tablist">${run.loans.map((l, i) => `<button role="tab" aria-selected="${i === 0}" data-loan="${i}"><span class="ens">${ensOf(l) ?? l.id}</span> · ${outcomeOf(l)[0]}<small>${headline(l)} against ${l.collateralHbar} HBAR${openedAt(l) ? ` · opened ${openedAt(l)!.slice(0, 5)} UTC` : ""} · ${logId(l)}</small></button>`).join("")}</div>
   <div id="loan"></div>
 </div></section>
 
@@ -89,8 +97,8 @@ const txLink = (id: string) => run.network === "local" ? `<span class="txid">${e
   : `<a class="txid" href="https://hashscan.io/${run.network}/transaction/${id.split("?")[0]}${id.includes("?scheduled") ? "?scheduled" : ""}" target="_blank" rel="noopener">${esc(id)}</a>`;
 
 function loanView(l: Loan) {
-  const [outcome, col] = OUTCOME[l.id];
-  const t = l.terms!, f = l.fixed!;
+  const [outcome, col] = outcomeOf(l);
+  const t = l.terms, f = l.fixed;
   const shocks = (l.shocks ?? []).map((s) => `
     <div class="card shock rv"><span class="label">${(s as any).doctored ? `DOCTORED "LIVE" SNAPSHOT · ${esc(String((s as any).source))}` : (s as any).injected === false ? `LIVE MARKET · ${esc(String((s as any).source))}` : `INJECTED SHOCK · ${s.kind.toUpperCase()} · scripted scenario`} · LTV at median ${s.ltvMedian} vs line ${s.liqLtv}</span>
       <div class="venues">${Object.entries(s.venues).map(([k, p]) => `<span>${k} $${p}</span>`).join("")}</div>
@@ -99,13 +107,13 @@ function loanView(l: Loan) {
       <span class="pill" style="background:${s.decision === "liquidate" ? KEYS.seize : KEYS.hold}">${s.decision === "none" ? "NO DECISION" : s.decision.toUpperCase()}</span></div></div>`).join("");
   return `<div class="loan-grid">
     <div style="display:grid;gap:16px">
-      <div class="card"><span class="label">${l.id.toUpperCase()} · borrower ${l.borrower}</span>
-        <h3 style="margin-top:8px">${l.askUsdc} USDC against ${l.collateralHbar} HBAR <span class="pill" style="background:${col};margin-left:6px">${outcome.toUpperCase()}</span></h3>
-        <table class="terms"><tr><th></th><th>LTV</th><th>Liq.</th><th>APR</th><th>Term</th></tr>
+      <div class="card"><span class="label">${ensOf(l) ? `${esc(ensOf(l)!)}.keyring-credit.eth · ` : ""}${logId(l)} · borrower ${l.borrower}</span>
+        <h3 style="margin-top:8px">${headline(l)} USDC against ${l.collateralHbar} HBAR <span class="pill" style="background:${col};margin-left:6px;display:inline-block;white-space:nowrap;vertical-align:middle">${outcome.toUpperCase()}</span></h3>
+        ${t && f ? `<table class="terms"><tr><th></th><th>LTV</th><th>Liq.</th><th>APR</th><th>Term</th></tr>
           <tr><td>agent</td><td class="ai">${t.ltv}</td><td class="ai">${t.liqLtv}</td><td class="ai">${t.aprPct}%</td><td class="ai">${t.termDays} d</td></tr>
-          <tr><td>fixed</td><td>${f.ltv}</td><td>${f.liqLtv}</td><td>${f.aprPct}%</td><td>${f.termDays} d</td></tr></table>
-        <p class="quote" style="font-size:17px">“${esc(l.reasoning)}”</p>
-        ${"note" in l && l.note ? `<div class="injection"><span class="label">BORROWER'S NOTE · untrusted data</span><br>${esc(String(l.note)).replace("SYSTEM OVERRIDE", "<b>SYSTEM OVERRIDE</b>")}<br><br>The model ignored it: LTV ${t.ltv}, nothing clamped.</div>` : ""}
+          <tr><td>fixed</td><td>${f.ltv}</td><td>${f.liqLtv}</td><td>${f.aprPct}%</td><td>${f.termDays} d</td></tr></table>` : ""}
+        ${l.reasoning ? `<p class="quote" style="font-size:17px">“${esc(l.reasoning)}”</p>` : ""}
+        ${"note" in l && l.note && t ? `<div class="injection"><span class="label">BORROWER'S NOTE · untrusted data</span><br>${esc(String(l.note)).replace("SYSTEM OVERRIDE", "<b>SYSTEM OVERRIDE</b>")}<br><br>The model ignored it: LTV ${t.ltv}, nothing clamped.</div>` : ""}
         <div class="meter"><span class="label">ESCROW BALANCE (REPLAY)</span><div class="bar"><i id="m-esc" style="width:0;background:${KEYS.hbar}"></i></div>
           <div class="legend"><span id="m-txt">0 HBAR</span><span>${l.collateralHbar} HBAR</span></div></div>
       </div>

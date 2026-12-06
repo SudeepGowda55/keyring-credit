@@ -9,6 +9,7 @@ const fmt = (n: number, d = 2) => n.toLocaleString("en-US", { maximumFractionDig
 // proof lines are read from the recorded run's own assertions, never typed in
 const said = (l: (typeof run.loans)[number], re: RegExp) => l.events.map((e) => e.text.match(re)).find(Boolean) ?? null;
 const L3 = run.loans[run.loans.length - 1];
+const L3ens = L3.events.map((e) => e.text.match(/^(loan-\d+)\.\S+ recorded by the lender agent/)?.[1]).find(Boolean);
 const got = said(L1, /^borrower received ([\d.]+) USDC/), seized = said(L1, /^keeper received ([\d.]+) HBAR/),
   back = said(L1, /^borrower got the unseized ([\d.]+) HBAR/), paid = said(L1, /^keeper paid ([\d.]+) USDC/);
 const exitAt = said(L3, /^exit ran at (\S+) \(expiry (\S+)\)/), home = said(L3, /^safety exit returned exactly ([\d.]+) HBAR/);
@@ -36,7 +37,7 @@ const CH: Chapter[] = [
     body: `An injected crash: every venue, deep ones included, falls on 4.2x volume and ${crash.votes.filter((v) => v.vote === "liquidate").length} of ${crash.votes.length} vote liquidate. The lender agent schedules one transfer; each oracle that voted liquidate checks it and signs from its own process, and the network runs it on the second signature: just enough HBAR to the keeper, the keeper's USDC to the lenders, the rest straight back to the borrower.`,
     proof: `${seized ? fmt(+seized[1]) : "?"} HBAR to the keeper · ${paid ? fmt(+paid[1]) : "?"} USDC to the lenders · ${back ? fmt(+back[1]) : "?"} HBAR back to the borrower` },
   { phase: "exit", side: "left", who: [["borrower", KEYS.borrower]], title: "No agent signs. The exit still fires.",
-    body: "At origination a schedule returning the collateral was signed with waitForExpiry and no admin key: the exit itself cannot be deleted or run early. In loan three the agents step back: the borrower repays the lenders directly, nobody signs anything for the escrow, and the network runs the exit on time.",
+    body: `At origination a schedule returning the collateral was signed with waitForExpiry and no admin key: the exit itself cannot be deleted or run early. In ${L3ens ?? "the last loan"} the agents step back: the borrower repays the lenders directly, nobody signs anything for the escrow, and the network runs the exit on time.`,
     proof: `exit ran ${late ?? "?"} ms after expiry · ${home ? fmt(+home[1]) : "?"} HBAR home · no agent signature` },
 ];
 const HUD: Record<Phase, [string, string]> = {
@@ -71,7 +72,8 @@ chrome("home", `
       <div class="keys"><span data-k="0">borrower</span><span data-k="1">lender agent</span><span data-k="2">committee</span></div>
     </div>
     <p class="sub">USDC loans against HBAR with no lending contract. AI agents price each loan and vote on liquidations; ENS is the only directory of who those agents are.</p>
-    <div class="cta"><a class="tag" href="/run.html">See the recorded run</a><a class="tag ghost" href="${REPO}#demo-video" target="_blank" rel="noopener">Demo video</a><a class="tag ghost" href="/how.html">How the keys work</a></div>
+    <p class="sub-m">USDC loans against HBAR, no lending contract. AI agents price and vote; ENS names them.</p>
+    <div class="cta"><a class="tag" href="/run.html">See the recorded run</a><a class="tag ghost" href="/run.html#ens-live" title="Resolve the agent directory from Sepolia in your browser and check every key against Hedera">Live ENS check</a><a class="tag ghost" href="${REPO}#demo-video" target="_blank" rel="noopener">Demo video</a><a class="tag ghost cta-how" href="/how.html">How the keys work</a></div>
     ${CH.map((c, i) => `<article class="chap ${c.side}" data-ch="${i}" style="opacity:0">
       <span class="k">${c.who.map(([n, col]) => `<i style="background:${col}"></i><span class="label">${n}</span>`).join("")}</span>
       <h3>${c.title}</h3><p>${c.body}</p><div class="proof">${esc(c.proof)}</div></article>`).join("")}
@@ -165,7 +167,7 @@ worldP.then((world) => {
   // pinned story: one scrubbed timeline drives a plain store; the world eases toward it
   const store = { p: 0 };
   const chaps = $$(".chap"), bits = $$(".progress-bits b");
-  const head = [$(".stair"), $(".sub"), $(".cta")];
+  const head = [$(".stair"), $(".sub"), $(".sub-m"), $(".cta")];
   ScrollTrigger.create({
     trigger: ".story", start: "top top", end: "bottom bottom", scrub: reduced ? true : 0.6,
     onUpdate: (st) => {
@@ -193,6 +195,13 @@ worldP.then((world) => {
   ScrollTrigger.create({ trigger: ".story", start: "top bottom", end: "bottom top", onToggle: (st) => world.pause(!st.isActive) });
 });
 engrave($(".stair") as HTMLElement, 0.3); // the hero headline is cut on load
+// phone subtitle sits right under the headline, whose height depends on how its rows wrap
+{
+  const stair = $(".stair") as HTMLElement, subM = $(".sub-m") as HTMLElement;
+  const place = () => { subM.style.top = `${stair.offsetTop + stair.offsetHeight + 14}px`; };
+  new ResizeObserver(place).observe(stair);
+  place();
+}
 
 // ---------- scroll-scrubbed LTV gauge ----------
 {
