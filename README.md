@@ -190,7 +190,7 @@ Step by step, with the ENS records, the oracle checks and the AI measurement: [d
 |---|---|---|
 | An AI agent decides on and executes a DeFi action on testnet | **met** | The LLM priced `loan-20` from live data and the open ran as one atomic transfer ([open](https://hashscan.io/testnet/transaction/0.0.11754874@1796522082.042953224), [log line 102](evidence/e2e-testnet.txt#L102)), and it declined a risky quote ([decline on HCS](https://hashscan.io/testnet/transaction/0.0.11754874@1796522051.175328143)); the same agent priced the loan that is [open now](#live-now) (`loan-25`, demo modes off); on `loan-25`, on live prices, the lender's model asked for a 0.1 HBAR collateral top-up and the borrower's model agreed and paid it into the escrow ([request](https://hashscan.io/testnet/transaction/0.0.11754874@1796544552.649658084), [reply](https://hashscan.io/testnet/transaction/0.0.11757465@1796544630.057645891), [transfer](https://hashscan.io/testnet/transaction/0.0.11757465@1796544627.930352611)); the committee votes that moved money came on an injected crash in demo mode ([liquidation](https://hashscan.io/testnet/schedule/0.0.11755056)). |
 | Public repo, README with setup, architecture, how the agent decides | **met** | [Run it](#run-it), [how it works](docs/how-it-works.md#how-it-works), [where the AI is load-bearing](docs/how-it-works.md#where-the-ai-is-load-bearing). |
-| Demo video ≤ 5 min | **met, dated** | [docs/keyring-credit-demo.mp4](docs/keyring-credit-demo.mp4), 4 min; it shows the 5 Dec runs, before the latest fixes. |
+| Demo video ≤ 5 min | **met** | [docs/keyring-credit-live.mp4](docs/keyring-credit-live.mp4), 3:37, recorded live: the AI lender declines one loan request and opens `loan-29` on camera, each transaction landing on HashScan and its records in the ENS app. |
 | Extra: reacts to live data | **met** | Each oracle checks CoinGecko against the SaucerSwap pool read on chain and refuses when they disagree ([log line 132](evidence/e2e-testnet.txt#L132), [log line 371](evidence/e2e-testnet.txt#L371)). |
 | Extra: guardrails | **met** | Bounds on every model number, 2-of-3 keys, own-data checks, and a rewritten ENS loan record refused by every oracle ([log line 356](evidence/e2e-testnet.txt#L356)); a dust repayment did not block a default ([log line 410](evidence/e2e-testnet.txt#L410), [470](evidence/e2e-testnet.txt#L470)). |
 | Extra: decision audit trail on HCS | **met** | One topic per agent ([lender agent 0.0.11754887](https://hashscan.io/testnet/topic/0.0.11754887)), exported in `evidence/hcs-testnet.jsonl`. |
@@ -271,6 +271,9 @@ Fees: [docs/costs.md](docs/costs.md) (the run's own transactions cost 42.16 test
 
 ## Demo video
 
-[docs/keyring-credit-demo.mp4](docs/keyring-credit-demo.mp4) (4 min): a recorded run on Hedera testnet with ENS on
-Sepolia. It shows earlier runs of 5 Dec (kept in `evidence/video-run-2026-12-05/`); the links above are from the latest
-testnet run.
+[docs/keyring-credit-live.mp4](docs/keyring-credit-live.mp4) (3:37): the live demo. The agents run on Hedera testnet
+with ENS on Sepolia; on camera the AI lender declines a risky request with its reason on HCS, then prices and opens
+`loan-29`, and the video follows the escrow, the safety-exit schedule and the ENS records as they land.
+
+An earlier recording, [docs/keyring-credit-demo.mp4](docs/keyring-credit-demo.mp4) (4 min), shows the 5 Dec runs
+(kept in `evidence/video-run-2026-12-05/`).
