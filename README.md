@@ -73,8 +73,8 @@ both top-up policies are operator-written):
   top-up when the price drifts or volatility nears the line; opens a default round at maturity), oracle-a, oracle-b
   (gpt-5.4) and oracle-d (Groq qwen) voting on live data every 10 min (each writes its newest watch vote to its own ENS
   `status` / `last-vote` with its own key, on change or every 30 min), and the borrower's own agent, which is running and
-  will answer a top-up request with its own model and a real HBAR transfer. No live top-up request has fired yet: the
-  model declined the only one (below).
+  answers a top-up request with its own model and a real HBAR transfer. The agents restarted at 08:09 UTC after a
+  laptop reboot (same loan, same keys).
 - **Watch it:** the "Live now" strip on [run.html#live-now](https://keyring-credit.vercel.app/run.html#live-now) reads each
   agent's newest HCS message and its ENS `status` / `last-vote` every 60 s. Borrower topic:
   [0.0.11757466](https://hashscan.io/testnet/topic/0.0.11757466).
@@ -83,6 +83,12 @@ both top-up policies are operator-written):
   (only 0.03 HBAR would restore the LTV, under the 0.1 HBAR minimum; the line was 2.5 daily sigmas away)
   ([decision on HCS](https://hashscan.io/testnet/transaction/0.0.11754874@1796537160.925797056)). The lender's first
   evaluation got a CoinGecko 429 and skipped a round.
+- **First live top-up (08:09 UTC):** on live prices the LTV stood at 0.2521, 0.85% past the agreed 0.25, so the lender
+  node's model asked for 0.1 HBAR ([request on HCS](https://hashscan.io/testnet/transaction/0.0.11754874@1796544552.649658084)).
+  The borrower's agent checked the price itself, agreed with its own model
+  ([reply](https://hashscan.io/testnet/transaction/0.0.11757465@1796544630.057645891)) and paid 0.1 HBAR into the escrow
+  ([transfer](https://hashscan.io/testnet/transaction/0.0.11757465@1796544627.930352611)). Two models on two keys, live data,
+  real money moved; the 0.5% trigger is a deliberately tight demo setting.
 - **Not yet:** nobody repays it. The lender node asks its model about a top-up when the LTV drifts 0.5% past the agreed
   one (a deliberately tight, operator-set trigger) or the line is under 2 daily sigmas away (at most every 20 min, 0.1 to 2 HBAR per request); the model decides, and no move is injected. Unrepaid, a default round opens at maturity (8 Dec, 05:46 UTC) if the lender node is still running;
   otherwise the exit returns the collateral on 9 Dec.
