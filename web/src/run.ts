@@ -144,6 +144,20 @@ chrome("run", `
   <p class="note" style="margin-top:10px">Open since 10:32 UTC, 6 Dec 2026, demo modes off: <a href="https://sepolia.app.ens.domains/loan-26.keyring-credit.eth" target="_blank" rel="noopener">loan-26.keyring-credit.eth</a>, against 5 HBAR. A fresh borrower agent required LTV of at least 0.45 for 2 days; the lender's model met that minimum (it could have declined) and chose the 0.60 line and 27% APR from 103% volatility: LTV 0.45, line 0.60, 27% APR, 2 days. Its reason (<a href="https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11754887/messages/96" target="_blank" rel="noopener">HCS #96</a>): "30d ann. vol 103.1% (~5.4% daily), 7d -5.7%, 30d -27.3% … set liqLTV 60% (15 pts cushion, ~25% price-drop trigger from entry) … downtrend/vol justify 27% APR" (<a href="https://hashscan.io/testnet/transaction/0.0.11754874@1796553173.727335419" target="_blank" rel="noopener">open</a>, <a href="https://hashscan.io/testnet/account/0.0.11760873" target="_blank" rel="noopener">escrow 0.0.11760873</a>, <a href="https://hashscan.io/testnet/schedule/0.0.11760874" target="_blank" rel="noopener">exit schedule 0.0.11760874</a>).</p></section>
 ${liveFirst()}
 
+<section class="block" style="padding-top:40px"><div class="wrap">
+  <span class="label">ASK THE PRICING AGENT</span>
+  <h2>Get a decision from the lender's pricing agent</h2>
+  <p class="lede">The same prompt and code bounds as the live lender agent, on live CoinGecko HBAR data. A quote only: no loan is opened, nothing is signed or posted to HCS. Also over A2A (skill <span class="mono">quote</span>) and MCP (tool <span class="mono">quote_loan</span>) on the lender agent.</p>
+  <form id="quote-form" class="card quote-form">
+    <label>USDC asked <input name="usdc" type="number" step="any" min="0.01" value="5" required></label>
+    <label>HBAR collateral <input name="collateralHbar" type="number" step="any" min="1" value="200" required></label>
+    <label>Term, days <input name="termDays" type="number" step="1" min="1" max="60" value="14" required></label>
+    <label>Min LTV (optional) <input name="minLtv" type="number" step="0.01" min="0.01" max="1" placeholder="e.g. 0.3"></label>
+    <button type="submit">Ask for a quote</button>
+  </form>
+  <div id="quote-out" class="card quote-out" aria-live="polite" hidden></div>
+</div></section>
+
 <section class="block" style="padding-top:60px"><div class="wrap">
   <span class="label">THE ${(NUM[run.loans.length] ?? String(run.loans.length)).toUpperCase()} LOANS${declined.length ? ` · AND ${(NUM[declined.length] ?? String(declined.length)).toUpperCase()} DECLINED` : ""}</span>
   <p class="lede rv loan-order">In the order they opened, each under the ENS name the lender agent recorded it as. The run log and HCS messages call them by their scenario ids, shown on each tab.${declined.length ? " The quote the pricing agent declined, before any loan opened, comes last: nothing was opened for it." : ""}</p>
@@ -254,3 +268,26 @@ $$(".hcs-table tbody tr:not(.json)").forEach((tr) => tr.addEventListener("click"
 counters();
 void engrave;
 import("./ensLive").then((m) => { void m.mountLiveNow($("#live-now") as HTMLElement); void m.mountEnsLive($("#ens-live") as HTMLElement); }); // viem loads only on the run page
+
+// "Ask the pricing agent": POST /api/quote, a quote only (web/api/quote.ts)
+const qf = $("#quote-form") as HTMLFormElement, qo = $("#quote-out") as HTMLElement;
+qf.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = new FormData(qf), body: Record<string, number> = {};
+  for (const k of ["usdc", "collateralHbar", "termDays", "minLtv"]) if (f.get(k)) body[k] = Number(f.get(k));
+  const btn = qf.querySelector("button")!;
+  btn.disabled = true; qo.hidden = false; qo.innerHTML = `<span class="label">ASKING THE MODEL · reading live HBAR data…</span>`;
+  try {
+    const r = await fetch("/api/quote", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json();
+    if (!r.ok) { qo.innerHTML = `<span class="label">NO QUOTE</span><p>${esc(String(j.error ?? r.status))}</p>`; return; }
+    const fx = j.fixedRulesWouldSay, t = j.terms;
+    qo.innerHTML = `<span class="label">A QUOTE ONLY · NO LOAN IS OPENED · ${esc(j.model)} · HBAR $${j.market.hbarUsd}, 30-day vol ${j.market.realisedVol30dAnnualised}</span>` +
+      (j.decision === "decline" ? `<h3>Declined</h3>`
+        : `<h3>LTV ${t.ltv} · liquidation LTV ${t.liqLtv} · APR ${t.aprPct}% · ${t.termDays} d · ${j.principalUsdc} USDC</h3>` +
+          (j.meetsRequirements ? "" : `<p class="note">Misses your requirements: ${esc((j.misses ?? []).join("; "))}</p>`) +
+          (j.clamped?.length ? `<p class="note">Clamped by code: ${esc(j.clamped.join("; "))}</p>` : "")) +
+      `<p>${esc(j.reasoning ?? "")}</p><p class="note">Fixed rules would say: LTV ${fx.ltv}, liquidation LTV ${fx.liqLtv}, APR ${fx.aprPct}%, ${fx.termDays} d.</p>`;
+  } catch { qo.innerHTML = `<span class="label">NO QUOTE</span><p>The quote endpoint did not answer.</p>`; }
+  finally { btn.disabled = false; }
+});
