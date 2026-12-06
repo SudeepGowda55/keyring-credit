@@ -13,7 +13,7 @@ above (`src/costs.ts`, `evidence/costs-testnet.md`, $0.05324/HBAR). Failed trans
 | token associate | 6 | 5.6271 | 0.9379 |
 | topic create (audit + HCS-11 profile, submit key) | 12 | 4.5152 | 0.3763 |
 | allowance approve | 2 | 1.8757 | 0.9379 |
-| schedule create (5 exits, loan 2's lender-only exit for the guardian test, loan 1's liquidation) | 7 | 1.3161 | 0.1880 |
+| schedule create (5 exits, the lender-only exit for loan-21 (loan 2) in the guardian test, the liquidation of loan-20 (loan 1)) | 7 | 1.3161 | 0.1880 |
 | account delete (sweep) | 11 | 1.0632 | 0.0967 |
 | transfers (open, repay, dust, vote fees, sweep) | 24 | 0.4506 | 0.0188 |
 | HCS message (terms, decline, requests, decisions, profile chunks) | 43 | 0.4048 | 0.0094 |
@@ -22,8 +22,8 @@ above (`src/costs.ts`, `evidence/costs-testnet.md`, $0.05324/HBAR). Failed trans
 | **total** | **145** | **42.1555 (~$2.24)** | |
 
 The oracle processes pay for their own votes and `ScheduleSign`s from their own accounts, and their own `last-vote`
-writes on Sepolia from their own EVM keys; those are not in the table. The same holds for the lender node (loan 4, its
-own process): its HCS decisions, the round, loan 4's liquidation schedule ([log line 451](../evidence/e2e-testnet.txt#L451))
+writes on Sepolia from their own EVM keys; those are not in the table. The same holds for the lender node (loan-23, run alias loan 4,
+its own process): its HCS decisions, the round, loan-23's liquidation schedule ([log line 451](../evidence/e2e-testnet.txt#L451))
 and the keeper's message are paid by the lender agent and the keeper there and are not in the table.
 Operator balance over the whole run: 140.13 → 95.69 HBAR (44.44), i.e. the table plus the oracles' and the lender
 node's transactions plus what stays in the kept agents. Not in the total either: the test-USDC token create, **22.105

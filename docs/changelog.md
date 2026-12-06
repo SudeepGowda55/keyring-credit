@@ -1,5 +1,30 @@
 # Changelog
 
+## Since the 6 Dec 01:47 UTC testnet run (not yet run on testnet)
+
+In the repo and covered by `npm test` and the site's tests; **unit-tested; runs in the next testnet run** (the site items
+go live with the next deploy).
+
+- **Dust sent to an escrow no longer blocks a liquidation** (found in review). Each oracle judges a liquidation schedule as
+  of its own creation time: the escrow's balance then (the live balance minus every escrow transaction since, from the
+  mirror node) and each lender's unpaid rest then (`liquidationCheck`, `src/checks.ts`). HBAR sent later stays in the
+  escrow. The lender agent runs the same check on its own schedule before announcing it, reschedules a stale one up to 4
+  times, and otherwise retries at its next poll instead of after 1800 s.
+- **Liquidation legs must equal the unpaid rest exactly.** The oracles no longer accept anything up to the full owed leg
+  after a partial repayment, which could have paid the lenders the repaid part twice. They refuse if the lenders were
+  repaid in full after the schedule was created. Off-local, an oracle that cannot read the borrower's ledger now refuses
+  a price-breach liquidation too.
+- **Untagged repayments count for a borrower's only open loan** with these lenders (`soleOpenLoan`); a payment tagged to
+  another escrow still never counts.
+- **Committee guard.** `resolveDirectory` and the borrower's guardian refuse a committee threshold below 2, a member listed
+  twice (same key or account), and a committee key equal to the lender agent's, the liquidator's or the borrower's.
+- **The oracle's sign/refuse decisions are pure functions with tests** (`exitCheck`, `liquidationCheck`, `openProblems`,
+  `test/sign-checks.test.ts`).
+- **Default model table matches what ran:** oracle-a, -b and -c on gpt-5.4, oracle-d on Qwen qwen3.8-27b via Groq.
+- **Site:** A2A agent cards built from ENS on request (static snapshot as fallback), loan outcomes in the ENS loan cards
+  and the A2A `loan` skill, a "Live now" strip on run.html, live-data decisions first on run.html with the injected tests
+  labelled, the measured pricing table, the phone hero buttons fixed, and the how.html timeline labels no longer overlap.
+
 ## In the 6 Dec 01:47 UTC testnet run
 
 Added after the 5 Dec 22:56 UTC run, and run on Hedera testnet (ENS on Sepolia) in the run of 6 Dec 2026, 01:47 UTC
@@ -14,9 +39,9 @@ Added after the 5 Dec 22:56 UTC run, and run on Hedera testnet (ENS on Sepolia) 
   owed, votes liquidate by rule at maturity ("repaid only X of Y"), and accepts schedule legs anywhere from its own
   reading of each lender's unpaid rest up to that lender's full owed leg. The lender node liquidates only each lender's
   unpaid rest. Only a full repayment, or an unreadable ledger at maturity, holds (`repaymentOf`, `maturityVote`,
-  `liquidationGateProblem`, `liquidationLegsProblems` in `src/checks.ts`). In the run the borrower of loan 4
-  (`loan-23.keyring-credit.eth`) paid 0.01 USDC tagged to loan 4 and 0.02 USDC to the same lender tagged to its closed
-  loan 2; loan 4 counted only the 0.01 ([log line 410](../evidence/e2e-testnet.txt#L410)), each oracle voted the default "repaid only 0.01 of
+  `liquidationGateProblem`, `liquidationLegsProblems` in `src/checks.ts`). In the run the borrower of
+  `loan-23.keyring-credit.eth` (loan 4) paid 0.01 USDC tagged to it and 0.02 USDC to the same lender tagged to its closed
+  loan-21 (loan 2); loan-23 counted only the 0.01 ([log line 410](../evidence/e2e-testnet.txt#L410)), each oracle voted the default "repaid only 0.01 of
   0.103498 USDC" ([log line 463](../evidence/e2e-testnet.txt#L463)), and the liquidation paid the lenders only the unpaid 0.093498
   ([log lines 470-471](../evidence/e2e-testnet.txt#L470), [schedule 0.0.11755195](https://hashscan.io/testnet/schedule/0.0.11755195)). An
   untagged direct payment counts for nothing (**unit-tested; next run**).
@@ -40,7 +65,7 @@ Added after the 5 Dec 22:56 UTC run, and run on Hedera testnet (ENS on Sepolia) 
   liquidation line at 100.3% annualised volatility; [log line 98](../evidence/e2e-testnet.txt#L98),
   [HCS](https://hashscan.io/testnet/transaction/0.0.11754874@1796522051.175328143)). A local sample with fresh calls (gpt-5.4) declined 4 of 4 such requests and
   lent on 16 of 16 ordinary ones, at that day's ~100% 30-day volatility.
-- **Paid via ENS.** After loan 3's live round the lender agent paid each voter 0.01 HBAR (`ORACLE_FEE_TINYBAR`, 0 turns it
+- **Paid via ENS.** After the live round on loan-24 (loan 3) the lender agent paid each voter 0.01 HBAR (`ORACLE_FEE_TINYBAR`, 0 turns it
   off) at the address its ENS name resolves to at payment time: the ENSIP-31 `payment-preference` picks the asset, the
   ENSIP-11 `addr` (coin type 2147483944) the receiver. The run asserted the ledger credited the account each name's
   `hedera.account` names (oracle-a, -b, -d; [log lines 538-540](../evidence/e2e-testnet.txt#L538),
@@ -58,7 +83,7 @@ Added after the 5 Dec 22:56 UTC run, and run on Hedera testnet (ENS on Sepolia) 
   (run on the fork only).
 - **A pruned oracle stops itself.** Each oracle's timer re-reads `committee.members` and `committee.retired`: a retired
   oracle stops; a removed one keeps answering for escrows that hold its key and stops ("retired, stopping") once none is
-  open. In the run oracle-c, pruned after the wick, stopped by itself with exit code 0 after loan 2 was repaid
+  open. In the run oracle-c, pruned after the wick, stopped by itself with exit code 0 after loan-21 (loan 2) was repaid
   ([log lines 304-305](../evidence/e2e-testnet.txt#L304), [481](../evidence/e2e-testnet.txt#L481)). The `committee.retired` case, and watch votes going only to loans
   whose escrow holds the oracle's key, are **unit-tested; next run**.
 - **The lender agent cannot stop the committee.** An HCS `stop` message on the lender agent's topic is honoured only in
@@ -66,12 +91,12 @@ Added after the 5 Dec 22:56 UTC run, and run on Hedera testnet (ENS on Sepolia) 
   oracles with SIGTERM ([log line 543](../evidence/e2e-testnet.txt#L543)).
 - **Schedules carry only the code's signatures.** Exits and liquidations are created through a Hedera client with no
   operator (`bareClient`, `src/hedera.ts`), so the run operator's key no longer co-signs them (it was never an escrow key).
-  On the mirror node the run's schedules carry only agent keys: loan 1's exit
+  On the mirror node the run's schedules carry only agent keys: the exit of loan-20 (loan 1)
   ([0.0.11754985](https://hashscan.io/testnet/schedule/0.0.11754985)) the lender agent's and oracle-a, -b and -c's, the two
   liquidations ([0.0.11755056](https://hashscan.io/testnet/schedule/0.0.11755056),
   [0.0.11755195](https://hashscan.io/testnet/schedule/0.0.11755195)) the lender agent's, the keeper's and two oracles'.
 - **Committee message labels.** The HCS `committee` message gains `gateOpenedBy` (`price-breach`, `maturity` or both) and
-  `medianPriceBreach`; `fixedMedianRuleWouldSay` is `hold` when only maturity opened the gate, as on loan 4
+  `medianPriceBreach`; `fixedMedianRuleWouldSay` is `hold` when only maturity opened the gate, as on loan-23 (loan 4)
   ([log line 445](../evidence/e2e-testnet.txt#L445)).
 - **A read-only A2A endpoint** (`web/api/a2a/[agent].ts`, A2A 1.0 `SendMessage`/`GetTask` and 0.3 `message/send`/
   `tasks/get`): skills `latest-decision` (the agent's newest decision from its HCS topic, found through ENS) and `loan`
@@ -81,7 +106,7 @@ Added after the 5 Dec 22:56 UTC run, and run on Hedera testnet (ENS on Sepolia) 
   against live data.
 - **Site:** the live ENS panel batches its reads (17 to 19 RPC requests instead of 165) and shows "RPC unavailable, retry"
   instead of MISMATCH when a read fails; loans are labelled by ENS name in the order they opened; the run page shows the
-  declined quote, the fault loan's injected faults and the oracles' own ENS writes; phone layout fixes.
+  declined quote, the injected faults of loan-22 (the fault loan) and the oracles' own ENS writes; phone layout fixes.
 - **Probe evidence:** `ScheduleDelete` on an exit with no admin key returns `SCHEDULE_IS_IMMUTABLE`, and a one-party drain
   returns `INVALID_SIGNATURE`, on testnet with HashScan links: [evidence/spike-schedule-immutable.md](../evidence/spike-schedule-immutable.md).
 

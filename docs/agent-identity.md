@@ -1,6 +1,6 @@
 # Agent identity: ERC-8004, ENSIP-25 and HCS-14
 
-Moved here from the README (detail). The README keeps a summary.
+Moved here from the README (detail). [how-it-works.md](how-it-works.md#what-each-agents-name-publishes-ens-standards) keeps a summary.
 
 ## Agent identity: ERC-8004 on Hedera, attested by ENS (ENSIP-25)
 
