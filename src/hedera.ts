@@ -38,6 +38,11 @@ export const client = network === "local"
   : Client.forName(network).setOperator(await remoteOperatorId(), operatorKey);
 // A ceiling, not a price: at ~$0.045/HBAR an account create ($0.05) is ~1.1 HBAR, a token create ($1) ~22 HBAR.
 client.setDefaultMaxTransactionFee(new Hbar(Math.min(21, Number(process.env.MAX_TX_FEE_HBAR ?? 20)))); // the SDK checks this as int32 tinybars: max ~21 HBAR
+// A client with NO operator: it signs nothing by itself. Schedules are created through it (src/protocol.ts createExit,
+// scheduleLiquidation), so a ScheduleCreate carries only the keys the code signs with; through `client` the operator's key would
+// also land on the scheduled transaction as a signature (evidence/spike-schedule-immutable.md). Receipts are free queries.
+export const bareClient = (network === "local" ? Client.forNetwork({ [process.env.LOCAL_NODE ?? "127.0.0.1:50211"]: "0.0.3" }) : Client.forName(network))
+  .setDefaultMaxTransactionFee(new Hbar(Math.min(21, Number(process.env.MAX_TX_FEE_HBAR ?? 20))));
 export const operatorId = client.operatorAccountId!;
 export const operator: Party = { id: operatorId, key: operatorKey };
 
@@ -60,14 +65,15 @@ let lastTxId: string | null = null;
 
 export type Result = { ok: boolean; status: string; txId?: string; receipt?: TransactionReceipt };
 // Freeze, sign with every given key, execute; return the status instead of throwing so callers can assert on failures.
-export async function exec(label: string, tx: Transaction, signers: PrivateKey[] = []): Promise<Result> {
+// `via`: bareClient for a transaction that must carry only `signers` (it then needs its own transaction id: its payer).
+export async function exec(label: string, tx: Transaction, signers: PrivateKey[] = [], via: Client = client): Promise<Result> {
   try {
-    if (!tx.isFrozen()) tx.freezeWith(client);
+    if (!tx.isFrozen()) tx.freezeWith(via);
     for (const k of signers) await tx.sign(k);
-    const resp = await tx.execute(client);
+    const resp = await tx.execute(via);
     const txId = resp.transactionId.toString();
     ledger.push({ label, txId, status: "pending" }); lastTxId = txId;
-    const receipt = await resp.getReceipt(client);
+    const receipt = await resp.getReceipt(via);
     ledger[ledger.length - 1].status = receipt.status.toString();
     log(`${label}: ${receipt.status} (${link(txId)})`);
     return { ok: true, status: receipt.status.toString(), txId, receipt };

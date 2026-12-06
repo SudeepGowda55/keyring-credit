@@ -1,6 +1,7 @@
 // The lender agent's side of the committee: start each oracle as its own OS process holding only its own key, ask over HCS,
 // and read the answers back from each oracle's own HCS topic. Nothing an oracle signs or votes passes through this process.
 import { spawn, type ChildProcess } from "node:child_process";
+import { createServer } from "node:http";
 import { log, network, sleep, type Party } from "./hedera.ts";
 import { runDir } from "./hcs.ts";
 import { readTopic, lastSeq } from "./bus.ts";
@@ -8,6 +9,7 @@ import { scheduleSignatures } from "./protocol.ts";
 import { PublicKey } from "@hashgraph/sdk";
 import { oracleLlmEnv, provider, PROVIDERS } from "./llm.ts";
 import { isSecretEnv } from "./agents/lender-policy.ts";
+import { decodeReserves, SAUCERSWAP_V1_HBAR_USDC } from "./market.ts";
 
 // What the oracle process must not inherit: every signing key and secret in this process's env (the ENS owner key, the operator
 // keys, any *_KEY / *_PK), and the operator ids. It gets back only its own account and key, and the one LLM key its model needs.
@@ -18,14 +20,16 @@ export const LLM_KEY_ENV = PROVIDERS[provider].keyEnv; // in an oracle process: 
 export const OWN_KEY_ENV = { local: "LOCAL_OPERATOR_KEY", testnet: "OPERATOR_KEY", mainnet: "MAINNET_OPERATOR_KEY" }[network];
 
 /** `demoScenarios`: the oracle accepts injected price scenarios (the scripted wick/wash/crash), and says so on its topic.
- *  Without it, it refuses them; a snapshot labelled live is always checked against the oracle's own market data. */
-export async function startOracle(label: string, persona: string, p: Party, index: number, o: { demoScenarios: boolean }): Promise<ChildProcess> {
+ *  Without it, it refuses them; a snapshot labelled live is always checked against the oracle's own market data.
+ *  `env`: extra non-secret settings for this one process (the run's fault step points DEX_MIRROR at a skewed pool read). */
+export async function startOracle(label: string, persona: string, p: Party, index: number, o: { demoScenarios: boolean; env?: Record<string, string> }): Promise<ChildProcess> {
   const llm = oracleLlmEnv(label); // its provider and model; LLM_NO_CACHE=1 on live data (no replayed answers)
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) if (!STRIP.includes(k) && (!isSecretEnv(k) || k === llm.keyEnv)) env[k] = v;
   Object.assign(env, { RUN_DIR: runDir, ORACLE_INDEX: String(index), NETWORK: network, NO_DOTENV: "1" }, llm.vars);
   delete env.DEMO_SCENARIOS;
   if (o.demoScenarios) env.DEMO_SCENARIOS = "1";
+  for (const [k, v] of Object.entries(o.env ?? {})) { if (isSecretEnv(k)) throw new Error(`startOracle: ${k} is a secret, not a setting`); env[k] = v; }
   if (network === "local") { env.LOCAL_OPERATOR_ID = p.id.toString(); env.LOCAL_OPERATOR_KEY = p.key.toStringDer(); }
   else if (network === "mainnet") { env.MAINNET_OPERATOR_ID = p.id.toString(); env.MAINNET_OPERATOR_KEY = p.key.toStringRaw(); }
   else { env.TESTNET_OPERATOR_ID = p.id.toString(); env.OPERATOR_KEY = p.key.toStringRaw(); }
@@ -47,7 +51,7 @@ export async function startOracle(label: string, persona: string, p: Party, inde
   const timer = setTimeout(() => failed(new Error(`oracle ${label} not ready after 120 s`)), 120_000);
   try { await up; isUp = true; } catch (e) { child.kill(); throw e; } finally { clearTimeout(timer); } // a node that never got ready is not left running
   log(`  ${label} (${persona}) runs as process ${child.pid} with only its own key (${p.id}), on ${llm.vars.LLM_PROVIDER}:${llm.vars.LLM_MODEL}` +
-    `${llm.vars.LLM_NO_CACHE ? " (no LLM cache)" : ""}${llm.note ? ` [${llm.note}]` : ""}`);
+    `${llm.vars.LLM_NO_CACHE ? " (no LLM cache)" : ""}${llm.note ? ` [${llm.note}]` : ""}${o.env && Object.keys(o.env).length ? ` with ${Object.entries(o.env).map(([k, v]) => `${k}=${v}`).join(" ")}` : ""}`);
   return child;
 }
 
@@ -122,4 +126,34 @@ export async function awaitSignatures(scheduleId: { toString(): string }, keysDe
   const done = () => o.untilExecuted ? !!s.executedAt : want.every((w) => s.signers.some((x) => x.raw === w));
   while (!done() && Date.now() < end) { await sleep(network === "local" ? 1000 : 3000); s = await scheduleSignatures(scheduleId); }
   return s;
+}
+
+/** FAULT INJECTION for the run (scripts/e2e.ts): a local stand-in for the mirror node's /api/v1/contracts/call that answers the
+ *  SaucerSwap pool's getReserves() with the REAL reserves read from the mainnet mirror node, the USDC reserve scaled by `factor`
+ *  (0.9: the pool price 10% under the market). An oracle started with DEX_MIRROR pointing here sees its two own sources disagree.
+ *  Only the one oracle process given its URL reads it; it is closed after the fault step. */
+export async function skewedDexMirror(factor: number) {
+  let lastPrice: number | null = null, calls = 0;
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => { body += d; });
+    req.on("end", async () => {
+      try {
+        if (req.method !== "POST" || req.url !== "/api/v1/contracts/call") { res.writeHead(404).end(); return; }
+        const r = await fetch(`${SAUCERSWAP_V1_HBAR_USDC.mirror}/api/v1/contracts/call`, { method: "POST", headers: { "content-type": "application/json" }, body,
+          signal: AbortSignal.timeout(15_000) });
+        if (!r.ok) { res.writeHead(r.status).end(); return; }
+        const hex = ((await r.json()) as { result: string }).result.replace(/^0x/, "");
+        if (!/^[0-9a-f]{192}$/i.test(hex)) { res.writeHead(502).end(); return; }
+        const usdc = (BigInt(`0x${hex.slice(0, 64)}`) * BigInt(Math.round(factor * 1e6))) / 1_000_000n;
+        const out = `0x${usdc.toString(16).padStart(64, "0")}${hex.slice(64)}`;
+        lastPrice = decodeReserves(out).price; calls++;
+        res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ result: out }));
+      } catch { res.writeHead(502).end(); }
+    });
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  const { port } = server.address() as { port: number };
+  return { url: `http://127.0.0.1:${port}`, factor, lastPrice: () => lastPrice, calls: () => calls,
+    close: () => new Promise<void>((ok) => server.close(() => ok())) };
 }
