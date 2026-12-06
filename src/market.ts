@@ -72,7 +72,9 @@ export const vwap = (s: { venues: Record<string, number>; volume1hUsd: Record<st
 // The deep venues carry ~1000x the thin ones' depth, so the verdict does not depend on how big the loan is.
 export type Snapshot = { kind: string; venues: Record<string, number>; depthUsd2pct: Record<string, number>;
   trades15m: Record<string, number>; volume1hUsd: Record<string, number>; volume24hVsAvg: number; hourlyMedian: number[]; source?: string;
-  crossCheck?: { dex: string; dexPrice: number; dexUsdcReserve: number; cexMedian: number; diffPct: number } };
+  crossCheck?: { dex: string; dexPrice: number; dexUsdcReserve: number; cexMedian: number; diffPct: number };
+  /** Set when the venue data was bought over x402 (src/x402.ts): the settled Hedera testnet payment from the reader's own account. */
+  paidVia?: { txId: string; amountTinybar: number; payer: string; payTo: string } };
 
 // The committee's live view: real per-venue prices and 2% sell-side depth from CoinGecko tickers, the last 12 hours of the
 // aggregate price, and today's volume against the 30-day average. Trades per venue are not in the public data (left empty);
@@ -153,8 +155,42 @@ export function sourcesAgree(cexMedian: number, dex: Pick<DexRead, "price" | "us
 }
 /** An oracle's own live read: CoinGecko's per-venue snapshot, admitted only if the SaucerSwap pool (read independently,
  *  in parallel) agrees with its venue median. Throws OwnDataRefused otherwise; the snapshot's prices stay CoinGecko's. */
+// PAID DATA (x402). With MARKET_X402_URL set (e.g. https://<site>/api/x402/market?pair=HBAR-USD), an oracle BUYS the CoinGecko
+// half of its own read from the team's x402 data desk (web/api/x402/market.ts), paying from its OWN Hedera testnet account:
+// TESTNET_OPERATOR_ID / OPERATOR_KEY, which startOracle sets to the oracle's own id and key. The desk caches upstream ~60 s, so
+// four oracles no longer hit the public API's rate limit one by one. The SaucerSwap half is still read by the oracle itself,
+// straight from the mirror node, so its two sources stay independent of each other and of the desk. Any x402 failure (no
+// payer, price over MARKET_X402_MAX_TINYBAR, facilitator refusal, desk down) is logged and the oracle reads CoinGecko free.
+export async function paidLiveSnapshot(url: string): Promise<Snapshot> {
+  if ((process.env.NETWORK ?? "local") !== "testnet") throw new Error("the x402 data desk is paid on Hedera testnet only (NETWORK=testnet)");
+  const id = process.env.TESTNET_OPERATOR_ID, raw = process.env.OPERATOR_KEY;
+  if (!id || !raw) throw new Error("no payer: TESTNET_OPERATOR_ID / OPERATOR_KEY are not set in this process");
+  const [{ paidFetch, hashscanTx, DEFAULT_MAX_TINYBAR }, { PrivateKey }] = await Promise.all([import("./x402.ts"), import("@hashgraph/sdk")]);
+  const { res, paid } = await paidFetch(url, id, PrivateKey.fromStringECDSA(raw),
+    { maxTinybar: Number(process.env.MARKET_X402_MAX_TINYBAR ?? DEFAULT_MAX_TINYBAR), timeoutMs: 45_000 });
+  if (!res.ok) throw new Error(`data desk answered HTTP ${res.status}`);
+  const s = ((await res.json()) as { snapshot?: Snapshot }).snapshot;
+  const prices = Object.values(s?.venues ?? {});
+  if (!s || prices.length < 3 || !prices.every((p) => Number.isFinite(p) && p > 0) || s.hourlyMedian?.length !== 12 || !(s.volume24hVsAvg > 0))
+    throw new Error("data desk returned a malformed snapshot");
+  const at = String(s.source).slice(-17); // the read time stays the last 17 characters
+  if (paid) console.log(`[x402] ${paid.payer} paid ${paid.amountTinybar} tinybars to ${paid.payTo} for market data: ${hashscanTx(paid.txId)}`);
+  return { kind: "live", venues: s.venues, depthUsd2pct: s.depthUsd2pct, trades15m: s.trades15m ?? {}, volume1hUsd: s.volume1hUsd,
+    volume24hVsAvg: s.volume24hVsAvg, hourlyMedian: s.hourlyMedian,
+    source: `CoinGecko tickers + market_chart ${paid ? `bought over x402 (tx ${paid.txId})` : "from the data desk (no charge)"}, ${at}`,
+    ...(paid ? { paidVia: { txId: paid.txId, amountTinybar: paid.amountTinybar, payer: paid.payer, payTo: paid.payTo } } : {}) };
+}
+async function ownVenueSnapshot(): Promise<Snapshot> {
+  const url = process.env.MARKET_X402_URL;
+  if (url) {
+    try { return await paidLiveSnapshot(url); }
+    catch (e) { console.log(`[x402] paid market read failed, falling back to the free CoinGecko read: ${(e as Error).message}`); }
+  }
+  return liveSnapshot();
+}
+
 export async function ownLiveRead(): Promise<{ snap: Snapshot; median: number; dex: DexRead; diff: number }> {
-  const [cg, dex] = await Promise.allSettled([liveSnapshot(), saucerswapPrice()]);
+  const [cg, dex] = await Promise.allSettled([ownVenueSnapshot(), saucerswapPrice()]);
   if (cg.status === "rejected") throw new OwnDataRefused("own-data-unavailable", `CoinGecko read failed: ${cg.reason?.message ?? cg.reason}`);
   if (dex.status === "rejected") throw new OwnDataRefused("own-data-unavailable", `${dex.reason?.message ?? dex.reason}`);
   const m = median(Object.values(cg.value.venues)), ok = sourcesAgree(m, dex.value);
@@ -162,7 +198,7 @@ export async function ownLiveRead(): Promise<{ snap: Snapshot; median: number; d
   const snap = { ...cg.value, crossCheck: { dex: dex.value.source, dexPrice: dex.value.price, dexUsdcReserve: dex.value.usdcReserve, cexMedian: m,
     diffPct: Math.round(ok.diff * 1000) / 10 } };
   // the source string ends with the read time (oracle-node logs its last 17 characters)
-  snap.source = `CoinGecko tickers + market_chart, agreed by SaucerSwap pool ${dex.value.price} (${snap.crossCheck.diffPct}% apart), ${cg.value.source!.slice(-17)}`;
+  snap.source = `CoinGecko tickers + market_chart${cg.value.paidVia ? ` (bought over x402, tx ${cg.value.paidVia.txId})` : ""}, agreed by SaucerSwap pool ${dex.value.price} (${snap.crossCheck.diffPct}% apart), ${cg.value.source!.slice(-17)}`;
   return { snap, median: m, dex: dex.value, diff: ok.diff };
 }
 
