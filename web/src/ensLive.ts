@@ -466,7 +466,7 @@ function wireCall(root: HTMLElement) {
 const STALE_MIN = 15;
 // undefined = the RPC did not answer (never shown as "not published")
 const liveText = (name: string, key: string) => pub.getEnsText({ name, key, universalResolverAddress: UR }).then((v) => v || null).catch((e) => (answered(e) ? null : undefined));
-const ago = (ms: number) => { const m = Math.round(ms / 60000); return m < 1 ? "just now" : m < 90 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
+export const ago = (ms: number) => { const m = Math.round(ms / 60000); return m < 1 ? "just now" : m < 90 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
 const utc = (d: Date) => `${d.toISOString().slice(0, 16).replace("T", " ")} UTC`;
 type LiveRow = { name: string; network: string | null | undefined; topic: string | null | undefined; status: string | null | undefined; lastVote: string | null | undefined;
   newest: { seq: number; at: Date; type: string } | null; err?: string };
@@ -561,4 +561,12 @@ export async function mountLiveNow(root: HTMLElement) {
   await draw();
   clearInterval(timer);
   timer = window.setInterval(() => { if (!document.hidden) void draw(); }, 60000);
+}
+
+// Home hero chip: when the lender's or a committee agent's newest HCS message landed (ms), or null if it could not be read
+export async function newestAgentPost(): Promise<number | null> {
+  const members = await liveText(`committee.${PARENT}`, "committee.members");
+  if (!members) return null;
+  const rows = await Promise.all(["lender", ...members.split(",").map((x) => x.trim()).filter(Boolean)].map(liveRow));
+  return Math.max(0, ...rows.map((r) => r.newest?.at.getTime() ?? 0)) || null;
 }

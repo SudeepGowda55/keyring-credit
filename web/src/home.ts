@@ -68,6 +68,7 @@ chrome("home", `
     </h1>
     <div class="hud" role="status">
       <div class="top"><span class="label">SIMULATION · recorded run</span><span class="label" id="hud-t"></span></div>
+      <a class="live-badge on live-chip" id="live-chip" href="/run.html#live-now" hidden><i></i><span></span></a>
       <div class="phase" id="hud-phase"></div><div class="status" id="hud-status"></div>
       <div class="keys"><span data-k="0">borrower</span><span data-k="1">lender agent</span><span data-k="2">committee</span></div>
     </div>
@@ -136,6 +137,14 @@ chrome("home", `
 
 // ---------- world + story ----------
 const canvas = $<HTMLCanvasElement>("canvas.world");
+// live chip from the same ENS + mirror reads as run.html's Live now strip; nothing is shown if the read fails or the agents are quiet
+import("./ensLive").then(async (m) => {
+  const at = await m.newestAgentPost();
+  if (!at || Date.now() - at > 3600000) return; // agents post every ~10 min: over an hour quiet is not "live"
+  const chip = $("#live-chip") as HTMLAnchorElement;
+  chip.querySelector("span")!.textContent = `LIVE · loan-25 open on Hedera testnet · agents posted ${m.ago(Date.now() - at)}`;
+  chip.hidden = false;
+}).catch(() => {});
 const worldP = import("./world").then((m) => m.createWorld(canvas, $(".labels")));
 const hudPhase = $("#hud-phase"), hudStatus = $("#hud-status"), hudT = $("#hud-t");
 let current: Phase | null = null;
