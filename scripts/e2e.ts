@@ -27,7 +27,7 @@ import { writeFileSync } from "node:fs";
 import { AccountAllowanceApproveTransaction, AccountId, AccountInfoQuery, AccountUpdateTransaction, Hbar, PrivateKey, PublicKey, TokenAssociateTransaction,
   TokenCreateTransaction, TokenId, TransactionId, TransferTransaction } from "@hashgraph/sdk";
 import type { Hex } from "viem";
-import { client, exec, hbarOf, ledger, link, linkOf, log, mirror, mirrorBase, network, newAccount, operator, Party, tokenOf, usdcFromEnv, waitFor, waitMirror } from "../src/hedera.ts";
+import { client, exec, hbarOf, ledger, link, linkOf, log, mirror, mirrorBase, mirrorTx, network, newAccount, operator, Party, tokenOf, usdcFromEnv, waitFor, waitMirror } from "../src/hedera.ts";
 import { CAPS, identityProblems, publishIdentity } from "../src/identity.ts";
 import { borrowerRepaidUsdc, createEscrow, createExit, EXIT_FEE_RESERVE, Leg, loanRepayment, openLoan, openMessage, openTxFacts, repayLoan, repayMemo, scheduledOutcome, scheduleDone,
   scheduleSignatures, verifyBeforeOpen } from "../src/protocol.ts";
@@ -635,6 +635,8 @@ try {
   // the round, schedules the liquidation and asks for the signatures on its own; the script only reads HCS and the ledger after.
   // LENDER_NODE=0, or if the node has not asked for a liquidation by maturity + 300 s: the script runs the same round itself.
   let loan4: Loan | null = null, loan4BorrowerHbar = 0;
+  // dust HBAR (lender-node path): 1 tinybar sent into loan 4's escrow after the node's liquidation schedule exists must not block it
+  const HDUST = Number(process.env.DUST_HBAR_TINYBAR ?? 1);
   if (profile.fullStory && DEMO_EXIT && mirrorBase && process.env.PRICE_SOURCE === "coingecko") {
     const b4 = loan2!.borrower;
     const MATURITY_IN = Number(process.env.DEFAULT_MATURITY_SECONDS ?? 240); // short REAL maturity (demo clock); the term's interest is still owed
@@ -723,14 +725,27 @@ try {
         // demo clock: evaluate every minute, poll every 10 s, and open no round within 300 s of the exit (the default 600 s suits real terms)
         lenderNode = await startLenderNode(lenderAgent, keeper, { LENDER_EVAL_MINUTES: "1", LENDER_POLL_SECONDS: "10", LENDER_EXIT_LEAD_SECONDS: "300",
           DEMO_SCENARIOS: demoScenarios ? "1" : "0" }); // loan 4's short maturity is a demo clock: the oracles accept it only in demo mode, and so does the node
-        log(`  ${l4.label}: the borrower does not repay. From here the script sends nothing: the lender node (pid ${lenderNode.pid}) watches the loan on its own ` +
+        // the only script transaction from here on: anyone's 1 tinybar into the escrow as soon as the node's liquidation schedule shows on the mirror node
+        const t0 = (Date.now() / 1000).toFixed(9);
+        let hdust = null as { sched: string; schedAt: string; txId: string | null } | null;
+        const dustWatch = (async () => {
+          while (HDUST > 0 && !hdust && lenderNode?.exitCode === null && Date.now() / 1000 < l4.expirySec - 30) {
+            const s = (await mirror<any>(`/api/v1/schedules?account.id=${lenderAgent.id}&order=desc&limit=1`).catch(() => null))?.body?.schedules?.[0];
+            if (s && String(s.consensus_timestamp) > t0 && !s.executed_timestamp && !s.deleted) {
+              const r = await exec(`${l4.label}: ${HDUST} tinybar HBAR sent into escrow ${l4.escrow} after the lender node created liquidation schedule ${s.schedule_id} (dust)`,
+                new TransferTransaction().addHbarTransfer(operator.id, Hbar.fromTinybars(-HDUST)).addHbarTransfer(l4.escrow, Hbar.fromTinybars(HDUST)));
+              hdust = { sched: String(s.schedule_id), schedAt: String(s.consensus_timestamp), txId: r.ok ? r.txId ?? null : null };
+            } else await new Promise((r) => setTimeout(r, 1500));
+          }
+        })();
+        log(`  ${l4.label}: the borrower does not repay. From here the script sends nothing but ${HDUST} tinybar of dust: the lender node (pid ${lenderNode.pid}) watches the loan on its own ` +
           `(maturity ${new Date(l4.maturitySec * 1000).toISOString()}); the script only reads HCS and the ledger`);
         let ask: Awaited<ReturnType<typeof readTopic>>[number] | undefined;
         for (;;) {
           await new Promise((r) => setTimeout(r, 5000));
           ask ??= (await readAll(lenderTopic, seq0).catch(() => [])).find((m) => m.body?.type === "sign-liquidation" && m.body.loan === l4.ens);
           const now = Date.now() / 1000;
-          if ((await hbarOf(l4.escrow)) === 0 || now > l4.expirySec - 30 || (!ask && now > l4.maturitySec + 300) || lenderNode.exitCode !== null) break;
+          if ((await hbarOf(l4.escrow)) <= HDUST || now > l4.expirySec - 30 || (!ask && now > l4.maturitySec + 300) || lenderNode.exitCode !== null) break;
         }
         if (ask) await waitFor("the lender node's own account of the liquidation", async () => (await readAll(lenderTopic, seq0).catch(() => []))
           .some((m) => m.body?.type === "decision" && m.body.loan === l4.ens && ["liquidated", "liquidation-unsigned", "no-liquidation"].includes(m.body.act)), 60_000);
@@ -778,7 +793,16 @@ try {
               `"${liq ? String(liq.body.why).split("; ").filter((x: string) => x.includes("repaid")).join("; ") : "no liquidate decision"}"`);
           }
           check((await hbarOf(b4.id)) - pre.b === back, `borrower got the unseized ${back / H} HBAR back in the same transfer`);
-          check((await hbarOf(l4.escrow)) === 0, "escrow empty");
+          await dustWatch;
+          if (HDUST > 0) {
+            const dustAt = hdust?.txId ? (await waitMirror(hdust.txId).then(() => mirrorTx(hdust!.txId!)).catch(() => []))[0]?.consensus_timestamp : null;
+            const ran = s4.executedAt;
+            const ok = !!hdust && !!dustAt && String(dustAt) > hdust.schedAt && !!ran && String(ran) > String(dustAt);
+            check(ok, hdust?.sched === scheduleId
+              ? `dust HBAR does not block the liquidation: ${HDUST} tinybar landed in the escrow at ${dustAt} (${hdust?.txId ? link(hdust.txId) : "not sent"}), after schedule ${scheduleId} was created at ${hdust?.schedAt}; the oracles judged it at its own consensus time and still signed, it ran at ${ran} (${linkOf("schedule", scheduleId)})`
+              : `dust HBAR does not block the liquidation: ${HDUST} tinybar landed at ${dustAt} after schedule ${hdust?.sched ?? "?"} was created at ${hdust?.schedAt ?? "?"}; the lender node rescheduled as ${scheduleId}, which ran at ${ran}`);
+            check((await hbarOf(l4.escrow)) === (hdust?.sched === scheduleId ? HDUST : 0), `escrow empty except the ${HDUST} tinybar dust the schedule did not take`);
+          } else check((await hbarOf(l4.escrow)) === 0, "escrow empty");
         }
       } catch (e: any) {
         check(false, `lender node path for ${l4.label} failed: ${String(e.message).split("\n")[0]}`);
@@ -866,7 +890,7 @@ try {
         `${loan.label} exit came due against the emptied escrow: schedule done, borrower and escrow balances unchanged`);
     } else {
       const out = await scheduledOutcome(loan.exit.scheduledTxId, loan.exit.scheduleId);
-      check((loan === loan4 ? out.status === "INSUFFICIENT_PAYER_BALANCE" : out.status !== "SUCCESS") && (await hbarOf(loan.escrow)) === 0,
+      check((loan === loan4 ? out.status === "INSUFFICIENT_PAYER_BALANCE" : out.status !== "SUCCESS") && (await hbarOf(loan.escrow)) <= (loan === loan4 ? HDUST : 0),
         `${loan.label} exit came due against the emptied escrow and failed harmlessly (${out.status})`);
     }
   }
