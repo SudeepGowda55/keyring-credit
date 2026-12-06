@@ -284,14 +284,16 @@ test("auditor-2: two loans, one borrower, the same lenders: each loan counts onl
   assert.equal(repaidToLenders([repayA], { borrower, token: usdc, owed: owedB, escrow: null }), 150_000, "per borrower (escrow null) it would have looked paid");
 });
 
-test("a liquidation pays each lender its unpaid rest: from my remainder up to its full owed leg, never more, never a stranger", () => {
+test("r3 item 9: a liquidation pays each lender exactly its unpaid rest when the schedule was made: never its full leg after a partial repayment", () => {
   const chk = (legsIn: { acct: string; amount: number }[], r = partial) => liquidationLegsProblems(legsIn, { owed, remaining: r.remaining });
   assert.deepEqual(chk([owed[1]]), [], "partial: L2's rest only");
-  assert.deepEqual(chk(owed), [], "the lender read before L1 was paid: L1's full leg is still accepted");
+  assert.match(chk(owed).join(";"), /0\.0\.1001 gets \d+; when the schedule was created it was still owed 0/, "L1 already paid: its full leg again would pay it twice");
+  assert.match(liquidationLegsProblems(owed, { owed, remaining: dust.remaining }).join(";"), /0\.0\.1001 gets \d+; .* still owed \d+ .*exactly/, "full legs after a dust repayment");
+  assert.deepEqual(liquidationLegsProblems(dust.remaining, { owed, remaining: dust.remaining }), [], "the exact rest after the dust");
   assert.deepEqual(chk(owed, none), []);
   assert.deepEqual(liquidationLegsProblems(owed, { owed, remaining: owed }), [], "unreadable ledger: the full legs");
   assert.match(chk([]).join(";"), /pays no lender.*L?0\.0\.1002 is still owed/);
-  assert.match(chk([{ acct: L1, amount: owed[0].amount + 1 }, owed[1]]).join(";"), /0\.0\.1001 gets \d+; I read it is still owed 0/);
+  assert.match(chk([{ acct: L1, amount: owed[0].amount + 1 }, owed[1]]).join(";"), /0\.0\.1001 gets \d+; when the schedule was created it was still owed 0/);
   assert.match(chk([{ acct: L2, amount: owed[1].amount - 1 }]).join(";"), /0\.0\.1002 gets/);
   assert.match(chk([owed[1], { acct: "0.0.6666", amount: 5 }]).join(";"), /0\.0\.6666, not a lender of this loan/);
   assert.match(chk([owed[1], owed[1]]).join(";"), /appears twice/);

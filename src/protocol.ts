@@ -1,25 +1,21 @@
 // The whole "protocol": an escrow account keyed 2-of-3, and a handful of native transactions. No contract, no pool.
 // Who the lender agent and the committee are (keys, accounts, threshold) comes from the ENS directory, never from code.
-import { AccountCreateTransaction, AccountId, AccountInfoQuery, Hbar, Key, KeyList, PrivateKey, PublicKey, ScheduleCreateTransaction,
+import { AccountCreateTransaction, AccountId, AccountInfoQuery, Hbar, Key, PrivateKey, PublicKey, ScheduleCreateTransaction,
   ScheduleInfoQuery, Timestamp, TokenId, TransactionId, TransactionRecordQuery, TransferTransaction } from "@hashgraph/sdk";
 import { bareClient, client, exec, log, mirror, mirrorBase, mirrorTx, Party } from "./hedera.ts";
 import type { Directory } from "./ens.ts";
 import { identityProblems } from "./identity.ts";
-import { exitSignatureProblems } from "./exitcheck.ts";
-import { guardianExitProblems, keyFingerprint, OPEN_MEMO, openMemo, openTxFromMirror, repaymentOf, repayMemo, scheduleFacts, type OpenTx, type Repayment } from "./checks.ts";
+import { balanceBefore, keyFromDirectory, OPEN_MEMO, openMemo, openProblems, openTxFromMirror, repaymentOf, repayMemo, scheduleFacts, tsNanos, type OpenTx,
+  type Repayment } from "./checks.ts";
 import type { Owed } from "./math.ts";
-export { MIN_EXIT_LEAD_SECONDS, openMessage, repayMemo } from "./checks.ts";
+export { escrowKey, keyFromDirectory, MIN_EXIT_LEAD_SECONDS, openMessage, repayMemo } from "./checks.ts";
 
 // The escrow pays the exit's own fee at execution, so the exit cannot be for the full balance (probe: full-balance exit fails).
 export const EXIT_FEE_RESERVE = Number(process.env.EXIT_FEE_RESERVE_TINYBAR ?? 5_000_000); // 0.05 HBAR
 
 export type Leg = { lender: AccountId; amount: number };
 
-// borrower, lender agent, and the oracle committee (itself k-of-n, both from ENS): any two of the three top-level keys can move funds.
-export const escrowKey = (borrower: PublicKey, lender: PublicKey, oracles: PublicKey[], threshold: number) =>
-  new KeyList([borrower, lender, new KeyList(oracles, threshold)], 2);
-export const keyFromDirectory = (borrower: PublicKey, dir: Directory) =>
-  escrowKey(borrower, PublicKey.fromString(dir.lender.publicKey), dir.committee.members.map((m) => PublicKey.fromString(m.publicKey)), dir.committee.threshold);
+// The escrow key (borrower, lender agent, committee k-of-n from ENS; any two of the three) is src/checks.ts escrowKey / keyFromDirectory.
 
 export async function createEscrow(borrower: Party, dir: Directory, payer: Party) {
   const r = await exec(`create escrow (2-of-3: borrower, ${dir.lender.name}, committee ${dir.committee.threshold}-of-${dir.committee.members.length} from ENS)`,
@@ -43,19 +39,18 @@ export async function createExit(escrow: AccountId, borrower: AccountId, amount:
   return { scheduleId: r.receipt!.scheduleId!, scheduledTxId: r.receipt!.scheduledTransactionId! };
 }
 
-// Borrower guardian: resolves the ENS directory itself and, before signing the open, checks on-chain that the escrow key
-// is exactly the one ENS publishes and that the exit is exactly what was promised and already signed by enough agents to run.
+// Borrower guardian: resolves the ENS directory itself and, before signing the open, checks on-chain that the committee can
+// protect it (threshold >= 2, no member twice, no member key that is the lender's, the liquidator's or its own), that the escrow
+// key is exactly the one ENS publishes, and that the exit is exactly what was promised and already signed by enough agents to run.
+// The decision is pure (src/checks.ts openProblems, unit-tested in test/guards.test.ts); this function only reads the network.
 export async function verifyBeforeOpen(o: { escrow: AccountId; borrower: Party; dir: Directory;
   scheduleId: Parameters<ScheduleInfoQuery["setScheduleId"]>[0]; amount: number; expirySec: number }) {
-  const problems: string[] = [];
   const acct = await new AccountInfoQuery().setAccountId(o.escrow).execute(client);
-  if (keyFingerprint(acct.key) !== keyFingerprint(keyFromDirectory(o.borrower.key.publicKey, o.dir))) problems.push(`escrow key is not the key ENS publishes for ${o.dir.parent}`);
   const s = await new ScheduleInfoQuery().setScheduleId(o.scheduleId).execute(client);
-  problems.push(...guardianExitProblems(scheduleFacts(s), { escrow: o.escrow.toString(), borrower: o.borrower.id.toString(), amount: o.amount,
-    expirySec: o.expirySec, nowSec: Date.now() / 1000 })); // pure: src/checks.ts, unit-tested in test/guards.test.ts
   // the exit must already carry the lender agent's and a committee threshold's signatures, or it fails at expiry
   const signed = (s.signers?.toArray() ?? []).filter((k): k is PublicKey => k instanceof PublicKey).map((k) => k.toStringRaw());
-  problems.push(...exitSignatureProblems(signed, o.dir));
+  const problems = openProblems({ dir: o.dir, borrowerKey: o.borrower.key.publicKey, escrowKey: acct.key, schedule: scheduleFacts(s), exitSigners: signed,
+    escrow: o.escrow.toString(), borrower: o.borrower.id.toString(), amount: o.amount, expirySec: o.expirySec, nowSec: Date.now() / 1000 });
   problems.push(...(await identityProblems(o.dir)).problems); // every agent's HCS-14 identity points back to its ENS name
   return problems;
 }
@@ -119,30 +114,60 @@ export async function openTxFacts(txId: string): Promise<OpenTx | null> {
 }
 
 /** What the borrower has paid back on ONE loan since its open (consensus timestamp "sec.nanos"), per lender (src/checks.ts
- *  repaymentOf: only payments tagged to `escrow` count), from the mirror node's record of every transaction the borrower took
- *  part in. null where there is no mirror node (local) or it cannot be read. */
-export async function loanRepayment(o: { borrower: string; token: string; owed: Owed; escrow: string; sinceConsensus: string }): Promise<Repayment | null> {
-  const rows = await borrowerRows(o.borrower, o.sinceConsensus);
-  return rows && repaymentOf(rows, o);
+ *  repaymentOf: only payments tagged to `escrow` count, plus untagged ones when `untagged`), from the mirror node's record of every
+ *  transaction the borrower took part in. `untilConsensus`: only rows up to then (a liquidation schedule's creation). null where
+ *  there is no mirror node (local) or it cannot be read. */
+export async function loanRepayment(o: { borrower: string; token: string; owed: Owed; escrow: string; sinceConsensus: string; untilConsensus?: string | null;
+  untagged?: boolean }): Promise<Repayment | null> {
+  const rows = await borrowerRows(o.borrower, o.sinceConsensus, o.untilConsensus ?? null);
+  return rows && repaymentOf(rows, { borrower: o.borrower, token: o.token, owed: o.owed, escrow: o.escrow, untagged: o.untagged, until: o.untilConsensus ?? null });
 }
 /** Micro-USDC counted toward the loan's owed legs (loanRepayment().paidUsdc). Without `escrow`, every payment from the borrower
  *  to these lenders since the open counts: right only when the borrower has no other loan with them. */
 export async function borrowerRepaidUsdc(o: { borrower: string; token: string; owed: Owed; sinceConsensus: string; escrow?: string }): Promise<number | null> {
-  const rows = await borrowerRows(o.borrower, o.sinceConsensus);
+  const rows = await borrowerRows(o.borrower, o.sinceConsensus, null);
   return rows && repaymentOf(rows, { ...o, escrow: o.escrow ?? null }).paidUsdc;
 }
-async function borrowerRows(borrower: string, sinceConsensus: string): Promise<any[] | null> {
+async function borrowerRows(borrower: string, sinceConsensus: string, untilConsensus: string | null): Promise<any[] | null> {
   if (!mirrorBase) return null;
+  return mirrorRows(`/api/v1/transactions?account.id=${borrower}&timestamp=gt:${sinceConsensus}${untilConsensus ? `&timestamp=lte:${untilConsensus}` : ""}&order=asc&limit=100`, 20)
+    .catch(() => null);
+}
+/** Every row of a paged mirror-node transactions query; throws when it cannot be read or has more than `pages` pages (never a guess). */
+async function mirrorRows(first: string, pages: number): Promise<any[]> {
   const rows: any[] = [];
-  let path: string | null = `/api/v1/transactions?account.id=${borrower}&timestamp=gt:${sinceConsensus}&order=asc&limit=100`;
-  for (let page = 0; path && page < 20; page++) {
+  let path: string | null = first;
+  for (let page = 0; path && page < pages; page++) {
     const r: { status: number; body: any } = await mirror<any>(path);
-    if (r.status !== 200 || !r.body) return null;
+    if (r.status !== 200 || !r.body) throw new Error(`mirror node: HTTP ${r.status} on ${path}`);
     rows.push(...(r.body.transactions ?? []));
     path = r.body.links?.next ?? null;
   }
-  if (path) return null; // more than 2000 transactions: do not guess
+  if (path) throw new Error(`mirror node: more than ${pages * 100} transactions on ${first}`);
   return rows;
+}
+
+/** When a schedule was created (its ScheduleCreate's consensus timestamp), from the mirror node; retried while the mirror node
+ *  catches up. Off-local only (locally there is no mirror node: throws). */
+export async function scheduleCreatedAt(id: { toString(): string }): Promise<string> {
+  for (let i = 0; ; i++) {
+    const s = (await mirror<any>(`/api/v1/schedules/${id}`)).body;
+    if (s?.consensus_timestamp) return String(s.consensus_timestamp);
+    if (i >= 15) throw new Error(`mirror node has no schedule ${id} yet`);
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+}
+
+/** An account's HBAR balance at an earlier consensus timestamp: the mirror node's balance (and the time it is as of) minus the
+ *  account's net movement in every transaction between then and that time (src/checks.ts balanceBefore). Not the mirror node's
+ *  /balances?timestamp=, which answers from periodic snapshots and can miss a transfer made just before. Off-local only. */
+export async function hbarAt(account: string, consensus: string): Promise<number> {
+  const a = await mirror<any>(`/api/v1/accounts/${account}?transactions=false`);
+  if (!a.body?.balance) throw new Error(`mirror node: no account ${account} (HTTP ${a.status})`);
+  const now = Number(a.body.balance.balance), asOf = String(a.body.balance.timestamp ?? "");
+  if (!asOf || tsNanos(asOf) <= tsNanos(consensus)) return now; // nothing moved since
+  const rows = await mirrorRows(`/api/v1/transactions?account.id=${account}&timestamp=gt:${consensus}&timestamp=lte:${asOf}&order=asc&limit=100`, 50);
+  return balanceBefore(now, rows, account);
 }
 
 /** Who has signed a schedule and when it ran: the mirror node off-local (free, with timestamps), the network locally. */
