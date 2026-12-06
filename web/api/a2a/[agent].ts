@@ -333,7 +333,7 @@ function task(v1: boolean, id: string, contextId: string, r: Result | null, fail
   return { ...(v1 ? {} : { kind: "task" }), id, contextId, status, artifacts };
 }
 
-const HEADERS = { "content-type": "application/json", "access-control-allow-origin": "*", "access-control-allow-methods": "GET, POST, OPTIONS",
+const HEADERS = { "content-type": "application/json", "access-control-allow-origin": "*", "access-control-allow-methods": "GET, HEAD, POST, OPTIONS",
   "access-control-allow-headers": "content-type, a2a-version, a2a-extensions", "cache-control": "no-store" };
 const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body, null, 1), { status, headers: HEADERS });
 const rpcError = (id: unknown, code: number, message: string, data?: unknown) => reply({ jsonrpc: "2.0", id: id ?? null, error: { code, message, ...(data !== undefined ? { data } : {}) } });
@@ -395,5 +395,10 @@ export async function GET(req: Request): Promise<Response> {
   return reply({ endpoint: `${origin}/api/a2a/${label}`, protocol: "A2A JSON-RPC 2.0 over HTTP POST", methods: [...V1, ...V03], agentCard: `${origin}/agents/${label}/.well-known/agent-card.json`,
     skills: SKILLS.map((s) => s.id), readOnly: "no key, no model call, no env: public HCS (mirror node) and ENS (Sepolia) reads only",
     try: `curl -s ${origin}/api/a2a/${label} -H 'content-type: application/json' -H 'A2A-Version: 1.0' -d '{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","messageId":"m1","parts":[{"text":"latest decision"}]}}}'` });
+}
+// HEAD: same headers as GET, no body (curl -I on the card URL)
+export async function HEAD(req: Request): Promise<Response> {
+  const r = await GET(req);
+  return new Response(null, { status: r.status, headers: r.headers });
 }
 export function OPTIONS(): Response { return new Response(null, { status: 204, headers: HEADERS }); }
