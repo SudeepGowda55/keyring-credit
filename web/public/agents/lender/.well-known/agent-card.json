@@ -1,7 +1,17 @@
 {
   "name": "lender.keyring-credit.eth",
-  "description": "keyring-credit lender agent on Hedera testnet (account 0.0.11753068). Static discovery card generated from ENS lender.keyring-credit.eth at Sepolia block 12278864. There is no A2A message server: the agent publishes every decision on HCS topic 0.0.11753080; read it through the mirror node URL below.",
+  "description": "keyring-credit lender agent on Hedera testnet (account 0.0.11753068). Static discovery card generated from ENS lender.keyring-credit.eth at Sepolia block 12279284. Read-only A2A JSON-RPC endpoint: https://keyring-credit.vercel.app/api/a2a/lender (skills latest-decision and loan; public HCS and ENS reads, no key, no model call). The agent acts only on HCS: every decision it makes is a message on topic 0.0.11753080, readable through the mirror node interface below.",
   "supportedInterfaces": [
+    {
+      "url": "https://keyring-credit.vercel.app/api/a2a/lender",
+      "protocolBinding": "JSONRPC",
+      "protocolVersion": "1.0"
+    },
+    {
+      "url": "https://keyring-credit.vercel.app/api/a2a/lender",
+      "protocolBinding": "JSONRPC",
+      "protocolVersion": "0.3"
+    },
     {
       "url": "https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11753080/messages",
       "protocolBinding": "HEDERA-HCS",
@@ -12,7 +22,7 @@
     "organization": "keyring-credit",
     "url": "https://keyring-credit.vercel.app"
   },
-  "version": "ens-block-12278864",
+  "version": "ens-block-12279284",
   "documentationUrl": "https://keyring-credit.vercel.app/run.html#agent-lender",
   "capabilities": {
     "streaming": false,
@@ -47,33 +57,64 @@
   ],
   "skills": [
     {
+      "id": "latest-decision",
+      "name": "Latest decision on HCS",
+      "description": "Returns the agent's newest decision message from its own HCS topic (mirror node), with its sequence number and consensus time. Optional data field \"type\": one of terms, decline, open, committee, liquidation, repaid, vote, watch.",
+      "tags": [
+        "hedera",
+        "hcs",
+        "read-only"
+      ],
+      "examples": [
+        "latest decision",
+        "{\"skill\":\"latest-decision\",\"type\":\"terms\"}"
+      ]
+    },
+    {
+      "id": "loan",
+      "name": "Read a loan's ENS record",
+      "description": "Resolves loan-N.keyring-credit.eth on Sepolia through the ENSv2 Universal Resolver (escrow, exit schedule, terms, debt, owed per lender) and adds the escrow's HBAR balance from the Hedera mirror node.",
+      "tags": [
+        "ens",
+        "ensv2",
+        "read-only"
+      ],
+      "examples": [
+        "loan 16",
+        "{\"skill\":\"loan\",\"loan\":16}"
+      ]
+    },
+    {
       "id": "price-loan",
       "name": "Price an HBAR-backed USDC loan",
-      "description": "Reads the market and sets LTV, liquidation LTV, APR and term inside hard code limits; posts the terms on its HCS topic.",
+      "description": "Reads the market and sets LTV, liquidation LTV, APR and term inside hard code limits; posts the terms on its HCS topic. Performed on HCS and Hedera, not callable over A2A.",
       "tags": [
         "defi",
         "lending",
         "hedera",
-        "llm"
+        "llm",
+        "hcs-only"
       ]
     },
     {
       "id": "open-loan",
       "name": "Open a loan atomically",
-      "description": "Builds the 2-of-3 escrow from the ENS directory, schedules the immutable safety exit and opens the loan in one atomic transfer (lenders' allowances -> borrower, collateral -> escrow).",
+      "description": "Builds the 2-of-3 escrow from the ENS directory, schedules the immutable safety exit and opens the loan in one atomic transfer (lenders' allowances -> borrower, collateral -> escrow). Performed on HCS and Hedera, not callable over A2A.",
       "tags": [
         "hedera",
         "escrow",
-        "scheduled-transactions"
+        "scheduled-transactions",
+        "hcs-only"
       ]
     },
     {
       "id": "record-loan",
       "name": "Record the loan in ENS",
-      "description": "Registers loan-N under the parent name with escrow, exit schedule, terms, debt and the HCS open message.",
+      "description": "Registers loan-N under the parent name with escrow, exit schedule, terms, debt and the HCS open message. Performed on HCS and Hedera, not callable over A2A.",
       "tags": [
         "ens",
-        "ensv2"
+        "ensv2",
+        "hcs-only"
       ]
     }
   ]

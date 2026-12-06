@@ -1,7 +1,17 @@
 {
   "name": "oracle-b.keyring-credit.eth",
-  "description": "keyring-credit oracle trend-reader agent on Hedera testnet (account 0.0.11753071). Static discovery card generated from ENS oracle-b.keyring-credit.eth at Sepolia block 12278864. There is no A2A message server: the agent publishes every decision on HCS topic 0.0.11753083; read it through the mirror node URL below.",
+  "description": "keyring-credit oracle trend-reader agent on Hedera testnet (account 0.0.11753071). Static discovery card generated from ENS oracle-b.keyring-credit.eth at Sepolia block 12279284. Read-only A2A JSON-RPC endpoint: https://keyring-credit.vercel.app/api/a2a/oracle-b (skills latest-decision and loan; public HCS and ENS reads, no key, no model call). The agent acts only on HCS: every decision it makes is a message on topic 0.0.11753083, readable through the mirror node interface below.",
   "supportedInterfaces": [
+    {
+      "url": "https://keyring-credit.vercel.app/api/a2a/oracle-b",
+      "protocolBinding": "JSONRPC",
+      "protocolVersion": "1.0"
+    },
+    {
+      "url": "https://keyring-credit.vercel.app/api/a2a/oracle-b",
+      "protocolBinding": "JSONRPC",
+      "protocolVersion": "0.3"
+    },
     {
       "url": "https://testnet.mirrornode.hedera.com/api/v1/topics/0.0.11753083/messages",
       "protocolBinding": "HEDERA-HCS",
@@ -12,7 +22,7 @@
     "organization": "keyring-credit",
     "url": "https://keyring-credit.vercel.app"
   },
-  "version": "ens-block-12278864",
+  "version": "ens-block-12279284",
   "documentationUrl": "https://keyring-credit.vercel.app/run.html#agent-oracle-b",
   "capabilities": {
     "streaming": false,
@@ -47,23 +57,53 @@
   ],
   "skills": [
     {
+      "id": "latest-decision",
+      "name": "Latest decision on HCS",
+      "description": "Returns the agent's newest decision message from its own HCS topic (mirror node), with its sequence number and consensus time. Optional data field \"type\": one of terms, decline, open, committee, liquidation, repaid, vote, watch.",
+      "tags": [
+        "hedera",
+        "hcs",
+        "read-only"
+      ],
+      "examples": [
+        "latest decision",
+        "{\"skill\":\"latest-decision\",\"type\":\"terms\"}"
+      ]
+    },
+    {
+      "id": "loan",
+      "name": "Read a loan's ENS record",
+      "description": "Resolves loan-N.keyring-credit.eth on Sepolia through the ENSv2 Universal Resolver (escrow, exit schedule, terms, debt, owed per lender) and adds the escrow's HBAR balance from the Hedera mirror node.",
+      "tags": [
+        "ens",
+        "ensv2",
+        "read-only"
+      ],
+      "examples": [
+        "loan 16",
+        "{\"skill\":\"loan\",\"loan\":16}"
+      ]
+    },
+    {
       "id": "vote-liquidation",
       "name": "Vote hold or liquidate on a price round",
-      "description": "Checks the round's snapshot against its own market read and the loan's ENS record, asks its model, and posts a signed vote on its HCS topic.",
+      "description": "Checks the round's snapshot against its own market read and the loan's ENS record, asks its model, and posts a signed vote on its HCS topic. Performed on HCS and Hedera, not callable over A2A.",
       "tags": [
         "oracle",
         "llm",
-        "risk"
+        "risk",
+        "hcs-only"
       ]
     },
     {
       "id": "co-sign",
       "name": "Co-sign a liquidation or safety exit",
-      "description": "Adds its ScheduleSign to a liquidation only after its own checks pass; never to anything else.",
+      "description": "Adds its ScheduleSign to a liquidation only after its own checks pass; never to anything else. Performed on HCS and Hedera, not callable over A2A.",
       "tags": [
         "hedera",
         "scheduled-transactions",
-        "multisig"
+        "multisig",
+        "hcs-only"
       ]
     }
   ]

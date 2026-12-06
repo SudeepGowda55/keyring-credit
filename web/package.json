@@ -4,9 +4,10 @@
   "description": "",
   "scripts": {
     "dev": "vite --port 5173",
-    "build": "tsc -p . && vite build",
+    "build": "tsc -p . && tsc -p tsconfig.api.json && vite build",
     "preview": "vite preview --port 4173",
-    "data": "node scripts/build-data.mjs"
+    "data": "node scripts/build-data.mjs",
+    "test": "node --test test/*.test.ts"
   },
   "author": "",
   "license": "ISC",
