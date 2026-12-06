@@ -38,7 +38,7 @@ const CH: Chapter[] = [
     proof: `${seized ? fmt(+seized[1]) : "?"} HBAR to the keeper · ${paid ? fmt(+paid[1]) : "?"} USDC to the lenders · ${back ? fmt(+back[1]) : "?"} HBAR back to the borrower` },
   { phase: "exit", side: "left", who: [["borrower", KEYS.borrower]], title: "No agent signs. The exit still fires.",
     body: `At origination a schedule returning the collateral was signed with waitForExpiry and no admin key: the exit itself cannot be deleted or run early. In ${L3ens ?? "the last loan"} the agents step back: the borrower repays the lenders directly, nobody signs anything for the escrow, and the network runs the exit on time.`,
-    proof: `exit ran ${late ?? "?"} ms after expiry · ${home ? fmt(+home[1]) : "?"} HBAR home · no agent signature` },
+    proof: `exit ran ${late ?? "?"} ms after expiry (demo clock: expiry minutes after the open, not maturity + 1 day) · ${home ? fmt(+home[1]) : "?"} HBAR home · no agent signature` },
 ];
 const HUD: Record<Phase, [string, string]> = {
   approve: ["Lenders approve", `${nLenders[0].toUpperCase()}${nLenders.slice(1)} lenders grant allowances to the lender agent. Their USDC stays in their accounts until a loan opens.`],
@@ -131,7 +131,7 @@ chrome("home", `
       <p class="src"><a href="https://defillama.com/protocol/sirio-finance" target="_blank" rel="noopener">DefiLlama hacks record</a></p></div>
   </div>
   <p class="lede rv" style="margin-top:28px">Keyring Credit has no pool. Each loan is its own escrow account, so there is no shared balance for one bad price to drain. A liquidation runs only when two of three oracles agree, and each oracle cross-checks a live price against its own market data and refuses a doctored one. Every agent decision is written to its own HCS topic.</p>
-  <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:26px" class="rv"><a class="tag" href="/run.html">See every transaction</a><a class="tag ghost" href="/how.html">Read the honest limits</a></div>
+  <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:26px" class="rv"><a class="tag" href="/run.html">See every transaction</a><a class="tag ghost" href="/how.html#limits">Read the honest limits</a></div>
 </div></section>`);
 
 // ---------- world + story ----------

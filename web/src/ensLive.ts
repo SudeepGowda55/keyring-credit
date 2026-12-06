@@ -14,6 +14,7 @@ import { sepolia } from "viem/chains";
 import { decompress } from "fzstd";
 import { esc, tags } from "./common";
 import run from "./data/run.json";
+import { loanOutcome, type Outcome } from "../api/_lib/outcome.mjs";
 import "./ensLive.css";
 
 const PARENT: string = import.meta.env.VITE_ENS_PARENT ?? "keyring-credit.eth";
@@ -241,10 +242,13 @@ async function retired(label: string): Promise<Retired> {
 }
 
 // ---------- loan directory: loan-N names grouped by run (a run = the lender agent's HCS topic its open message is on) ----------
-type LoanRow = { name: string; topic: string | null; seq: string | null; escrow: string; debt?: string | null; ask?: string | null; lent?: string | null; maturity?: string | null; net?: string | null };
+type LoanRow = { name: string; topic: string | null; seq: string | null; escrow: string; debt?: string | null; ask?: string | null; lent?: string | null; maturity?: string | null; net?: string | null;
+  exit?: string | null; outcome?: Outcome | null; outcomeError?: string };
 // the recorded run (web/src/data/run.json): which loan-N name each of its loans got, the ask and what the borrower received
-const RUN_LOANS = (run.loans as { id: string; askUsdc: number; events: { text: string }[] }[]).map((l) => ({
+const RUN_LOANS = (run.loans as { id: string; askUsdc: number; events: { text: string }[]; shocks?: { injected?: boolean; decision?: string; kind?: string }[] }[]).map((l) => ({
   id: l.id, ask: l.askUsdc,
+  // a liquidation the run triggered with injected prices (a plumbing test), named on the card so its price is not read as market data
+  injectedLiq: (l.shocks ?? []).find((x) => x.injected && x.decision === "liquidate")?.kind ?? null,
   ens: l.events.map((e) => e.text.match(/^(loan-\d+\.\S+) recorded by the lender agent/)?.[1]).find(Boolean) ?? null,
   lent: l.events.map((e) => e.text.match(/^borrower received ([\d.]+) USDC/)?.[1]).find(Boolean) ?? null,
   opened: (l.events as { t: string; text: string }[]).find((e) => /^open succeeded/.test(e.text))?.t ?? null }));
@@ -252,20 +256,39 @@ const usdc = (micro?: string | null) => (micro && /^\d+$/.test(micro) ? String(N
 async function loanRow(name: string, escrow: string, full: boolean): Promise<LoanRow> {
   const topic = await text(name, "hcs.topic");
   if (!full) return { name, topic, seq: null, escrow };
-  const [seq, debt, ask, lent, maturity, net] = await Promise.all(["hcs.sequence", "loan.debtUsdc", "loan.askUsdc", "loan.principalUsdc", "loan.maturity", "hedera.network"].map((k) => text(name, k)));
-  return { name, topic, seq, escrow, debt: usdc(debt), ask: usdc(ask), lent: usdc(lent), maturity, net };
+  const [seq, debt, ask, lent, maturity, net, exit] = await Promise.all(["hcs.sequence", "loan.debtUsdc", "loan.askUsdc", "loan.principalUsdc", "loan.maturity", "hedera.network", "hedera.exitSchedule"].map((k) => text(name, k)));
+  return { name, topic, seq, escrow, debt: usdc(debt), ask: usdc(ask), lent: usdc(lent), maturity, net, exit };
 }
+// what happened after the open, joined from Hedera (web/api/_lib/outcome.mjs, the same join the A2A loan skill answers with);
+// mirror reads are shared between the cards (same topic pages, same schedules)
+const mirrorCache = new Map<string, Promise<any>>();
+const getJson = (url: string) => {
+  if (!mirrorCache.has(url)) mirrorCache.set(url, fetch(url).then((r) => { if (r.status === 404) return null; if (!r.ok) throw new Error(`mirror node answered ${r.status}`); return r.json(); }));
+  return mirrorCache.get(url)!.catch((e) => { mirrorCache.delete(url); throw e; });
+};
+async function withOutcome(l: LoanRow, liquidatorTopic: string | null): Promise<LoanRow> {
+  const net = l.net ?? "testnet";
+  if (!l.topic || !l.seq || !/^\d+$/.test(l.seq) || !MIRROR[net]) return { ...l, outcome: null, outcomeError: "no open message recorded in ENS (hcs.topic / hcs.sequence)" };
+  try {
+    return { ...l, outcome: await loanOutcome({ ensName: l.name, escrow: l.escrow, exitSchedule: l.exit ?? null, hcsTopic: l.topic, hcsSeq: l.seq, liquidatorTopic,
+      maturity: l.maturity && /^\d+$/.test(l.maturity) ? Number(l.maturity) : null, network: net, mirror: MIRROR[net] }, getJson) };
+  } catch (e) { return { ...l, outcome: null, outcomeError: `mirror node unreachable (${String((e as Error).message).slice(0, 60)})` }; }
+}
+const OUTCOME_CLASS: Record<string, string> = { liquidated: "seize", repaid: "hold", exit: "borrower", open: "lender", matured: "warn", closed: "muted", unknown: "muted" };
 function loanCard(l: LoanRow) {
   const r = RUN_LOANS.find((x) => x.ens === l.name);
   // ask and lent come from ENS (loan.askUsdc / loan.principalUsdc) when the run recorded them; earlier runs only from the run log
   const ask = l.ask ?? (r ? String(r.ask) : null), lent = l.lent ?? r?.lent ?? null;
   const fromLog = (!l.ask && r) || (!l.lent && r?.lent);
-  const net = l.net ?? "testnet";
-  return `<div class="card ens-loan">
-    <span class="label ens-loan-label">this run${r?.opened ? ` · opened ${esc(r.opened.slice(0, 5))} UTC` : ""}${r ? ` · “${esc(r.id.replace("-", " "))}” in the run log` : ""}</span>
+  const net = l.net ?? "testnet", o = l.outcome;
+  const short = l.name.split(".")[0], alias = o?.alias ?? r?.id ?? null;
+  const links = (o?.links ?? []).map((k) => `<a href="${esc(k.url)}" target="_blank" rel="noopener">${esc(k.label)}</a>`).join(" · ");
+  return `<div class="card ens-loan" data-loan="${esc(l.name)}">
+    <span class="label ens-loan-label">${esc(short)}${alias ? ` · run alias “${esc(alias)}”` : ""}${r?.opened ? ` · opened ${esc(r.opened.slice(0, 5))} UTC` : ""}</span>
     <b>${ensLink(l.name)}</b>
-    <p class="ens-loan-head">asked <b>${ask ? esc(ask) : "?"}</b> USDC, lent <b>${lent ? esc(lent) : "?"}</b>${l.debt ? ` · owes ${esc(l.debt)}` : ""}</p>
-    <p class="mono note">escrow ${hashscan(net, "account", l.escrow)}${l.topic && l.seq ? ` · open = HCS ${hashscan(net, "topic", l.topic)} #${esc(l.seq)}` : ""}${l.maturity ? ` · matures ${new Date(Number(l.maturity) * 1000).toISOString().slice(0, 10)}` : ""}${fromLog ? ` · ask/lent from the run log` : ""}</p>
+    <p class="ens-loan-head">asked <b>${ask ? esc(ask) : "?"}</b> USDC, lent <b>${lent ? esc(lent) : "?"}</b>${l.debt ? ` · debt at open ${esc(l.debt)}` : ""}</p>
+    <p class="ens-outcome ${o ? OUTCOME_CLASS[o.kind] ?? "" : "muted"}"><span class="pill">${o ? esc(o.kind.toUpperCase()) : l.outcomeError ? "NOT READ" : "READING"}</span> ${o ? esc(o.text) : esc(l.outcomeError ?? "reading the outcome from the Hedera mirror node…")}${o?.kind === "liquidated" && r?.injectedLiq ? ` <span class="muted">(priced on the run's injected ${esc(r.injectedLiq)}: a plumbing test, not market data)</span>` : ""}${links ? `<br><span class="mono ens-outcome-links">${links}</span>` : ""}</p>
+    <p class="mono note">escrow ${hashscan(net, "account", l.escrow)}${o?.escrowNow ? ` (${o.escrowNow.deleted ? "deleted" : `${o.escrowNow.hbar} HBAR`} now)` : ""}${l.topic && l.seq ? ` · open = HCS ${hashscan(net, "topic", l.topic)} #${esc(l.seq)}` : ""}${l.maturity ? ` · matures ${new Date(Number(l.maturity) * 1000).toISOString().slice(0, 10)}` : ""}${fromLog ? ` · ask/lent from the run log` : ""}</p>
   </div>`;
 }
 
@@ -359,11 +382,17 @@ export async function mountEnsLive(root: HTMLElement) {
         ${earlier.size ? `<details class="ens-earlier"><summary>earlier runs · ${[...earlier.values()].flat().length} loan names</summary>${[...earlier.entries()].map(([t, names]) => `
           <div class="ens-loans"><span class="muted">${t ? `lender topic ${hashscan(net, "topic", t)}:` : "older record format (no HCS topic):"}</span>${names.map((n) => `<span class="chip">${ensLink(n)}</span>`).join("")}</div>`).join("")}</details>` : ""}
         ${loansUnread ? `<p class="ens-state">RPC unavailable: some loan names could not be read, so this list may be incomplete. Retry.</p>` : ""}
+        <p class="muted ens-loan-foot">Each loan-N record is final at open (escrow, exit schedule, debt and owed as of opening). The outcome on each card is read now from Hedera: the loan's own open message on the lender topic gives its run alias, then the repaid or liquidation message (liquidator topic) and the exit schedule's result; an exit that came due against an emptied escrow fails harmlessly and is not counted.</p>
         <p class="muted ens-loan-foot">Hedera ${esc(net)} · ${ownResolvers ? "each of this run's loan names is served by its own resolver; the lender agent's write role on it was revoked once the record was final" : "this run's loan names share one loans resolver the lender agent can write (later runs give each loan its own resolver and revoke the role once written)"}</p></div>
       ${callBox(rows, thisRun.map((l) => l.name))}
       <p class="muted ens-loan-foot">Tamper test: in your browser's DevTools, override the mirror node's answer for one agent's account (change its <span class="mono">key</span>) and reload this panel: that agent turns MISMATCH and the badge DIRECTORY BROKEN, because nothing here is cached or baked in.</p>`;
     retry();
     wireCall(root);
+    // outcomes come from the mirror node after the directory is on screen; each card fills in when its reads finish
+    for (const l of thisRun) void withOutcome(l, liq.topic).then((full) => {
+      const card = [...root.querySelectorAll<HTMLElement>(".ens-loan[data-loan]")].find((c) => c.dataset.loan === l.name);
+      if (card) card.outerHTML = loanCard(full);
+    });
     goToHash();
     window.addEventListener("hashchange", goToHash);
   } catch (e) {
@@ -423,4 +452,62 @@ function wireCall(root: HTMLElement) {
       answer.innerHTML = `<b>${esc(t?.status?.message?.parts?.[0]?.text ?? "(no text part)")}</b><br><span class="muted mono ens-call-task">task ${esc(t?.id ?? "?")}</span>`;
     } catch (e) { answer.innerHTML = `<span class="ens-no">✗</span> ${esc((e as Error).message)}`; }
   });
+}
+
+// ---------- live now: each directory agent's newest HCS message and the status / last-vote it writes on its own ENS name ----------
+// Read in the browser on load and every 60 s: ENS (Sepolia) for who the agents are and their topics, the mirror node for the newest
+// message on each topic. Nothing here comes from the recorded run.
+const STALE_MIN = 15;
+// undefined = the RPC did not answer (never shown as "not published")
+const liveText = (name: string, key: string) => pub.getEnsText({ name, key, universalResolverAddress: UR }).then((v) => v || null).catch((e) => (answered(e) ? null : undefined));
+const ago = (ms: number) => { const m = Math.round(ms / 60000); return m < 1 ? "just now" : m < 90 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
+const utc = (d: Date) => `${d.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+type LiveRow = { name: string; network: string | null | undefined; topic: string | null | undefined; status: string | null | undefined; lastVote: string | null | undefined;
+  newest: { seq: number; at: Date; type: string } | null; err?: string };
+async function liveRow(label: string): Promise<LiveRow> {
+  const name = `${label}.${PARENT}`;
+  const [topic, network, status, lastVote] = await Promise.all(["hedera.topic", "hedera.network", "status", "last-vote"].map((k) => liveText(name, k)));
+  const base = MIRROR[network ?? "testnet"];
+  if (!topic || !base) return { name, network: network ?? null, topic, status, lastVote, newest: null, err: topic === undefined ? "RPC unavailable" : "no hedera.topic" };
+  try {
+    const r = await fetch(`${base}/api/v1/topics/${topic}/messages?order=desc&limit=1`);
+    if (!r.ok) throw new Error(`mirror node answered ${r.status}`);
+    const m = (await r.json()).messages?.[0];
+    if (!m) return { name, network, topic, status, lastVote, newest: null, err: "no message yet" };
+    let type = "?";
+    try { type = String(JSON.parse(new TextDecoder().decode(b64(m.message))).type ?? "?"); } catch { /* not JSON */ }
+    return { name, network, topic, status, lastVote, newest: { seq: Number(m.sequence_number), at: new Date(Number(String(m.consensus_timestamp).split(".")[0]) * 1000), type } };
+  } catch (e) { return { name, network, topic, status, lastVote, newest: null, err: String((e as Error).message).slice(0, 60) }; }
+}
+const recordCell = (v: string | null | undefined) => (v === undefined ? `<span class="muted">not read (RPC unavailable)</span>` : v === null ? `<span class="muted">not published</span>` : esc(v));
+const voteCell = (v: string | null | undefined) => {
+  if (!v) return recordCell(v);
+  try { const o = JSON.parse(v); return esc(`${o.vote}${o.refused ? ` (refused: ${o.refused})` : ""} · ${o.round} · ${String(o.loan).split(".")[0]}`); } catch { return esc(v.slice(0, 80)); }
+};
+export async function mountLiveNow(root: HTMLElement) {
+  let timer = 0;
+  const draw = async () => {
+    try {
+      const members = await liveText(`committee.${PARENT}`, "committee.members");
+      if (members === undefined) throw new Error("RPC unavailable");
+      const labels = ["lender", "liquidator", ...(members ?? "").split(",").map((x) => x.trim()).filter(Boolean)];
+      const rows = await Promise.all(labels.map(liveRow));
+      const now = Date.now(), newest = rows.map((r) => r.newest?.at.getTime() ?? 0).reduce((a, b) => Math.max(a, b), 0);
+      const live = newest && now - newest < STALE_MIN * 60000;
+      root.innerHTML = `<div class="live-head"><span class="label">LIVE NOW · read from ENS and the Hedera mirror node in your browser</span>
+        <span class="live-badge ${live ? "on" : "idle"}"><i></i>${live ? `agents posting · newest message ${ago(now - newest)}` : newest ? `idle · newest agent message ${ago(now - newest)} (${utc(new Date(newest))})` : "no agent message found"}</span>
+        <span class="muted mono live-read">read ${new Date(now).toISOString().slice(11, 19)} UTC · refreshes every 60 s</span></div>
+        <div class="live-rows">${rows.map((r) => `<div class="live-row">
+          <b>${ensLink(r.name)}</b>
+          <span class="mono">${r.newest && r.topic && r.network ? `HCS ${hashscan(r.network, "topic", r.topic)} #${r.newest.seq} · ${esc(r.newest.type)} · <span title="${esc(utc(r.newest.at))}">${ago(now - r.newest.at.getTime())}</span>` : `<span class="muted">${esc(r.err ?? "")}</span>`}</span>
+          <span class="live-rec"><span class="label">status</span> ${recordCell(r.status)}</span>
+          <span class="live-rec"><span class="label">last-vote</span> ${voteCell(r.lastVote)}</span></div>`).join("")}</div>
+        <p class="muted live-foot">status and last-vote are written by each agent's own key on its own name (the lender and liquidator do not write them). "Idle" means no agent process is posting right now; the recorded run below is what they did.</p>`;
+    } catch (e) {
+      root.innerHTML = `<div class="live-head"><span class="label">LIVE NOW</span><span class="live-badge idle"><i></i>could not read (${esc(String((e as Error).message).slice(0, 80))}); retrying in 60 s</span></div>`;
+    }
+  };
+  await draw();
+  clearInterval(timer);
+  timer = window.setInterval(() => { if (!document.hidden) void draw(); }, 60000);
 }

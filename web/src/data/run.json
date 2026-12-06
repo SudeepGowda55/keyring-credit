@@ -4899,5 +4899,80 @@
    }
   }
  ],
- "processes": 6
+ "processes": 6,
+ "pricing": {
+  "title": "Lender agent across market regimes (gpt-5.4)",
+  "note": "Same request each time: 1 USDC against 40 HBAR. 3 fresh quotes per regime; code clamps every number.",
+  "head": [
+   "market",
+   "spot",
+   "30d change",
+   "realised vol",
+   "LTV",
+   "liquidation LTV",
+   "APR %",
+   "term days"
+  ],
+  "rows": [
+   [
+    "real (fixture: CoinGecko /coins/hedera-hashgraph/market_chart days=30 interval=daily, fetched 2026-12-05)",
+    "0.044879",
+    "-33.5%",
+    "0.698",
+    "0.33-0.35",
+    "0.5",
+    "18-24",
+    "14"
+   ],
+   [
+    "SYNTHETIC stress: the same days with every daily move tripled",
+    "0.019857",
+    "-70.6%",
+    "2.093",
+    "0.2",
+    "0.35-0.37",
+    "40",
+    "7"
+   ],
+   [
+    "SYNTHETIC stress: the same days with a steady 1.4%/day slide added",
+    "0.029488",
+    "-56.3%",
+    "0.698",
+    "0.2",
+    "0.35-0.45",
+    "26-32",
+    "7"
+   ],
+   [
+    "fixed-rule market (any regime)",
+    "",
+    "",
+    "",
+    "0.5",
+    "0.75",
+    "10",
+    "30"
+   ]
+  ],
+  "source": "evidence/ai-scenarios.md"
+ },
+ "bounds": {
+  "ltv": [
+   0.2,
+   0.6
+  ],
+  "liqLtv": [
+   0.3,
+   0.85
+  ],
+  "aprPct": [
+   1,
+   40
+  ],
+  "termDays": [
+   1,
+   60
+  ]
+ }
 }

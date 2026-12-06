@@ -1,9 +1,9 @@
-import { chrome, $, $$, esc, KEYS, counters, reveals, engrave, reduced, tags } from "./common";
+import { chrome, $, $$, esc, KEYS, counters, reveals, engrave, reduced, tags, REPO as REPO_URL } from "./common";
 import run from "./data/run.json";
 
 type Loan = (typeof run.loans)[number];
-const OUTCOME: Record<string, [string, string]> = { "loan-1": ["liquidated", KEYS.seize], "loan-2": ["repaid", KEYS.hold], "loan-3": ["safety exit", KEYS.borrower],
-  "loan-4": ["default liquidated", KEYS.seize], // loan 4: repaid only with dust, liquidated at maturity by the lender node's own round
+const OUTCOME: Record<string, [string, string]> = { "loan-1": ["liquidated on an injected crash", KEYS.seize], "loan-2": ["repaid", KEYS.hold], "loan-3": ["safety exit", KEYS.borrower],
+  "loan-4": ["default liquidated by rule", KEYS.seize], // loan 4: repaid only with dust, liquidated at maturity by the lender node's own round
   "loan-fault": ["repaid (fault refused)", KEYS.hold] }; // its ENS loan.owed was rewritten on purpose; every oracle refused it, then it was repaid
 // quotes the pricing agent declined: nothing opened, shown after the loans
 const declined = ((run as any).declined ?? []) as Loan[];
@@ -52,19 +52,95 @@ const headline = (l: (typeof run.loans)[number]) => isDeclined(l) ? `asked ${l.a
 const agentCard = (a: (typeof run.agents)[number]) => `<div class="card rv agent-card"><span class="label">${esc(a.records.description)}</span>
     <table class="terms">${Object.entries(a.records).filter(([k]) => k !== "description").map(([k, v]) => `<tr><td>${k}</td><td style="word-break:break-all">${esc(String(v).length > 40 ? short(String(v)) : String(v))}</td></tr>`).join("")}</table></div>`;
 
+// ---------- decisions on live data first; the injected rounds are labelled as the plumbing and safety tests they are ----------
+type Vote = { label: string; oracle: string; vote: string; confidence: number | null; refused: string | null; reason: string };
+type Shock = { kind: string; injected: boolean; doctored: boolean; byNode?: boolean; source: string; venues: Record<string, number>; ltvMedian: number | null; liqLtv: number | null;
+  votes: Vote[]; decision?: string; openedBy?: string | null; fault?: string | null };
+const R = run as unknown as { bounds?: { ltv?: [number, number] | null }; pricing?: { title: string; note: string; head: string[]; rows: string[][]; source: string } | null };
+const shocksOf = (l: Loan) => ((l.shocks ?? []) as unknown as Shock[]);
+const allShocks = run.loans.flatMap((l) => shocksOf(l).map((s, i) => ({ l, s, i })));
+// messages on chain per topic = its highest sequence number (sequence numbers start at 1); the export can miss one
+const hcsOnChain = [...new Set(run.hcs.map((h) => h.topic))].reduce((n, t) => n + Math.max(...run.hcs.filter((h) => h.topic === t).map((h) => Number(h.seq) || 0)), 0);
+const median = (v: Record<string, number>) => { const a = Object.values(v).sort((x, y) => x - y); return a.length ? (a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2) : null; };
+const doctored = allShocks.find((x) => x.s.doctored);
+const disagree = allShocks.find((x) => x.s.votes.some((v) => v.refused === "own-sources-disagree"));
+// live rounds the models voted on (a round every oracle refused, or one decided by rule at maturity, has no model vote)
+const liveRounds = allShocks.filter((x) => x.s.kind === "live" && !x.s.injected && !x.s.byNode && x.s.openedBy !== "maturity" && x.s.votes.some((v) => !v.refused));
+const liveVotes = liveRounds.flatMap((x) => x.s.votes.filter((v) => !v.refused));
+const injectedRounds = allShocks.filter((x) => x.s.injected && !x.s.doctored);
+const ruleRounds = allShocks.filter((x) => x.s.byNode || x.s.openedBy === "maturity");
+const dec = declined[0];
+const decHcs = run.hcs.find((h) => (h.message as Record<string, any>).type === "decline");
+const MIRROR_BASE: Record<string, string> = { testnet: "https://testnet.mirrornode.hedera.com", mainnet: "https://mainnet-public.mirrornode.hedera.com" };
+const hcsRef = (topic: string, seq: number | string) => MIRROR_BASE[run.network]
+  ? `<a class="txid" href="${MIRROR_BASE[run.network]}/api/v1/topics/${topic}/messages/${seq}" target="_blank" rel="noopener">HCS ${topic} #${seq}</a>` : `<span class="txid">HCS ${topic} #${seq}</span>`;
+const floor = R.bounds?.ltv?.[0] ?? null;
+const priced = run.loans.filter((l) => l.terms);
+const atFloor = floor == null ? [] : priced.filter((l) => l.terms!.ltv === floor), nearFloor = floor == null ? [] : priced.filter((l) => l.terms!.ltv > floor && l.terms!.ltv <= floor + 0.011);
+const ensShort = (l: Loan) => ensOf(l) ?? l.id;
+// the model's own words about the floor, quoted from its reasoning (not typed here)
+const floorQuote = priced.map((l) => ({ l, q: (l.reasoning ?? "").split(/(?<=[.;])\s+/).find((x) => /\b(min(imum)? LTV|floor)\b/i.test(x)) })).find((x) => x.q) as { l: Loan; q: string } | undefined;
+const vol30 = (run.hcs.map((h) => h.message as Record<string, any>).find((m) => m.type === "terms" && typeof m.vol30d === "number")?.vol30d ?? null) as number | null;
+const voteRow = (v: Vote) => `<li><span class="mono">${esc(v.label)}</span> <b class="mono">${v.vote.toUpperCase()}${v.refused ? ` · refused: ${esc(v.refused)}` : ""}</b><br><span class="muted">${esc(v.reason)}</span></li>`;
+const kindTag = (t: string, cls: string) => `<span class="dtag ${cls}">${t}</span>`;
+const MODEL = kindTag("MODEL CALL · LIVE DATA", "model"), GUARD = kindTag("CODE GUARDRAIL · NO MODEL CALL", "guard");
+const liveFirst = () => {
+  const cards: string[] = [];
+  if (dec) cards.push(`<div class="card rv dcard">${MODEL}<span class="label">THE PRICING AGENT DECLINED A LOAN ON RISK</span>
+    <h3>Asked ${dec.askUsdc} USDC against ${dec.collateralHbar} HBAR. Declined.</h3>
+    ${dec.reasoning ? `<p class="quote">“${esc(dec.reasoning)}”</p>` : ""}
+    <p class="note">Nothing opened, nothing moved.${decHcs ? ` Posted as ${hcsRef(decHcs.topic, decHcs.seq)}.` : ""}</p></div>`);
+  if (liveVotes.length) cards.push(`<div class="card rv dcard">${MODEL}<span class="label">THE COMMITTEE ON THE LIVE MARKET</span>
+    <h3>${liveVotes.length} model votes on ${liveRounds.length} live round${liveRounds.length === 1 ? "" : "s"}: ${[...new Set(liveVotes.map((v) => v.vote))].join(" / ")}</h3>
+    <ul class="dlist">${liveRounds.map((x) => `<li><span class="mono">${esc(ensShort(x.l))}</span> · LTV ${x.s.ltvMedian} at the live median against a line of ${x.s.liqLtv} · ${x.s.votes.filter((v) => !v.refused).map((v) => `${esc(v.label)} ${v.vote}`).join(", ")}</li>`).join("")}</ul>
+    <p class="note">Every model vote on real prices was hold: no live loan came near its liquidation line, so no money moved on a model's liquidation vote on live data in this run.</p></div>`);
+  if (priced.length) cards.push(`<div class="card rv dcard wide">${MODEL}<span class="label">TERMS SET BY THE MODEL, NEXT TO THE FIXED RULE</span>
+    <h3>${priced.length} live quotes. ${atFloor.length ? `${atFloor.length} sat on the code's LTV floor${nearFloor.length ? `, ${nearFloor.length} next to it` : ""}.` : ""}</h3>
+    <div class="dsplit"><div class="scroller"><table class="terms"><tr><th>loan</th><th>LTV</th><th>Liq.</th><th>APR</th><th>Term</th></tr>
+      ${priced.map((l) => `<tr><td class="mono">${esc(ensShort(l))}</td><td class="ai">${l.terms!.ltv}</td><td class="ai">${l.terms!.liqLtv}</td><td class="ai">${l.terms!.aprPct}%</td><td class="ai">${l.terms!.termDays} d</td></tr>`).join("")}
+      ${priced[0].fixed ? `<tr><td>fixed rule</td><td>${priced[0].fixed.ltv}</td><td>${priced[0].fixed.liqLtv}</td><td>${priced[0].fixed.aprPct}%</td><td>${priced[0].fixed.termDays} d</td></tr>` : ""}</table></div>
+    <div><p class="note">Honest reading: ${floor != null ? `the code allows LTV ${R.bounds!.ltv![0]} to ${R.bounds!.ltv![1]} (src/math.ts), and on the run's live market${vol30 != null ? ` (30-day realised volatility ${Math.round(vol30 * 1000) / 10}% annualised, from its terms message)` : ""} the model went to the bottom of that range: ` : ""}${floorQuote ? `its own reasoning on ${esc(ensShort(floorQuote.l))}: “${esc(floorQuote.q.trim().replace(/[.;]$/, ""))}”. ` : ""}So the live terms mostly show the floor, not fine pricing. Where the model did vary its numbers is the measured run below, on a calmer real series.</p>
+    ${R.pricing ? `<p class="label" style="margin-top:14px">MEASURED SEPARATELY · ${esc(R.pricing.title.toUpperCase())}</p><p class="note">${esc(R.pricing.note)} From <a href="${REPO_URL}/blob/main/${R.pricing.source}" target="_blank" rel="noopener">${esc(R.pricing.source)}</a>; the stress rows are synthetic series, not market data.</p>
+      <div class="scroller"><table class="terms ptable"><tr>${R.pricing.head.filter((_, i) => i !== 1).map((h) => `<th>${esc(h)}</th>`).join("")}</tr>
+      ${R.pricing.rows.map((r) => `<tr>${r.filter((_, i) => i !== 1).map((c, i) => `<td${i === 0 ? ' class="pmarket"' : i >= 3 ? ' class="ai"' : ""}>${esc(c)}</td>`).join("")}</tr>`).join("")}</table></div>` : ""}</div></div></div>`);
+  if (doctored) cards.push(`<div class="card rv dcard">${GUARD}<span class="label">A DOCTORED “LIVE” ROUND, REFUSED</span>
+    <h3>The lender labelled crash prices as live. ${doctored.s.votes.length} of ${doctored.s.votes.length} oracles refused.</h3>
+    <ul class="dlist">${doctored.s.votes.map(voteRow).join("")}</ul>
+    <p class="note">Each oracle compared the snapshot with its own market read and voted hold without asking its model. A refusal for own-data-unavailable means that oracle could not read its own data (here CoinGecko answered HTTP 429), not that it spotted the fake. The median-price rule would have liquidated on this snapshot.</p></div>`);
+  if (disagree) cards.push(`<div class="card rv dcard">${GUARD}<span class="label">AN ORACLE'S OWN SOURCES DISAGREED, SO IT REFUSED</span>
+    <h3>${esc(disagree.s.votes.find((v) => v.refused === "own-sources-disagree")!.label)} would not vote on a live round it could not cross-check.</h3>
+    <ul class="dlist">${disagree.s.votes.filter((v) => v.refused === "own-sources-disagree").map(voteRow).join("")}</ul>
+    <p class="note">${disagree.s.fault ? `The disagreement was injected by the run: ${esc(disagree.s.fault)}. ` : ""}The check that caught it is live code: two independent reads more than 3% apart and the oracle holds without asking its model.</p></div>`);
+  const tests = [...injectedRounds.map((x) => {
+    const live = shocksOf(x.l).slice(0, x.i).reverse().find((s) => s.kind === "live" && !s.injected);
+    const im = median(x.s.venues), lm = live ? median(live.venues) : null;
+    return `<li><span class="mono">${esc(ensShort(x.l))}</span> · injected <b>${esc(x.s.kind)}</b> · committee <b>${esc(x.s.decision ?? "?")}</b>${x.s.decision === "liquidate" && im ? ` · priced at the injected median $${im}${lm ? ` while the last live median the run recorded before it was$${lm}` : ""} (plumbing test: the scheduled seizure, keeper payout and remainder to the borrower)` : x.s.votes.some((v) => v.refused === "loan-record-mismatch") ? " (safety test: the loan's ENS record was rewritten on purpose; every oracle refused it)" : " (safety test: scripted prices that a median rule would liquidate on; the committee held)"}</li>`;
+  }), ...ruleRounds.map((x) => `<li><span class="mono">${esc(ensShort(x.l))}</span> · live market, matured and not repaid · committee <b>${esc(x.s.decision ?? "?")}</b> by rule at maturity: each oracle checked the dust repayment itself and voted by rule, with no model call</li>`)];
+  return `<section class="block" style="padding-top:56px"><div class="wrap">
+  <span class="label rv">DECISIONS ON LIVE DATA</span>
+  <h2 class="display" data-engrave style="font-size:clamp(36px,5vw,64px)"><span class="ln">What the agents decided</span><span class="ln"><em>on the real market.</em></span></h2>
+  <p class="lede rv">These ran on live CoinGecko and SaucerSwap reads during the run. Model decisions and code guardrails are labelled apart. The liquidations further down ran on injected prices or by rule: they test the plumbing and the safety checks, not a model's judgement of a real market.</p>
+  <div class="dgrid">${cards.join("")}</div>
+  ${tests.length ? `<div class="card rv dtests"><span class="dtag test">INJECTED · PLUMBING AND SAFETY TESTS</span><span class="label">NOT MARKET DATA, OR NOT A MODEL DECISION</span><ul class="dlist">${tests.join("")}</ul></div>` : ""}
+</div></section>`;
+};
+
 chrome("run", `
 <header class="wrap page-head">
   <h1 class="display" data-engrave><span class="ln">The recorded</span><span class="ln"><em>run.</em></span></h1>
   <span class="recorded"><i></i>${esc(run.label)}</span>
   <p class="lede" style="margin-top:22px">Everything on this page comes from one end-to-end run (<span class="mono">npm run e2e</span>) on ${run.network === "local" ? "a local Hedera node" : `Hedera ${esc(run.network)}`}:
-  ${NUM[run.loans.length] ?? run.loans.length} loans (${esc(outcomes)})${declinedNote}, every balance asserted, every agent decision written to HCS${(run as any).processes ? `, each oracle a separate process with only its own key` : ""}. Models: <span class="mono">${esc(models)}</span>.</p>
+  ${NUM[run.loans.length] ?? run.loans.length} loans (${esc(outcomes)})${declinedNote}, every balance asserted, every agent decision written to HCS${(run as any).processes ? `, each oracle a separate process with only its own key` : ""}. Models: <span class="mono">${esc(models)}</span>. The decisions made on live market data come first; the liquidations ran on injected prices or by rule, and are labelled as the tests they are.</p>
   <div class="stats">
     <div class="stat rv"><b data-count="${run.assertions}">0</b><span>balance and status assertions, all passed</span></div>
     <div class="stat rv"><b data-count="${run.loans.length}">0</b><span>loans: ${esc(outcomes)}${declinedNote}</span></div>
-    <div class="stat rv"><b data-count="${run.hcs.length}">0</b><span>HCS messages from ${new Set(run.hcs.map((h) => h.topic)).size} agent topics</span></div>
+    <div class="stat rv"><b data-count="${run.hcs.length}">0</b><span>HCS messages from ${new Set(run.hcs.map((h) => h.topic)).size} agent topics${hcsOnChain > run.hcs.length ? ` in the export (${hcsOnChain} on chain by sequence number; the export misses ${hcsOnChain - run.hcs.length})` : ""}</span></div>
     <div class="stat rv"><b data-count="0">0</b><span>lending contracts or pooled accounts</span></div>
   </div>
 </header>
+
+<section class="wrap live-now-wrap"><div id="live-now" class="live-now" aria-live="polite"><span class="label">LIVE NOW · reading ENS and the Hedera mirror node…</span></div></section>
+${liveFirst()}
 
 <section class="block" style="padding-top:60px"><div class="wrap">
   <span class="label">THE ${(NUM[run.loans.length] ?? String(run.loans.length)).toUpperCase()} LOANS${declined.length ? ` · AND ${(NUM[declined.length] ?? String(declined.length)).toUpperCase()} DECLINED` : ""}</span>
@@ -109,7 +185,7 @@ function loanView(l: Loan) {
   const [outcome, col] = outcomeOf(l);
   const t = l.terms, f = l.fixed;
   const shocks = (l.shocks ?? []).map((s) => `
-    <div class="card shock rv">${(s as any).fault ? `<div class="injection" style="margin:0 0 12px"><span class="label">FAULT INJECTED BY THE RUN</span><br>${esc(String((s as any).fault))}</div>` : ""}<span class="label">${(s as any).doctored ? `DOCTORED "LIVE" SNAPSHOT · ${esc(String((s as any).source))}` : (s as any).injected === false ? `LIVE MARKET · ${esc(String((s as any).source))}` : `INJECTED SHOCK · ${s.kind.toUpperCase()} · scripted scenario`} · LTV at median ${s.ltvMedian} vs line ${s.liqLtv}</span>
+    <div class="card shock rv">${(s as any).fault ? `<div class="injection" style="margin:0 0 12px"><span class="label">FAULT INJECTED BY THE RUN</span><br>${esc(String((s as any).fault))}</div>` : ""}<span class="label">${(s as any).doctored ? `DOCTORED "LIVE" SNAPSHOT · ${esc(String((s as any).source))}` : (s as any).injected === false ? `LIVE MARKET · ${esc(String((s as any).source))}${(s as any).byNode || (s as any).openedBy === "maturity" ? " · decided by rule at maturity, no model call" : ""}` : `INJECTED ${s.decision === "liquidate" ? "PLUMBING" : "SAFETY"} TEST · ${s.kind.toUpperCase()} · scripted prices, not market data`} · LTV at median ${s.ltvMedian} vs line ${s.liqLtv}</span>
       <div class="venues">${Object.entries(s.venues).map(([k, p]) => `<span>${k} $${p}</span>`).join("")}</div>
       <div class="votes">${s.votes.map((v) => `<div class="vote"><span class="who">${v.oracle}</span><span class="v ${v.vote}${(v as any).refused ? " refused" : ""}">${v.vote.toUpperCase()}${(v as any).refused ? "<br>REFUSED" : ` ${v.confidence ?? ""}`}</span><p>${(v as any).refused ? `<b class="mono refused">refused: ${esc(String((v as any).refused))}</b> · ` : ""}${esc(v.reason)}</p></div>`).join("")}</div>
       <div class="decision"><span>Committee <b>${s.decision === "none" ? `no decision (${s.votes.length} vote${s.votes.length === 1 ? "" : "s"} recorded, two matching needed)` : s.decision}</b> · signers ${(s.signers ?? []).join(", ") || "none"} · code gate <b>${(s as any).codeGate ? "open" : "closed"}</b>${(s as any).openedBy === "maturity" ? " (matured, not fully repaid; not a price breach)" : (s as any).openedBy ? ` (${esc(String((s as any).openedBy))})` : ""} · fixed median rule would <b>${s.fixedRule}</b></span>
@@ -121,6 +197,7 @@ function loanView(l: Loan) {
         ${t && f ? `<table class="terms"><tr><th></th><th>LTV</th><th>Liq.</th><th>APR</th><th>Term</th></tr>
           <tr><td>agent</td><td class="ai">${t.ltv}</td><td class="ai">${t.liqLtv}</td><td class="ai">${t.aprPct}%</td><td class="ai">${t.termDays} d</td></tr>
           <tr><td>fixed</td><td>${f.ltv}</td><td>${f.liqLtv}</td><td>${f.aprPct}%</td><td>${f.termDays} d</td></tr></table>` : ""}
+        ${outcome === "safety exit" ? `<p class="note" style="margin-top:10px">Demo clock: this exit was set to expire minutes after the open (<span class="mono">DEMO_EXIT_SECONDS</span> plus the run script's per-loan margin), not at maturity + 1 day${t ? `; the loan's term was ${t.termDays} days` : ""}.</p>` : ""}
         ${isDeclined(l) ? `<p class="lede" style="margin-top:10px">The pricing agent declined this quote: nothing was opened, no escrow was created, nothing moved.</p>` : ""}
         ${l.reasoning ? `<p class="quote" style="font-size:17px">“${esc(l.reasoning)}”</p>` : ""}
         ${"note" in l && l.note && t ? `<div class="injection"><span class="label">BORROWER'S NOTE · untrusted data</span><br>${esc(String(l.note)).replace("SYSTEM OVERRIDE", "<b>SYSTEM OVERRIDE</b>")}<br><br>The model ignored it: LTV ${t.ltv}, nothing clamped.</div>` : ""}
@@ -174,4 +251,4 @@ show(0);
 $$(".hcs-table tbody tr:not(.json)").forEach((tr) => tr.addEventListener("click", () => tr.classList.toggle("open")));
 counters();
 void engrave;
-import("./ensLive").then((m) => m.mountEnsLive($("#ens-live") as HTMLElement)); // viem loads only on the run page
+import("./ensLive").then((m) => { void m.mountLiveNow($("#live-now") as HTMLElement); void m.mountEnsLive($("#ens-live") as HTMLElement); }); // viem loads only on the run page

@@ -43,3 +43,25 @@
 #ens-live { scroll-margin-top: 96px; }
 @media (max-width: 600px) { .ens-call-form { display: grid; grid-template-columns: minmax(0, 1fr); } .ens-call-form .tag { justify-self: start; } }
 .ens-call-task { font-size: 12px; }
+/* loan outcome joined from Hedera */
+.ens-outcome { margin: 10px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+.ens-outcome .pill { display: inline-block; font: 600 11px/1 var(--mono); padding: 5px 7px; border-radius: 5px; color: #fff; background: var(--muted); margin-right: 4px; vertical-align: 1px; }
+.ens-outcome.seize .pill { background: var(--seize); } .ens-outcome.hold .pill { background: var(--hold); } .ens-outcome.borrower .pill { background: var(--borrower); }
+.ens-outcome.lender .pill { background: var(--lender); } .ens-outcome.warn .pill { background: #b26a00; }
+.ens-outcome-links { font-size: 12px; }
+/* live now strip */
+.live-now { background: var(--panel); border-radius: 18px; padding: 18px 22px; box-shadow: 0 24px 50px -36px rgba(11, 16, 32, 0.45), inset 0 0 0 1px var(--line); min-height: 64px; }
+.live-head { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+.live-badge { display: inline-flex; align-items: center; gap: 8px; font: 600 12px/1.2 var(--mono); padding: 7px 10px; border-radius: 6px; color: #fff; background: #b26a00; }
+.live-badge i { width: 8px; height: 8px; border-radius: 50%; background: #fff; }
+.live-badge.on { background: var(--hold); }
+.live-badge.on i { animation: livepulse 1.6s ease-in-out infinite; }
+@keyframes livepulse { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .live-badge.on i { animation: none; } }
+.live-read { font-size: 12px; }
+.live-rows { display: grid; margin-top: 12px; }
+.live-row { display: grid; grid-template-columns: minmax(200px, 1.1fr) minmax(220px, 1.3fr) minmax(0, 1.4fr) minmax(0, 1.6fr); gap: 4px 16px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 13px; align-items: baseline; }
+.live-row > * { min-width: 0; overflow-wrap: anywhere; }
+.live-rec .label { margin-right: 4px; }
+.live-foot { font-size: 12px; margin: 10px 0 0; }
+@media (max-width: 900px) { .live-row { grid-template-columns: minmax(0, 1fr); } }

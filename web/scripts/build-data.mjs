@@ -84,6 +84,21 @@ const tail = lines.filter((l) => /exit came due|retired after the sweep|ALL ASSE
 // the run's date, from the first ISO timestamp its log prints (the log's own clock is HH:MM:SS UTC)
 const iso = lines.map((l) => l.match(/\b(\d{4})-(\d\d)-(\d\d)T/)).find(Boolean);
 const day = iso ? `${+iso[3]} ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][+iso[2] - 1]} ${iso[1]}` : "date unknown";
+// the lender agent's measured terms across market regimes (evidence/ai-scenarios.md, "Lender agent across market regimes"), shown on
+// run.html next to the live terms; and the code's hard bounds (src/math.ts BOUNDS), to count the live loans that sat on the floor
+const scen = existsSync(evUrl("ai-scenarios.md")) ? ev("ai-scenarios.md") : "";
+const at = scen.indexOf("## Lender agent across market regimes");
+let pricing = null;
+if (at >= 0) {
+  const sec = scen.slice(at).split("\n## ")[0].split("\n");
+  const rows = sec.filter((l) => /^\|/.test(l) && !/^\|[-| ]+\|$/.test(l)).map((l) => l.slice(1, -1).split("|").map((c) => c.trim()));
+  pricing = { title: sec[0].replace(/^## /, ""), note: sec.find((l) => /^Same request/.test(l)) ?? "", head: rows[0], rows: rows.slice(1),
+    source: "evidence/ai-scenarios.md" };
+}
+const mathSrc = readFileSync(new URL("../../src/math.ts", import.meta.url), "utf8");
+const bound = (k) => { const b = mathSrc.match(new RegExp(`\\b${k}: \\[([\\d.]+), ([\\d.]+)\\]`)); return b ? [+b[1], +b[2]] : null; };
+const bounds = { ltv: bound("ltv"), liqLtv: bound("liqLtv"), aprPct: bound("aprPct"), termDays: bound("termDays") };
+
 const out = {
   network: NET,
   label: NET === "local" ? `Recorded from a real run on a local Hedera node, ${day}` : `Recorded from a real run on Hedera ${NET}, ${day}, ${lines[0].slice(0, 5)} UTC`,
@@ -91,7 +106,12 @@ const out = {
   model: lines[0].match(/model=(\S+)/)[1],
   assertions: lines.filter((l) => /\s+ok:/.test(l)).length,
   passed: lines.some((l) => /ALL ASSERTIONS PASSED/.test(l)),
-  approvals, loans, declined, tail, hcs, agents, processes,
+  approvals, loans, declined, tail, hcs, agents, processes, pricing, bounds,
 };
-writeFileSync(new URL("../src/data/run.json", import.meta.url), JSON.stringify(out, null, 1));
+// the bounds in force when this run was recorded: a rebuild of the same run keeps them, so a later change to src/math.ts (a lower
+// floor for the next run) is not reported next to loans that were priced under the old one
+const dataUrl = new URL("../src/data/run.json", import.meta.url);
+const prev = existsSync(dataUrl) ? JSON.parse(readFileSync(dataUrl, "utf8")) : null;
+if (prev?.label === out.label && prev.bounds?.ltv) out.bounds = prev.bounds;
+writeFileSync(dataUrl, JSON.stringify(out, null, 1));
 console.log(`loans=${loans.map((l) => l.id)} declined=${declined.map((l) => l.id)} events=${loans.map((l) => l.events.length)} shocks=${loans[0].shocks.map((s) => `${s.kind}:${s.decision}`)} hcs=${hcs.length} asserts=${out.assertions}`);
