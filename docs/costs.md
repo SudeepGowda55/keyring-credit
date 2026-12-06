@@ -1,36 +1,39 @@
 # What a run costs (measured)
 
-Moved here from the README. Numbers are from the testnet run of 5 Dec 2026, 19:05 UTC.
+Moved here from the README. Numbers are from the testnet run of 5 Dec 2026, 22:56 UTC (run directory
+`runs/2026-12-05T22-56-52-966Z`).
 
 Fees from the mirror node's `charged_tx_fee`, per type, for the transactions the run itself submitted in the testnet run
-above (`src/costs.ts`, `evidence/costs-testnet.md`, $0.04640/HBAR). Failed transactions are charged too and are included.
+above (`src/costs.ts`, `evidence/costs-testnet.md`, $0.04936/HBAR). Failed transactions are charged too and are included.
 
 | transaction | count | HBAR | HBAR each |
 |---|---:|---:|---:|
-| account create (agents, lenders, borrowers, KeyList escrows) | 14 | 17.6785 | 1.263 |
-| contract call (ERC-8004 register + setAgentURI, 6 agents) | 12 | 8.0414 | 0.670 |
-| token associate | 6 | 6.4783 | 1.0797 |
-| topic create (audit + HCS-11 profile, submit key) | 12 | 5.1982 | 0.4332 |
-| allowance approve | 2 | 2.1594 | 1.0797 |
-| schedule create (exits, liquidation) | 5 | 1.0905 | 0.2181 |
-| account delete (sweep) | 9 | 0.9957 | 0.1106 |
-| transfers (open, repay, sweep) | 18 | 0.3707 | 0.0206 |
-| HCS message (terms, requests, decisions, profile chunks) | 30 | 0.3154 | 0.0105 |
-| account update (stake, memo) | 11 | 0.0759 | 0.0069 |
-| scheduled exit (paid by the escrow) | 1 | 0.0022 | 0.0022 |
-| **total** | **120** | **42.4061 (~$1.97)** | |
+| account create (agents, lenders, borrowers, KeyList escrows) | 15 | 19.0478 | 1.270 |
+| contract call (ERC-8004 register + setAgentURI, 6 agents) | 12 | 9.1668 | 0.764 |
+| token associate | 6 | 6.0904 | 1.0151 |
+| topic create (audit + HCS-11 profile, submit key) | 12 | 5.1290 | 0.4274 |
+| allowance approve | 2 | 2.0301 | 1.0151 |
+| schedule create (exits, loan 1's liquidation) | 6 | 1.2298 | 0.2050 |
+| account delete (sweep) | 10 | 1.0414 | 0.1041 |
+| transfers (open, repay, sweep) | 19 | 0.3769 | 0.0198 |
+| HCS message (terms, requests, decisions, profile chunks) | 33 | 0.3371 | 0.0102 |
+| account update (stake, memo) | 11 | 0.0744 | 0.0068 |
+| scheduled exit (paid by the escrow) | 1 | 0.0020 | 0.0020 |
+| **total** | **127** | **44.5258 (~$2.20)** | |
 
 The oracle processes pay for their own votes and `ScheduleSign`s from their own accounts; those are not in the table.
-From the next run the same holds for the lender node (loan 4, its own process): its HCS decisions, the round, the
-liquidation schedule and the keeper's message are paid by the lender agent and the keeper there and are not in the table.
-Operator balance over the whole run: 240.65 → 196.60 HBAR (44.05), i.e. the table plus the oracles' transactions plus
-what stays in the kept agents. Not in the total either: the test-USDC token create, **22.105 HBAR**, from an earlier
-attempt whose token this run reused (`USDC_TOKEN_ID`). Up front the run also needs the collateral (3 borrowers: 40, 40 and
-32 HBAR) and the agents' working balances; the preflight checks the operator's balance and refuses to start with less.
+The same holds for the lender node (loan 4, its own process): its HCS decisions, the round, loan 4's liquidation
+schedule ([log line 343](../evidence/e2e-testnet.txt#L343)) and the keeper's message are paid by the lender agent and the
+keeper there and are not in the table.
+Operator balance over the whole run: 192.66 → 145.95 HBAR (46.71), i.e. the table plus the oracles' and the lender
+node's transactions plus what stays in the kept agents. Not in the total either: the test-USDC token create, **22.105
+HBAR**, from an earlier attempt whose token this run reused (`USDC_TOKEN_ID`). Up front the run also needs the
+collateral (3 borrowers funded with 28 HBAR each; the loans lock 25, 25, 12.5 and 20 HBAR) and the agents' working
+balances; the preflight checks the operator's balance and refuses to start with less.
 
 Mainnet lite (one lender, one loan, Circle USDC) is an estimate from these per-type fees, not a measured run: 6 account
 creates, 8 topics, ~12 HCS messages, 1 associate, 1 approve, 1 schedule, ~6 transfers, 4 updates, 2 deletes ≈
-**13.9 HBAR (~$0.65)**, ~25 HBAR peak (5 HBAR collateral of the operator's own, returned by the exit), and ≥ 0.3 Circle
+**13.8 HBAR (~$0.68)**, ~25 HBAR peak (5 HBAR collateral of the operator's own, returned by the exit), and ≥ 0.3 Circle
 USDC on an operator that is associated with `0.0.456858`.
 
 Earlier spike results this design relies on:
