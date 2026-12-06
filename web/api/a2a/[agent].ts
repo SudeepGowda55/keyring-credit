@@ -1,5 +1,7 @@
 // A2A JSON-RPC endpoint of one keyring-credit agent: POST /api/a2a/<label> (lender, liquidator, oracle-a, ...), and its agent card.
 // Read-only. It holds no key, calls no model and reads no env: every answer comes from public data, found through ENS.
+// The one exception is the lender's skill quote: it forwards {usdc, collateralHbar, termDays, minLtv?} to POST /api/quote (same origin,
+// web/api/quote.ts), which asks the pricing model. A quote only: nothing is opened, signed or posted.
 //   skill latest-decision  the agent's newest decision message on its own HCS topic (topic resolved from <label>.keyring-credit.eth,
 //                          messages read from the Hedera mirror node); optional "type" (terms, vote, committee, decision, ...)
 //   skill loan             what loan-N.keyring-credit.eth records on Sepolia (escrow, exit schedule, terms, debt and owed at open), read
@@ -35,6 +37,9 @@ export const SKILLS = [
   { id: "loan", name: "Read a loan's ENS record and its outcome", description: "Resolves loan-N." + PARENT + " on Sepolia through the ENSv2 Universal Resolver (escrow, exit schedule, terms, debt and owed per lender as of opening) and joins what happened since from the Hedera mirror node: the run alias from its open message, then repaid, liquidation or safety-exit, with the transaction link, and the escrow's state now.",
     tags: ["ens", "ensv2", "read-only"], examples: ["loan 16", "{\"skill\":\"loan\",\"loan\":16}"] },
 ];
+// the lender's only callable action over A2A: a quote from its pricing agent through /api/quote (never opens a loan)
+export const QUOTE_SKILL = { id: "quote", name: "Quote an HBAR-backed USDC loan", description: "Asks the lender's pricing agent (the live agent's prompt and code bounds, on live CoinGecko data) for terms or a decline: data {\"skill\":\"quote\",\"usdc\":5,\"collateralHbar\":200,\"termDays\":14,\"minLtv\":0.3} (minLtv optional). Returns bounded LTV, liquidation LTV, APR and term with the model's reasoning, or its decline, and what fixed rules would say. A quote only: no loan is opened, nothing is signed or posted to HCS.",
+  tags: ["defi", "lending", "llm", "quote"], examples: ["{\"skill\":\"quote\",\"usdc\":5,\"collateralHbar\":200,\"termDays\":14,\"minLtv\":0.3}"] };
 
 const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/, TOPIC = /^0\.0\.\d{1,12}$/;
 class RpcError extends Error {
@@ -175,8 +180,20 @@ async function loan(a: Agent, n: number, at?: bigint): Promise<Result> {
       links: { ens: `https://sepolia.app.ens.domains/${name}`, escrow: `https://hashscan.io/${net}/account/${escrow}`, ...(rec["hedera.exitSchedule"] ? { exitSchedule: `https://hashscan.io/${net}/schedule/${rec["hedera.exitSchedule"]}` } : {}) } } };
 }
 function help(a: Agent): Result {
-  return { taskId: `kr1:${a.label}:help`, summary: `${a.name} answers two read-only skills: "latest decision" (optionally "latest terms", "latest vote", ...) and "loan N" (loan-N.${PARENT}). It cannot open, price or sign anything over A2A: it acts only on HCS and Hedera.`,
-    data: { skills: SKILLS.map((s) => ({ id: s.id, description: s.description, examples: s.examples })) } };
+  const lender = a.label === "lender";
+  return { taskId: `kr1:${a.label}:help`, summary: `${a.name} answers two read-only skills: "latest decision" (optionally "latest terms", "latest vote", ...) and "loan N" (loan-N.${PARENT})` +
+    `${lender ? `, and "quote" (a data part {"skill":"quote","usdc":5,"collateralHbar":200,"termDays":14}): a quote from its pricing agent. It cannot open or sign anything over A2A` : `. It cannot open, price or sign anything over A2A`}: it acts only on HCS and Hedera.`,
+    data: { skills: [...SKILLS, ...(lender ? [QUOTE_SKILL] : [])].map((s) => ({ id: s.id, description: s.description, examples: s.examples })) } };
+}
+// skill quote: one POST to /api/quote on the same origin, so the pricing has one implementation and one rate limit
+async function quote(origin: string, args: Record<string, unknown>): Promise<Result> {
+  const r = await fetch(`${origin}/api/quote`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args), signal: AbortSignal.timeout(50_000) }).catch(() => null);
+  const b = r ? await r.json().catch(() => null) : null;
+  if (!r || !r.ok || !b) throw new Upstream(b?.error ?? `quote endpoint answered ${r?.status ?? "nothing"}`);
+  const t = b.terms;
+  const summary = b.decision === "decline" ? `the pricing agent declined: ${b.reasoning}`
+    : `quote: LTV ${t.ltv}, liquidation LTV ${t.liqLtv}, APR ${t.aprPct}%, ${t.termDays} d, ${b.principalUsdc} USDC${b.meetsRequirements ? "" : ` (misses: ${(b.misses ?? []).join("; ")})`}. ${b.reasoning} (a quote only: no loan is opened)`;
+  return { taskId: `kr1:lender:quote:${crypto.randomUUID()}`, summary, data: { skill: "quote", ...b } };
 }
 
 
@@ -207,8 +224,8 @@ export function buildCard(a: CardInput, source: "live" | "snapshot") {
     description: `keyring-credit ${a.role} agent on Hedera ${a.network} (account ${a.account}). ` +
       (source === "live" ? `Card built from ENS ${a.name} at Sepolia block ${a.ensBlock} when it was requested (cached up to 60 s). `
         : `Static snapshot generated from ENS ${a.name} at Sepolia block ${a.ensBlock}; served only when the live ENS read fails. `) +
-      `Read-only A2A JSON-RPC endpoint: ${url} (skills latest-decision and loan; public HCS and ENS reads, no key, no model call). ` +
-      `MCP (Streamable HTTP, stateless, read-only tools latest_decision, loan_status, agent_card, committee): ${mcp}. ` +
+      `Read-only A2A JSON-RPC endpoint: ${url} (skills latest-decision and loan: public HCS and ENS reads, no key, no model call${kind === "lender" ? "; skill quote: a quote from the pricing agent through /api/quote, never opens a loan" : ""}). ` +
+      `MCP (Streamable HTTP, stateless, read-only tools latest_decision, loan_status, agent_card, committee${kind === "lender" ? ", plus quote_loan" : ""}): ${mcp}. ` +
       `The agent acts only on HCS: every decision it makes is a message on topic ${a.topic}, readable through the mirror node interface below.`,
     supportedInterfaces: [{ url, protocolBinding: "JSONRPC", protocolVersion: "1.0" }, { url, protocolBinding: "JSONRPC", protocolVersion: "0.3" },
       { url: `${a.mirror}/api/v1/topics/${a.topic}/messages`, protocolBinding: "HEDERA-HCS", protocolVersion: "1.0" },
@@ -222,7 +239,7 @@ export function buildCard(a: CardInput, source: "live" | "snapshot") {
         ...(a.status ? { status: a.status } : {}), ...(a.lastVote ? { lastVote: a.lastVote } : {}) } }] },
     defaultInputModes: ["application/json"],
     defaultOutputModes: ["application/json"],
-    skills: [...SKILLS.map((x) => ({ id: x.id, name: x.name, description: x.description, tags: x.tags, examples: x.examples })),
+    skills: [...[...SKILLS, ...(kind === "lender" ? [QUOTE_SKILL] : [])].map((x) => ({ id: x.id, name: x.name, description: x.description, tags: x.tags, examples: x.examples })),
       ...ROLE_SKILLS[kind].map((x) => ({ ...x, description: `${x.description} Performed on HCS and Hedera, not callable over A2A.`, tags: [...x.tags, "hcs-only"] }))],
   };
 }
@@ -295,7 +312,7 @@ export async function cardResponse(label: string, origin: string, now = Date.now
 }
 
 // ---------- request parsing ----------
-type Ask = { skill: "latest-decision"; type?: string } | { skill: "loan"; loan: number } | { skill: "help" };
+type Ask = { skill: "latest-decision"; type?: string } | { skill: "loan"; loan: number } | { skill: "quote"; args: Record<string, unknown> } | { skill: "help" };
 export function parseAsk(message: any): Ask {
   const parts: any[] = Array.isArray(message?.parts) ? message.parts : [];
   for (const p of parts) {
@@ -304,6 +321,7 @@ export function parseAsk(message: any): Ask {
       const skill = d.skill ?? d.skillId;
       if (skill === "loan") return { skill, loan: Number(String(d.loan ?? "").replace(/^loan-/, "").split(".")[0]) };
       if (skill === "latest-decision") return { skill, ...(d.type ? { type: String(d.type) } : {}) };
+      if (skill === "quote") return { skill, args: { usdc: d.usdc, collateralHbar: d.collateralHbar, termDays: d.termDays, ...(d.minLtv != null ? { minLtv: d.minLtv } : {}) } };
     }
   }
   const t = parts.map((p) => (typeof p?.text === "string" ? p.text : "")).join(" ").toLowerCase();
@@ -377,7 +395,9 @@ export async function POST(req: Request): Promise<Response> {
     const ask = parseAsk(message);
     const contextId = typeof message.contextId === "string" ? message.contextId.slice(0, 100) : crypto.randomUUID();
     let r: Result;
-    try { r = ask.skill === "loan" ? await loan(a, ask.loan) : ask.skill === "latest-decision" ? await latestDecision(a, ask.type) : help(a); }
+    if (ask.skill === "quote" && a.label !== "lender") return rpcError(id, -32602, "Invalid parameters", { reason: "quote is the lender agent's skill: POST /api/a2a/lender" });
+    try { r = ask.skill === "loan" ? await loan(a, ask.loan) : ask.skill === "latest-decision" ? await latestDecision(a, ask.type)
+      : ask.skill === "quote" ? await quote(new URL(req.url).origin, ask.args) : help(a); }
     catch (e) {
       if (!(e instanceof Upstream)) throw e;
       const failId = `kr1:${a.label}:failed:${crypto.randomUUID()}`;
@@ -398,7 +418,7 @@ export async function GET(req: Request): Promise<Response> {
   if (!LABEL.test(label)) return rpcError(null, -32602, `"${label.slice(0, 40)}" is not an agent label`);
   if (wantsCard(req)) return cardResponse(label, origin);
   return reply({ endpoint: `${origin}/api/a2a/${label}`, protocol: "A2A JSON-RPC 2.0 over HTTP POST", methods: [...V1, ...V03], agentCard: `${origin}/agents/${label}/.well-known/agent-card.json`,
-    skills: SKILLS.map((s) => s.id), readOnly: "no key, no model call, no env: public HCS (mirror node) and ENS (Sepolia) reads only",
+    skills: [...SKILLS.map((s) => s.id), ...(label === "lender" ? [QUOTE_SKILL.id] : [])], readOnly: "no key, no model call, no env: public HCS (mirror node) and ENS (Sepolia) reads only" + (label === "lender" ? "; the lender's skill quote forwards to /api/quote (a quote only, never opens a loan)" : ""),
     try: `curl -s ${origin}/api/a2a/${label} -H 'content-type: application/json' -H 'A2A-Version: 1.0' -d '{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","messageId":"m1","parts":[{"text":"latest decision"}]}}}'` });
 }
 // HEAD: same headers as GET, no body (curl -I on the card URL)

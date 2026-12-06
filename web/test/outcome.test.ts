@@ -106,7 +106,7 @@ test("the live card and the snapshot: A2A v1.0 required fields, ENS identity, th
   assert.equal((live.capabilities.extensions[0].params as { status?: string }).status, "voted hold on loan-24");
   assert.deepEqual(snap.skills.map((s) => s.id), ["latest-decision", "loan", "vote-liquidation", "co-sign"]);
   assert.ok(snap.skills.slice(2).every((s) => s.tags.includes("hcs-only") && /not callable over A2A/.test(s.description)));
-  assert.deepEqual(buildCard({ ...input, label: "lender" }, "live").skills.slice(2).map((s) => s.id), ["price-loan", "open-loan", "record-loan"]);
+  assert.deepEqual(buildCard({ ...input, label: "lender" }, "live").skills.slice(2).map((s) => s.id), ["quote", "price-loan", "open-loan", "record-loan"]);
   assert.deepEqual([snap.provider, snap.version], [{ organization: "keyring-credit", url: "https://s.example" }, "ens-block-12279641"]);
 });
 
