@@ -445,7 +445,8 @@ export async function writeAgentSelf(pk: Hex, name: string, rec: SelfRecords, rp
  *  The HCS message stays the record of the vote; a failed ENS write is logged and dropped. */
 export function agentSelfWriter(pk: Hex, name: string, o: { rpc?: string; log?: (line: string) => void; topic?: string; ensLog?: string } = {}) {
   const rpc = o.rpc ?? ensRpc(), log = o.log ?? ((l: string) => console.log(l));
-  let pending: SelfRecords | null = null, running: Promise<void> | null = null, sent = 0, failed = 0;
+  let pending: SelfRecords | null = null, running: Promise<void> | null = null, sent = 0, failed = 0, lastWatch = { key: "", at: 0 };
+  const WATCH_EVERY_MS = Number(process.env.ENS_WATCH_EVERY_MIN ?? 30) * 60_000;
   const drain = async () => {
     while (pending) {
       const rec = pending; pending = null;
@@ -467,7 +468,15 @@ export function agentSelfWriter(pk: Hex, name: string, o: { rpc?: string; log?: 
     address: privateKeyToAccount(pk).address,
     post,
     /** Call after an HCS message is posted: a committee-round vote (or refusal) becomes status + last-vote; anything else is ignored. */
-    noteHcs: (msg: Record<string, unknown>) => { const rec = selfRecordsFor(msg, { topic: o.topic }); if (rec) post(rec); },
+    noteHcs: (msg: Record<string, unknown>) => {
+      const rec = selfRecordsFor(msg, { topic: o.topic }); if (!rec) return;
+      if (msg.type === "watch") { // live watch votes every 10 min: write when the loan or the vote changes, else at most every 30 min
+        const key = `${msg.loan}|${msg.vote}`, now = Date.now();
+        if (key === lastWatch.key && now - lastWatch.at < WATCH_EVERY_MS) return;
+        lastWatch = { key, at: now };
+      }
+      post(rec);
+    },
     idle: () => running ?? Promise.resolve(),
     stats: () => ({ sent, failed }),
   };

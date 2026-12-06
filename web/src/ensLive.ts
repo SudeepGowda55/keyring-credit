@@ -488,7 +488,7 @@ async function liveRow(label: string): Promise<LiveRow> {
 const recordCell = (v: string | null | undefined) => (v === undefined ? `<span class="muted">not read (RPC unavailable)</span>` : v === null ? `<span class="muted">not published</span>` : esc(v));
 const voteCell = (v: string | null | undefined) => {
   if (!v) return recordCell(v);
-  try { const o = JSON.parse(v); return esc(`${o.vote}${o.refused ? ` (refused: ${o.refused})` : ""} · ${o.round} · ${String(o.loan).split(".")[0]}`); } catch { return esc(v.slice(0, 80)); }
+  try { const o = JSON.parse(v); return esc(`${o.watch ? "watch " : ""}${o.vote}${o.refused ? ` (refused: ${o.refused})` : ""} · ${o.round} · ${String(o.loan).split(".")[0]}`); } catch { return esc(v.slice(0, 80)); }
 };
 // Collateral top-ups (src/agents/topup.ts): the lender agent's model asks on its own topic, the borrower's agent answers on its own
 // topic (named in each request) and pays the escrow; the lender node records the transfer it found on the mirror node.

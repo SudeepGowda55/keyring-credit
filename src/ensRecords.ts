@@ -113,7 +113,7 @@ export function pickPayment(entries: PayEntry[] | null, chainId: number): { entr
 
 // ---------- the agent's own records (EAC: its EVM key may write these two keys on its own name, nothing else) ----------
 export const SELF_KEYS = { status: "status", lastVote: "last-vote" } as const;
-export type LastVote = { round: string; loan: string; vote: string; at: string; topic?: string; refused?: string };
+export type LastVote = { round: string; loan: string; vote: string; at: string; topic?: string; refused?: string; watch?: boolean };
 /** "last-vote" value: compact JSON, the same facts as the vote the agent posted on its HCS topic (that message stays the record). */
 export const lastVoteRecord = (v: LastVote) => JSON.stringify({ round: v.round, loan: v.loan, vote: v.vote, at: v.at,
   ...(v.refused ? { refused: v.refused } : {}), ...(v.topic ? { topic: v.topic } : {}) });
@@ -125,13 +125,13 @@ export function parseLastVote(s: string | null | undefined): LastVote | null {
   } catch { return null; }
 }
 /** "status" value: what the agent last did, in one line. */
-export const statusRecord = (v: LastVote) => `${v.refused ? `refused (${v.refused})` : `voted ${v.vote}`} on ${v.loan.split(".")[0]} at ${v.at}`;
-/** The agent's own ENS records for an HCS message it just posted: committee-round votes (refusals included) only. Watch votes,
- *  signatures and anything else return null, so the Sepolia write count stays one per round vote. */
+export const statusRecord = (v: LastVote) => `${v.refused ? `refused (${v.refused})` : v.watch ? `watch ${v.vote}` : `voted ${v.vote}`} on ${v.loan.split(".")[0]} at ${v.at}`;
+/** The agent's own ENS records for an HCS message it just posted: committee-round votes (refusals included) and live watch
+ *  votes (marked "watch", so a watch is never read as a committee vote). Signatures and anything else return null. */
 export function selfRecordsFor(msg: Record<string, unknown>, o: { topic?: string; at?: Date } = {}): { status: string; lastVote: string } | null {
-  if (msg.type !== "vote" || typeof msg.round !== "string" || typeof msg.loan !== "string" || typeof msg.vote !== "string") return null;
+  if ((msg.type !== "vote" && msg.type !== "watch") || typeof msg.round !== "string" || typeof msg.loan !== "string" || typeof msg.vote !== "string") return null;
   const v: LastVote = { round: msg.round, loan: msg.loan, vote: msg.vote, at: (o.at ?? new Date()).toISOString(),
-    ...(typeof msg.refused === "string" && msg.refused ? { refused: msg.refused } : {}), ...(o.topic ? { topic: o.topic } : {}) };
+    ...(typeof msg.refused === "string" && msg.refused ? { refused: msg.refused } : {}), ...(msg.type === "watch" ? { watch: true } : {}), ...(o.topic ? { topic: o.topic } : {}) };
   return { status: statusRecord(v), lastVote: lastVoteRecord(v) };
 }
 
