@@ -13,6 +13,7 @@ import { packetToBytes } from "viem/ens";
 import { sepolia } from "viem/chains";
 import { decompress } from "fzstd";
 import { esc, tags } from "./common";
+import { committeeProblems } from "./committee";
 import run from "./data/run.json";
 import { loanOutcome, type Outcome } from "../api/_lib/outcome.mjs";
 import "./ensLive.css";
@@ -336,9 +337,13 @@ export async function mountEnsLive(root: HTMLElement) {
     const bad = rows.filter((r) => r.status === "mismatch" || r.status === "missing");
     const unchecked = rows.some((r) => r.status === "unknown");
     const committeeUnread = unread.has(`committee.${PARENT}`);
-    const committeeOk = labels.length > 0 && Number(threshold) >= 1 && Number(threshold) <= labels.length;
+    // the agents' committee guard (src/checks.ts directoryProblems, copied in ./committee): threshold 2..members, no member
+    // twice, no member key that is the lender's or the liquidator's. Rows not read (RPC unavailable) are left out of the key checks.
+    const readable = (r: Row) => (r.status === "unavailable" ? { name: r.name, account: null, publicKey: null } : r);
+    const problems = committeeUnread ? [] : committeeProblems({ lender: readable(lend), liquidator: readable(liq), threshold, members: rows.slice(2).map(readable) });
+    const committeeOk = !committeeUnread && problems.length === 0;
     // BROKEN only on what was read and is wrong; an unanswered read makes the verdict "unavailable", never broken
-    const broken = bad.length > 0 || (!committeeOk && !committeeUnread);
+    const broken = bad.length > 0 || problems.length > 0;
     const loansUnread = [...unread].some((n) => n.startsWith("loan-"));
     const net = rows.find((r) => r.network)?.network ?? "testnet";
     root.innerHTML = `
@@ -349,7 +354,8 @@ export async function mountEnsLive(root: HTMLElement) {
       </div>
       <div class="ens-committee card">
         <span class="label">committee.${esc(PARENT)}</span>
-        <p>${committeeUnread && !committeeOk ? "RPC unavailable: the committee record could not be read. Retry." : committeeOk ? `Any <b>${threshold}</b> of <b>${labels.length}</b> sign: ${labels.map((l) => ensLink(`${l}.${PARENT}`)).join(", ")}` : "committee record missing or invalid: no escrow key can be built, so no loan can open"}</p>
+        <p>${committeeUnread ? "RPC unavailable: the committee record could not be read. Retry." : committeeOk ? `Any <b>${esc(String(threshold))}</b> of <b>${labels.length}</b> sign: ${labels.map((l) => ensLink(`${l}.${PARENT}`)).join(", ")}` : "COMMITTEE REFUSED: this committee cannot protect a borrower, so the agents' guard opens no loan on it:"}</p>
+        ${problems.length ? `<ul class="ens-problems">${problems.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}
       </div>
       <div class="ens-grid">${rows.map((r) => `
         <div class="card ens-agent ${r.status}" id="${esc(cardId(r.name))}">
@@ -484,6 +490,49 @@ const voteCell = (v: string | null | undefined) => {
   if (!v) return recordCell(v);
   try { const o = JSON.parse(v); return esc(`${o.vote}${o.refused ? ` (refused: ${o.refused})` : ""} · ${o.round} · ${String(o.loan).split(".")[0]}`); } catch { return esc(v.slice(0, 80)); }
 };
+// Collateral top-ups (src/agents/topup.ts): the lender agent's model asks on its own topic, the borrower's agent answers on its own
+// topic (named in each request) and pays the escrow; the lender node records the transfer it found on the mirror node.
+type TopupEvent = { at: Date; seq: number; topic: string; body: any };
+const TOPUP_TYPES = ["topup-request", "topup-recorded", "topup-refused", "topup-expired"];
+async function topicTail(base: string, topic: string, limit: number): Promise<TopupEvent[]> {
+  const r = await fetch(`${base}/api/v1/topics/${topic}/messages?order=desc&limit=${limit}`);
+  if (!r.ok) throw new Error(`mirror node answered ${r.status}`);
+  return ((await r.json()).messages ?? []).map((m: any) => {
+    let body: any = null;
+    try { body = JSON.parse(new TextDecoder().decode(b64(m.message))); } catch { /* not JSON */ }
+    return { at: new Date(Number(String(m.consensus_timestamp).split(".")[0]) * 1000), seq: Number(m.sequence_number), topic, body };
+  }).filter((e: TopupEvent) => e.body);
+}
+async function topups(lender: LiveRow): Promise<string> {
+  if (!lender.topic || !lender.network || !MIRROR[lender.network]) return "";
+  const base = MIRROR[lender.network], net = lender.network;
+  const msgLink = (e: TopupEvent) => `<a href="https://hashscan.io/${esc(net)}/topic/${esc(e.topic)}" target="_blank" rel="noopener">HCS ${esc(e.topic)} #${e.seq}</a>`;
+  const txLink = (id: string, label = "transfer") => `<a href="https://hashscan.io/${esc(net)}/transaction/${esc(id)}" target="_blank" rel="noopener">${esc(label)}</a>`;
+  try {
+    const mine = (await topicTail(base, lender.topic, 100)).filter((e) => TOPUP_TYPES.includes(e.body.type) || (e.body.type === "decision" && e.body.act === "topup-hold"));
+    const btopics = [...new Set(mine.map((e) => e.body.borrowerTopic).filter((t): t is string => typeof t === "string" && /^0\.0\.\d+$/.test(t)))];
+    const replies = (await Promise.all(btopics.map((t) => topicTail(base, t, 50).catch(() => [])))).flat().filter((e) => e.body.type === "topup-reply");
+    const all = [...mine, ...replies].sort((a, b) => b.at.getTime() - a.at.getTime()).slice(0, 8);
+    const now = Date.now();
+    const n = (x: unknown) => esc(String(x ?? "?"));
+    // four cells, like the agent rows above: where and when · what happened · the numbers and links · the model's reason
+    const line = (e: TopupEvent) => {
+      const b = e.body, loan = n(String(b.loan ?? "").split(".")[0]);
+      const [what, facts] = b.type === "topup-request" ? [`<b>lender agent asks ${n(b.hbar)} HBAR</b> · ${loan}`, `LTV ${n(b.ltv)} vs agreed ${n(b.termsLtv)} · line ${n(b.liqLtv)} · ${n(b.model)}`]
+        : b.type === "topup-reply" ? [b.agree ? `<b>borrower's agent sends ${n(b.amountHbar)} HBAR</b> · ${loan}` : `<b>borrower's agent refuses</b> · ${loan}`,
+          `${b.agree ? (b.tx ? txLink(String(b.tx)) : `transfer ${n(b.status ?? "failed")}`) + " · " : ""}own LTV ${n(b.myLtv)} · ${n(b.model)}`]
+        : b.type === "topup-recorded" ? [`<b>top-up recorded: +${n(b.amountHbar)} HBAR</b> · ${loan}`, `LTV ${n(b.ltvBefore)} → ${n(b.ltvAfter)} · ${txLink(String(b.txAt ?? b.tx))}`]
+        : b.type === "topup-refused" ? [`<b>request #${n(b.requestSeq)} refused</b> · ${loan}`, `borrower's answer #${n(b.borrowerReplySeq)}`]
+        : b.type === "topup-expired" ? [`<b>request #${n(b.requestSeq)} expired</b> · ${loan}`, "no transfer reached the escrow in time"]
+        : [`<b>lender agent's model: no top-up</b> · ${loan}`, `LTV ${n(b.ltv)} vs agreed ${n(b.termsLtv)} · ${n(b.sigmasToLine)} daily sigmas to the line`];
+      return `<div class="live-row"><span class="mono">${msgLink(e)} · <span title="${esc(utc(e.at))}">${ago(now - e.at.getTime())}</span></span><span>${what}</span>` +
+        `<span class="mono">${facts}</span><span class="muted">${esc(String(b.reason ?? b.why ?? "").slice(0, 220))}</span></div>`;
+    };
+    return `<div class="live-head"><span class="label">COLLATERAL TOP-UPS · the lender agent's model asks from live risk, the borrower's agent answers and pays the escrow (operator-run live loan: the operator funds the borrower and sets both agents' policies)</span></div>
+      ${all.length ? `<div class="live-rows">${all.map(line).join("")}</div>` : `<p class="muted live-foot">No top-up request on ${esc(lender.name)}'s topic yet: the lender node asks its model only once live risk crosses its threshold on an open loan.</p>`}`;
+  } catch (e) { return `<p class="muted live-foot">top-ups: could not read (${esc(String((e as Error).message).slice(0, 60))})</p>`; }
+}
+
 export async function mountLiveNow(root: HTMLElement) {
   let timer = 0;
   const draw = async () => {
@@ -492,6 +541,7 @@ export async function mountLiveNow(root: HTMLElement) {
       if (members === undefined) throw new Error("RPC unavailable");
       const labels = ["lender", "liquidator", ...(members ?? "").split(",").map((x) => x.trim()).filter(Boolean)];
       const rows = await Promise.all(labels.map(liveRow));
+      const topupHtml = await topups(rows[0]);
       const now = Date.now(), newest = rows.map((r) => r.newest?.at.getTime() ?? 0).reduce((a, b) => Math.max(a, b), 0);
       const live = newest && now - newest < STALE_MIN * 60000;
       root.innerHTML = `<div class="live-head"><span class="label">LIVE NOW · read from ENS and the Hedera mirror node in your browser</span>
@@ -502,6 +552,7 @@ export async function mountLiveNow(root: HTMLElement) {
           <span class="mono">${r.newest && r.topic && r.network ? `HCS ${hashscan(r.network, "topic", r.topic)} #${r.newest.seq} · ${esc(r.newest.type)} · <span title="${esc(utc(r.newest.at))}">${ago(now - r.newest.at.getTime())}</span>` : `<span class="muted">${esc(r.err ?? "")}</span>`}</span>
           <span class="live-rec"><span class="label">status</span> ${recordCell(r.status)}</span>
           <span class="live-rec"><span class="label">last-vote</span> ${voteCell(r.lastVote)}</span></div>`).join("")}</div>
+        ${topupHtml}
         <p class="muted live-foot">status and last-vote are written by each agent's own key on its own name (the lender and liquidator do not write them). "Idle" means no agent process is posting right now; the recorded run below is what they did.</p>`;
     } catch (e) {
       root.innerHTML = `<div class="live-head"><span class="label">LIVE NOW</span><span class="live-badge idle"><i></i>could not read (${esc(String((e as Error).message).slice(0, 80))}); retrying in 60 s</span></div>`;

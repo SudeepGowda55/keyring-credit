@@ -139,7 +139,8 @@ chrome("run", `
   </div>
 </header>
 
-<section class="wrap live-now-wrap"><div id="live-now" class="live-now" aria-live="polite"><span class="label">LIVE NOW · reading ENS and the Hedera mirror node…</span></div></section>
+<section class="wrap live-now-wrap"><div id="live-now" class="live-now" aria-live="polite"><span class="label">LIVE NOW · reading ENS and the Hedera mirror node…</span></div>
+  <p class="note" style="margin-top:10px">Open since 05:46 UTC, 6 Dec 2026, demo modes off: <a href="https://sepolia.app.ens.domains/loan-25.keyring-credit.eth" target="_blank" rel="noopener">loan-25.keyring-credit.eth</a>, 0.06084 tUSDC (a test token we issue on testnet) against 5 HBAR, priced by the lender agent's model at LTV 0.25, line 0.40 (<a href="https://hashscan.io/testnet/transaction/0.0.11754874@1796535992.031673955" target="_blank" rel="noopener">open</a>, <a href="https://hashscan.io/testnet/account/0.0.11757485" target="_blank" rel="noopener">escrow</a>, <a href="https://hashscan.io/testnet/topic/0.0.11757466" target="_blank" rel="noopener">borrower topic</a>). Operator-run: the operator is the lender and funded the borrower; the agents run as separate processes on one laptop. No price move is injected.</p></section>
 ${liveFirst()}
 
 <section class="block" style="padding-top:60px"><div class="wrap">
