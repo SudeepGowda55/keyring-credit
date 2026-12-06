@@ -1,0 +1,80 @@
+[
+ {
+  "label": "Hook: the lender says no",
+  "shot": "HashScan: lender topic message #127 (decline), zoom on the reasoning",
+  "text": "This is our AI lender saying no, on chain. A borrower asked for 60% loan to value for 8 days. The lender agent, on gpt-5.4, declined: a 16.7% fall to liquidation is too thin at this volatility.",
+  "say": "This is our A.I. lender saying no, on chain. A borrower asked for sixty percent loan to value, for eight days. The lender agent, on G P T five point four, declined: a seventeen percent fall to liquidation is too thin at this volatility."
+ },
+ {
+  "label": "What it is",
+  "shot": "site home hero",
+  "text": "Keyring Credit is lending run by AI agents on Hedera. No lending contract, no pool. Each loan's collateral sits in its own account, keyed 2 of 3: borrower, lender agent, oracle committee.",
+  "say": "Keyring Credit is lending run by A.I. agents on Hedera. No lending contract, no pool. Each loan's collateral sits in its own account, keyed two of three: borrower, lender agent, oracle committee."
+ },
+ {
+  "label": "Agents running now",
+  "shot": "run.html LIVE NOW panel (only the panel, never the page header)",
+  "text": "These agents are running right now: the lender agent and three oracles, each in its own process with its own key. They post to HCS, and the oracles write their latest vote to ENS.",
+  "say": "These agents are running right now: the lender agent and three oracles, each in its own process, with its own key. They post to H C S, and the oracles write their latest vote to ENS."
+ },
+ {
+  "label": "Live: a new loan",
+  "shot": "small terminal box 'live agents' over LIVE NOW, at the '===== live loan' line",
+  "text": "Now we open a new loan, live. A fresh borrower agent offers 5 HBAR and needs at least 40% loan to value, for 4 days. Our operator account is the lender, and it funded this borrower.",
+  "say": "Now we open a new loan, live. A fresh borrower agent offers five h-bar, and needs at least forty percent loan to value, for four days. Our operator account is the lender, and it funded this borrower."
+ },
+ {
+  "label": "The model prices it",
+  "shot": "HashScan: the new terms message (Message tab), zoom on terms + reasoning",
+  "text": "The lender agent reads live CoinGecko data and prices it with {model}: loan to value {ltv}, liquidation at {liqLtv}, {apr}% a year. Its reasoning is public, on HCS message {termsSeq}.",
+  "say": "The lender agent reads live CoinGecko data, and prices it with {model_say}: loan to value {ltv_say}, liquidation at {liqLtv_say}, {apr_say} percent a year. Its reasoning is public, on H C S message {termsSeq_say}."
+ },
+ {
+  "label": "Oracles keep voting",
+  "shot": "HashScan: oracle-a topic messages, watch votes on loan-25/26/27",
+  "text": "Meanwhile the oracles keep watching the open loans, 25 to 27, on their own price reads. Every vote is on HCS: {votes}.",
+  "say": "Meanwhile, the oracles keep watching the open loans, twenty five to twenty seven, on their own price reads. Every vote is on H C S: {votes_say}."
+ },
+ {
+  "label": "Escrow: 2 of 3",
+  "shot": "HashScan: new escrow account, key detail THRESHOLD (2 of 3) with the nested committee",
+  "text": "The escrow is a new Hedera account, {escrow}. Its key is 2 of 3: the borrower, the lender agent, and a 2 of 3 oracle committee read from ENS. No single agent can move the collateral.",
+  "say": "The escrow is a new Hedera account. Its key is two of three: the borrower, the lender agent, and a two of three oracle committee, read from ENS. No single agent can move the collateral."
+ },
+ {
+  "label": "Safety exit, signed",
+  "shot": "HashScan: exit schedule, memo + expiry, then Signature 1..N",
+  "text": "Before any money moves, a scheduled safety exit returns {exitHbar} HBAR to the borrower on {exitDate}, one day after maturity. The lender agent signed it, and {signers} signed from their own running processes.",
+  "say": "Before any money moves, a scheduled safety exit returns the collateral to the borrower, one day after maturity. The lender agent signed it, and the three oracles signed from their own running processes."
+ },
+ {
+  "label": "Atomic open",
+  "shot": "HashScan: the open transaction, HBAR + token transfers",
+  "text": "Then one atomic transaction: 5 HBAR into the escrow, and {principal} test USDC to the borrower, from the lender's allowance. The lender never deposits.",
+  "say": "Then one atomic transaction: five h-bar into the escrow, and the test USDC to the borrower, straight from the lender's allowance. The lender never deposits."
+ },
+ {
+  "label": "HCS trail",
+  "shot": "HashScan: lender topic messages, newest first: open, sign-exit, terms",
+  "text": "Every step lands on the lender agent's HCS topic: terms, sign exit, open.",
+  "say": "Every step lands on the lender agent's H C S topic: terms, sign exit, open."
+ },
+ {
+  "label": "ENS record",
+  "shot": "ENS app: the new loan name, Other records",
+  "text": "And the loan gets its own ENS name, {name}, with its terms in text records: loan to value, liquidation line, escrow, exit schedule, maturity.",
+  "say": "And the loan gets its own ENS name, {name_say}, with its terms in text records: loan to value, liquidation line, escrow, exit schedule, maturity."
+ },
+ {
+  "label": "The site sees it",
+  "shot": "run.html#ens-live: the loans table with the new loan",
+  "text": "Our site reads it straight from ENS and the Hedera mirror node, in your browser. {name} is in the directory.",
+  "say": "Our site reads it straight from ENS and the Hedera mirror node, in your browser. {name_say} is in the directory."
+ },
+ {
+  "label": "Close",
+  "shot": "run.html LIVE NOW panel, lender row shows the open message",
+  "text": "Four loans are live on Hedera testnet now, {loans}, with agents watching each one. Keyring Credit: AI agents that lend, and know when to say no.",
+  "say": "Four loans are live on Hedera testnet now, {loans_say}, with agents watching each one. Keyring Credit: A.I. agents that lend, and know when to say no."
+ }
+]

@@ -35,8 +35,8 @@ run = lambda args: subprocess.run(args, check=True)
 err = lambda args: subprocess.run(args, capture_output=True, text=True).stderr
 
 master, cues, pauses, lines, end = load()
-plan_lines = json.load(open(f"{HERE}/script.json"))
-for p, e in zip(plan_lines, json.load(open(f"{HERE}/est.json"))): p["est"] = e - 1.0  # each line's measured voice
+plan_lines = json.load(open(os.environ.get("SCRIPT", f"{HERE}/script.json")))
+for p, e in zip(plan_lines, json.load(open(os.environ.get("EST", f"{HERE}/est.json")))): p["est"] = e - 1.0  # each line's measured voice
 N = len(lines)
 
 # 1. split the take on its silences: the N-1 longest pauses are the line breaks

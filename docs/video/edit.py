@@ -7,9 +7,9 @@ cut, if shorter its last frame is held. Footage is never sped up."""
 import json, os, subprocess
 
 FPS, LEAD, GAP, TAIL = 30, 0.3, 0.7, 2.0
-TARGET = 239.5  # the user asked for 4:00 exactly; ETHGlobal rejects anything over 4:00
+TARGET = float(os.environ.get("TARGET", 239.5))  # TARGET=180 for the live take; ETHGlobal rejects anything over 4:00
 MIN_GAP, MIN_TAIL = 0.3, 1.0
-HOME = os.path.expanduser("~/projects/.cache/keyring-credit-video/take")  # durable: survives a scratchpad wipe
+HOME = os.path.expanduser(os.environ.get("TAKE", "~/projects/.cache/keyring-credit-video/take"))  # durable: survives a scratchpad wipe; TAKE=.../take-live for the live video
 MAX_TOTAL = 240.0  # hard limit, checked with ffprobe on the output
 
 
