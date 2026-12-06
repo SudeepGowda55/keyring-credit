@@ -14,12 +14,12 @@
 //   - posts every answer ("topup-reply": agree or refuse, amount, transaction, reason, model) on its own topic.
 import { AccountInfoQuery, Hbar, TopicId, TransactionId, TransferTransaction } from "@hashgraph/sdk";
 import { client, exec, hbarOf, log, mirror, mirrorBase, network, operator, sleep } from "../hedera.ts";
-import { keyContains } from "../checks.ts";
+import { bindLoan, keyFingerprint, keyFromDirectory, type TopicMsg } from "../checks.ts";
 import { ensParent, ensPublic, resolveDirectory, UNIVERSAL_RESOLVER } from "../ens.ts";
 import { publish } from "../hcs.ts";
 import { lastSeq, readTopic, type Msg } from "../bus.ts";
 import { isSecretEnv, OWN_KEY_ENV } from "../coordinator.ts";
-import { EXIT_FEE_RESERVE } from "../protocol.ts";
+import { EXIT_FEE_RESERVE, openTxFacts } from "../protocol.ts";
 import { liveSnapshot, marketInputs, median } from "../market.ts";
 import { PROVIDERS, provider } from "../llm.ts";
 import { consensusSec, foreignSecrets } from "./lender-policy.ts";
@@ -49,6 +49,23 @@ const parent = ensParent(), pub = ensPublic();
 let dir = await resolveDirectory({ network, pub });
 const text = (name: string, key: string) => pub.getEnsText({ name, key, universalResolverAddress: UNIVERSAL_RESOLVER }).catch(() => undefined);
 
+// The lender agent's FIRST "open" message for an escrow (as oracle-node firstOpen); immutable once found, a failed read throws.
+const LOAN_KEYS = ["hedera.network", "hedera.escrow", "hedera.exitSchedule", "terms.ltv", "terms.liqLtv", "terms.apr", "terms.termDays", "loan.debtUsdc",
+  "loan.borrower", "loan.maturity", "loan.usdcToken", "loan.owed", "hcs.topic", "hcs.sequence"];
+const firstOpenOf = new Map<string, TopicMsg>();
+async function firstOpen(escrow: string): Promise<TopicMsg | null> {
+  const hit = firstOpenOf.get(escrow);
+  if (hit) return hit;
+  for (let after = 0, page = 0; page < 100; page++) {
+    const ms = await readTopic(dir.lender.topic, after);
+    if (!ms.length) return null;
+    const m = ms.find((x) => x.body?.type === "open" && x.body?.escrow === escrow);
+    if (m) { const v = { seq: m.seq, atSec: m.at ? Number(m.at) : null, body: m.body }; firstOpenOf.set(escrow, v); return v; }
+    after = ms.at(-1)!.seq;
+  }
+  return null;
+}
+
 // ---------- my loans: ENS loan-N whose loan.borrower is me, on the lender agent's topic, escrow still open ----------
 type MyLoan = { name: string; escrow: string; termsLtv: number; liqLtv: number; debtUsdc: number; maturitySec: number };
 const loans = new Map<string, MyLoan>();
@@ -68,12 +85,22 @@ async function scan() {
     if (bal === null) continue;
     if (bal <= EXIT_FEE_RESERVE) { closed.add(name); loans.delete(name); continue; }
     if (loans.has(name)) continue;
-    // ENS names the escrow; the ledger must agree it is mine before I ever pay into it: my key in its key, staking to me
+    // ENS names the escrow; HCS and the ledger must agree it is mine before I ever pay into it (as the oracles bind, src/checks.ts
+    // bindLoan): the lender agent's first open for it, the open transaction, and exactly the 2-of-3 key ENS publishes for me
     const info = await new AccountInfoQuery().setAccountId(escrow).execute(client).catch(() => null);
     if (!info) continue; // unreadable: try again next scan
     const staked = info.stakingInfo?.stakedAccountId?.toString();
-    if (!keyContains(info.key, me.key.publicKey.toStringRaw()) || staked !== me.id.toString()) {
-      say(`${name}: escrow ${escrow} ${keyContains(info.key, me.key.publicKey.toStringRaw()) ? "" : "key does not include my key; "}stakes to ${staked ?? "nobody"}, not me: never paying it`);
+    const vals = await Promise.all(LOAN_KEYS.map((k) => text(name, k)));
+    if (vals.includes(undefined)) continue;
+    const open = await firstOpen(escrow).catch(() => undefined);
+    if (open === undefined) continue;
+    const tx = open?.body?.openTx ? await openTxFacts(String(open.body.openTx)).catch(() => undefined) : null;
+    if (tx === undefined) continue;
+    const bound = bindLoan({ name, ens: Object.fromEntries(LOAN_KEYS.map((k, i) => [k, vals[i]])), network, lenderTopic: dir.lender.topic, open, tx, borrower: staked });
+    let keyOk = false;
+    try { keyOk = keyFingerprint(info.key) === keyFingerprint(keyFromDirectory(me.key.publicKey, dir)); } catch { /* unreadable directory key: not mine */ }
+    if (!bound.ok || !keyOk || staked !== me.id.toString()) {
+      say(`${name}: escrow ${escrow} ${keyOk ? "" : "key is not the key ENS publishes for me; "}stakes to ${staked ?? "nobody"}${bound.ok ? "" : `; ${bound.problems.join("; ")}`}: never paying it`);
       notMine.add(name); continue;
     }
     const [ltv, liq, debt, mat] = await Promise.all(["terms.ltv", "terms.liqLtv", "loan.debtUsdc", "loan.maturity"].map((k) => text(name, k)));
