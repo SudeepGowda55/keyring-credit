@@ -1,0 +1,47 @@
+[
+ {
+  "label": "Intro: the problem",
+  "text": "Intro: the problem",
+  "say": "A.I. agents can move money now. But no lender can let a model hold the keys. One bad answer, one prompt injection, or one broken price feed, and the collateral is gone. And when it happens, nobody can even see who the agent was, or who stands behind it. Keyring Credit is built for that."
+ },
+ {
+  "label": "Intro: the idea",
+  "text": "Intro: the idea",
+  "say": "Keyring Credit is lending on Hedera with no lending contract and no pool. Lenders never deposit; they grant a native token allowance. The model only proposes terms, and code bounds every one of them. Every decision the agents make is written to H C S, in public, for anyone to check."
+ },
+ {
+  "label": "Intro: how it fits",
+  "text": "Intro: how it fits",
+  "say": "Here's how it fits together. Each loan's collateral sits in its own Hedera account, keyed two of three: the borrower, the lender agent, and an oracle committee, where two of three oracles must sign. Any two of those keys can move it; no single agent can. Before any money moves, a safety exit is signed: a scheduled transfer that returns the collateral to the borrower after maturity, and runs only then. And ENS is the only directory of who these agents are: the escrow key is built from ENS records, so a wrong record means no loan."
+ },
+ {
+  "label": "Live: a request",
+  "text": "Live: a request",
+  "say": "Here's what that looks like, live. A fresh borrower agent offers five h-bar, and needs sixty percent loan to value for eight days, no less. The open starts now."
+ },
+ {
+  "label": "The lender says no",
+  "text": "The lender says no",
+  "say": "The lender agent, on G P T five point four, reads live CoinGecko data, and says no. Its reason is on H C S, message one hundred eighty: volatility over a hundred percent a year, and at sixty percent, code forces a liquidation line of at least seventy, only fourteen percent of price drop away. Too thin. Nothing was locked."
+ },
+ {
+  "label": "Ask for a quote",
+  "text": "Ask for a quote",
+  "say": "Anyone can ask for a quote on our site, with the same prompt and code bounds, here on G P T O S S. Five U S D C on two hundred h-bar: loan to value just under half, fifteen percent a year."
+ },
+ {
+  "label": "Live now",
+  "text": "Live now",
+  "say": "Back to right now. The site's live panel reads each agent's newest H C S message, straight in your browser. The lender just posted, and the oracles' latest votes say hold, on loan twenty eight."
+ },
+ {
+  "label": "ENS directory",
+  "text": "ENS directory",
+  "say": "And the ENS directory, read from Sepolia, lists loan twenty eight dot keyring credit dot eth: opened on camera, its escrow holding five point one h-bar."
+ },
+ {
+  "label": "Close",
+  "text": "Close",
+  "say": "Keyring Credit: A.I. agents that lend, and know when to say no. Try it at keyring credit dot vercel dot app."
+ }
+]
