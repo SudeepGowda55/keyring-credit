@@ -1,25 +1,109 @@
 {
- "work": "~/projects/.cache/keyring-credit-video/work-split",
+ "work": "~/projects/.cache/keyring-credit-video/work-v3",
  "shots": [
   {
-   "take": "~/projects/.cache/keyring-credit-video/take-split",
+   "take": "~/projects/.cache/keyring-credit-video/take-intro",
    "i": 0,
    "tag": "SITE",
    "bar": "keyring-credit.vercel.app   \u00b7   read-only   \u00b7   corner: the agents, running now",
    "layout": "pip"
   },
   {
-   "take": "~/projects/.cache/keyring-credit-video/take-split",
+   "take": "~/projects/.cache/keyring-credit-video/take-intro",
    "i": 1,
    "tag": "SITE",
    "bar": "keyring-credit.vercel.app   \u00b7   read-only   \u00b7   corner: the agents, running now",
    "layout": "pip"
   },
   {
-   "take": "~/projects/.cache/keyring-credit-video/take-split",
+   "take": "~/projects/.cache/keyring-credit-video/take-intro",
    "i": 2,
    "tag": "SITE",
    "bar": "keyring-credit.vercel.app   \u00b7   read-only   \u00b7   corner: the agents, running now",
+   "layout": "pip"
+  },
+  {
+   "take": "~/projects/.cache/keyring-credit-video/take-intro",
+   "i": 3,
+   "tag": "SITE",
+   "bar": "HashScan   \u00b7   the lender agent's account   \u00b7   corner: the agents, running now",
+   "layout": "pip"
+  },
+  {
+   "take": "~/projects/.cache/keyring-credit-video/take-intro",
+   "i": 4,
+   "tag": "SITE",
+   "bar": "keyring-credit.vercel.app   \u00b7   read-only   \u00b7   corner: the agents, running now",
+   "layout": "pip"
+  },
+  {
+   "take": "~/projects/.cache/keyring-credit-video/take-intro",
+   "i": 5,
+   "tag": "SITE",
+   "bar": "keyring-credit.vercel.app   \u00b7   read-only   \u00b7   corner: the agents, running now",
+   "layout": "pip"
+  },
+  {
+   "take": "~/projects/.cache/keyring-credit-video/take-intro",
+   "i": 6,
+   "tag": "SITE",
+   "bar": "keyring-credit.vercel.app   \u00b7   read-only   \u00b7   corner: the agents, running now",
+   "layout": "pip"
+  },
+  {
+   "take": "~/projects/.cache/keyring-credit-video/take-intro",
+   "i": 7,
+   "tag": "SITE",
+   "bar": "HashScan   \u00b7   the lender agent's HCS topic   \u00b7   corner: the agents, running now",
+   "layout": "pip"
+  },
+  {
+   "take": "~/projects/.cache/keyring-credit-video/take-intro",
+   "i": 8,
+   "tag": "SITE",
+   "bar": "keyring-credit.vercel.app   \u00b7   read-only   \u00b7   corner: the agents, running now",
+   "layout": "pip"
+  },
+  {
+   "take": "~/projects/.cache/keyring-credit-video/take-intro",
+   "i": 9,
+   "tag": "SITE",
+   "bar": "keyring-credit.vercel.app   \u00b7   read-only   \u00b7   corner: the agents, running now",
+   "layout": "pip"
+  },
+  {
+   "take": "~/projects/.cache/keyring-credit-video/take-intro",
+   "i": 10,
+   "tag": "SITE",
+   "bar": "keyring-credit.vercel.app   \u00b7   read-only   \u00b7   corner: the agents, running now",
+   "layout": "pip"
+  },
+  {
+   "take": "~/projects/.cache/keyring-credit-video/take-intro",
+   "i": 11,
+   "tag": "SITE",
+   "bar": "keyring-credit.vercel.app   \u00b7   read-only   \u00b7   corner: the agents, running now",
+   "layout": "pip"
+  },
+  {
+   "take": "~/projects/.cache/keyring-credit-video/take-intro",
+   "i": 12,
+   "tag": "SITE",
+   "bar": "keyring-credit.vercel.app   \u00b7   read-only   \u00b7   corner: the agents, running now",
+   "layout": "pip"
+  },
+  {
+   "take": "~/projects/.cache/keyring-credit-video/take-intro",
+   "i": 13,
+   "tag": "SITE",
+   "bar": "keyring-credit.vercel.app   \u00b7   read-only   \u00b7   corner: the agents, running now",
+   "layout": "pip"
+  },
+  {
+   "take": "~/projects/.cache/keyring-credit-video/take-intro",
+   "i": 14,
+   "tag": "SITE",
+   "bar": "ENS app   \u00b7   lender.keyring-credit.eth on Sepolia   \u00b7   corner: the agents, running now",
    "layout": "pip"
   },
   {
@@ -84,6 +168,24 @@
    "tag": "LIVE",
    "bar": "Hedera testnet   \u00b7   ENS on Sepolia   \u00b7   loan-29",
    "layout": "split"
+  },
+  {
+   "take": "~/projects/.cache/keyring-credit-video/take-intro",
+   "i": 15,
+   "tag": "LIVE",
+   "bar": "Hedera testnet   \u00b7   ENS on Sepolia   \u00b7   loan-29 in HashScan and the ENS app"
+  },
+  {
+   "take": "~/projects/.cache/keyring-credit-video/take-intro",
+   "i": 16,
+   "tag": "LIVE",
+   "bar": "Hedera testnet   \u00b7   ENS on Sepolia   \u00b7   loan-29 in HashScan and the ENS app"
+  },
+  {
+   "take": "~/projects/.cache/keyring-credit-video/take-intro",
+   "i": 17,
+   "tag": "LIVE",
+   "bar": "Hedera testnet   \u00b7   ENS on Sepolia   \u00b7   loan-29 in HashScan and the ENS app"
   },
   {
    "take": "~/projects/.cache/keyring-credit-video/take-split",

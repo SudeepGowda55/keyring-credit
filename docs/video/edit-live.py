@@ -82,8 +82,11 @@ for i in range(n):
         tr = f"[{m}:v]fps={FPS},setpts=PTS-STARTPTS,setsar=1"; m += 1
         if lay == "split":  # terminal left (640), the browser's 960-wide page right (1280)
             fl.append(f"{br},crop=1280:1080:320:0[b{k}];{tr}[t{k}];[t{k}][b{k}]hstack=inputs=2,format=yuv420p[p{k}]")
-        else:  # pip: the running agents' newest lines in the corner of the full-width page
-            fl.append(f"{tr},crop=640:600:0:480,scale=440:412,drawbox=x=0:y=0:w=iw:h=ih:color={GREEN}@0.7:t=2[t{k}];{br}[b{k}];[b{k}][t{k}]overlay=x=W-w-28:y=1006-h-22,format=yuv420p[p{k}]")
+        else:  # rail: the running agents in a full-height rail on the left, the site in the remaining width, on the site's light ground
+            fl.append(f"{tr},scale=520:878:flags=lanczos,drawbox=x=0:y=0:w=iw:h=ih:color=0x0b1020@0.9:t=3[t{k}];"
+                      f"{br},scale=1340:754:flags=lanczos,drawbox=x=0:y=0:w=iw:h=ih:color=0x0b1020@0.25:t=2,pad=1920:1080:560:122:color=0xeef1f6[b{k}];"
+                      f"[b{k}][t{k}]overlay=x=20:y=112,drawtext=fontfile=/System/Library/Fonts/Menlo.ttc:text='agents · live':fontcolor=0x0b1020:fontsize=34:x=22:y=34,"
+                      f"drawtext=fontfile=/System/Library/Fonts/HelveticaNeue.ttc:text='newest HCS message per agent + log tail':fontcolor=0x586078:fontsize=20:x=24:y=78,format=yuv420p[p{k}]")
     fl.append(f"{''.join(f'[p{k}]' for k in range(len(ranges(i))))}concat=n={len(ranges(i))}:v=1:a=0,setpts=PTS-STARTPTS{LOOK.get(i, '')},fps={FPS},tpad=stop_mode=clone:stop_duration=6,trim=duration={slots[i] + (D if i < n - 1 else 0):.3f},settb=1/{FPS},setsar=1,format=yuv420p[s]")
     run(args + ["-filter_complex", ";".join(fl), "-map", "[s]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-r", str(FPS), f"{work}/s{i:02d}.mp4"])
 args, fl = ["ffmpeg", "-v", "error", "-y"], []
@@ -114,13 +117,15 @@ for i in range(n):
     fl.append(f"[{k + i}:a]adelay={int(starts[i] * 1000)}|{int(starts[i] * 1000)}[a{i}]")
 fl.append(f"{''.join(f'[a{i}]' for i in range(n))}amix=inputs={n}:normalize=0,apad,atrim=0:{total:.3f},loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[a]")
 os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
-run(args + ["-filter_complex", ";".join(fl), "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-r", str(FPS),
-            "-c:a", "aac", "-b:a", "160k", "-t", f"{total:.3f}", "-movflags", "+faststart", out])
-# 720p copy under 10 MB (two-pass, stillimage tune keeps HashScan text sharp)
-kbps = int((9.3 * 8 * 1024) / total) - 96
-for p in (1, 2):
-    run(["ffmpeg", "-v", "error", "-y", "-i", out, "-vf", "scale=1280:720:flags=lanczos", "-c:v", "libx264", "-tune", "stillimage", "-b:v", f"{kbps}k",
-         "-pass", str(p), "-passlogfile", f"{work}/pass"] + (["-an", "-f", "mp4", "/dev/null"] if p == 1 else ["-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", small]))
+hq = f"{work}/hq.mp4"  # near-lossless intermediate; both deliverables are encoded from it
+run(args + ["-filter_complex", ";".join(fl), "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-r", str(FPS),
+            "-c:a", "pcm_s16le", "-t", f"{total:.3f}", "-f", "mov", hq])
+def two_pass(dst, kbps, akbps, vf, cap=()):  # two-pass, stillimage tune keeps HashScan text sharp
+    for p in (1, 2):
+        run(["ffmpeg", "-v", "error", "-y", "-i", hq] + (["-vf", vf] if vf else []) + ["-c:v", "libx264", "-preset", "slow", "-tune", "stillimage", "-pix_fmt", "yuv420p", "-r", str(FPS), "-b:v", f"{kbps}k", *cap,
+             "-pass", str(p), "-passlogfile", f"{work}/pass"] + (["-an", "-f", "mp4", "/dev/null"] if p == 1 else ["-c:a", "aac", "-b:a", f"{akbps}k", "-movflags", "+faststart", dst]))
+two_pass(out, int(33 * 8 * 1024 / total) - 128, 128, None, ("-maxrate", "2000k", "-bufsize", "4000k"))  # 1080p upload: about 36 MB, never over 40
+two_pass(small, int((9.3 * 8 * 1024) / total) - 96, 96, "scale=1280:720:flags=lanczos")  # repo copy under 10 MB
 json.dump({"starts": starts, "slots": slots, "speech": speech, "total": total}, open(f"{work}/edit-live.json", "w"), indent=1)
 for f in (out, small): print(f, f"{duration(f):.2f} s", f"{os.path.getsize(f) / 1e6:.1f} MB")
-assert duration(out) < 240 and os.path.getsize(small) < 10e6
+assert duration(out) < 240 and os.path.getsize(small) < 10e6 and os.path.getsize(out) < 40 * 1024 * 1024

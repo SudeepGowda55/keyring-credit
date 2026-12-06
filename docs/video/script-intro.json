@@ -1,0 +1,110 @@
+[
+ {
+  "label": "Hook: agents move money",
+  "text": "Hook: agents move money",
+  "say": "A.I. agents can move money now, faster than any human can check them.",
+  "dur": 4.17
+ },
+ {
+  "label": "Hook: the keys",
+  "text": "Hook: the keys",
+  "say": "But no lender can let a model hold the keys.",
+  "dur": 2.47
+ },
+ {
+  "label": "Hook: what breaks",
+  "text": "Hook: what breaks",
+  "say": "One bad answer, one prompt injection, or one broken price feed, and the collateral is gone.",
+  "dur": 5.69
+ },
+ {
+  "label": "Hook: who is it",
+  "text": "Hook: who is it",
+  "say": "And on chain, an agent is just an account number. Nobody can see who it is, or who stands behind it.",
+  "dur": 6.1
+ },
+ {
+  "label": "Idea: no pool",
+  "text": "Idea: no pool",
+  "say": "Keyring Credit is lending on Hedera with no lending contract and no pool.",
+  "dur": 3.82
+ },
+ {
+  "label": "Idea: no deposits",
+  "text": "Idea: no deposits",
+  "say": "Lenders never deposit; they grant a native token allowance.",
+  "dur": 3.36
+ },
+ {
+  "label": "Idea: bounded terms",
+  "text": "Idea: bounded terms",
+  "say": "The model only proposes terms, and code bounds every one of them.",
+  "dur": 3.82
+ },
+ {
+  "label": "Idea: HCS log",
+  "text": "Idea: HCS log",
+  "say": "Every decision the agents make is written to H C S, in public, for anyone to check.",
+  "dur": 4.87
+ },
+ {
+  "label": "Idea: own processes",
+  "text": "Idea: own processes",
+  "say": "The oracles run as separate processes, each with its own key, posting right now.",
+  "dur": 4.44
+ },
+ {
+  "label": "How: escrow",
+  "text": "How: escrow",
+  "say": "Each loan's collateral sits in its own Hedera account, keyed two of three:",
+  "dur": 4.01
+ },
+ {
+  "label": "How: the keys",
+  "text": "How: the keys",
+  "say": "the borrower, the lender agent, and an oracle committee, where two of three oracles must sign.",
+  "dur": 5.39
+ },
+ {
+  "label": "How: no single agent",
+  "text": "How: no single agent",
+  "say": "Any two keys can move it. No single agent can.",
+  "dur": 2.67
+ },
+ {
+  "label": "How: safety exit",
+  "text": "How: safety exit",
+  "say": "Before any money moves, a safety exit is signed. It returns the collateral to the borrower after maturity, and runs only then.",
+  "dur": 7.31
+ },
+ {
+  "label": "How: ENS directory",
+  "text": "How: ENS directory",
+  "say": "And ENS is the only directory of who these agents are.",
+  "dur": 3.31
+ },
+ {
+  "label": "How: ENS records",
+  "text": "How: ENS records",
+  "say": "The escrow key is built from ENS records, so a wrong record means no loan.",
+  "dur": 4.32
+ },
+ {
+  "label": "Explore: escrow keys",
+  "text": "Explore: escrow keys",
+  "say": "On HashScan, the escrow's key is a real key list: two of three, with the committee's own two of three inside.",
+  "dur": 6.03
+ },
+ {
+  "label": "Explore: exit and open",
+  "text": "Explore: exit and open",
+  "say": "The exit's schedule lists who signed it, and the open moved five h-bar in, and test U S D C out.",
+  "dur": 6.0
+ },
+ {
+  "label": "Explore: ENS names",
+  "text": "Explore: ENS names",
+  "say": "In the ENS app, loan twenty nine's records lead to the lender agent's own name, and its records.",
+  "dur": 5.3
+ }
+]
