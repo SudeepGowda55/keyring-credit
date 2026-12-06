@@ -1,5 +1,6 @@
 import { chrome, $, $$, esc, KEYS, counters, reveals, engrave, reduced, tags, REPO as REPO_URL } from "./common";
 import run from "./data/run.json";
+import liveQuotes from "../../evidence/quotes-live.json";
 
 type Loan = (typeof run.loans)[number];
 const OUTCOME: Record<string, [string, string]> = { "loan-1": ["liquidated on an injected crash", KEYS.seize], "loan-2": ["repaid", KEYS.hold], "loan-3": ["safety exit", KEYS.borrower],
@@ -98,7 +99,12 @@ const liveFirst = () => {
     <h3>${priced.length} live quotes. ${atFloor.length ? `${atFloor.length} sat on the code's LTV floor${nearFloor.length ? `, ${nearFloor.length} next to it` : ""}.` : ""}</h3>
     <div class="dsplit"><div class="scroller"><table class="terms"><tr><th>loan</th><th>LTV</th><th>Liq.</th><th>APR</th><th>Term</th></tr>
       ${priced.map((l) => `<tr><td class="mono">${esc(ensShort(l))}</td><td class="ai">${l.terms!.ltv}</td><td class="ai">${l.terms!.liqLtv}</td><td class="ai">${l.terms!.aprPct}%</td><td class="ai">${l.terms!.termDays} d</td></tr>`).join("")}
-      ${priced[0].fixed ? `<tr><td>fixed rule</td><td>${priced[0].fixed.ltv}</td><td>${priced[0].fixed.liqLtv}</td><td>${priced[0].fixed.aprPct}%</td><td>${priced[0].fixed.termDays} d</td></tr>` : ""}</table></div>
+      ${priced[0].fixed ? `<tr><td>fixed rule</td><td>${priced[0].fixed.ltv}</td><td>${priced[0].fixed.liqLtv}</td><td>${priced[0].fixed.aprPct}%</td><td>${priced[0].fixed.termDays} d</td></tr>` : ""}</table>
+    <p class="label" style="margin-top:14px">QUOTES ON LIVE DATA, NO LOAN OPENED, GROQ GPT-OSS-120B</p>
+    <table class="terms"><tr><th>ask</th><th>LTV</th><th>Liq.</th><th>APR</th><th>Term</th></tr>
+      ${(liveQuotes as any[]).map(({ ask: a, reply: r }) => `<tr><td class="mono">${a.usdc} USDC / ${a.collateralHbar} HBAR, ${a.termDays} d${a.minLtv ? `, min LTV ${a.minLtv}` : ""}</td>${r.decision === "lend"
+        ? `<td class="ai">${r.terms.ltv}</td><td class="ai">${r.terms.liqLtv}</td><td class="ai">${r.terms.aprPct}%</td><td class="ai">${r.terms.termDays} d</td>` : `<td class="ai" colspan="4">declined</td>`}</tr>`).join("")}</table>
+    <p class="note">POST <a href="https://keyring-credit.vercel.app/api/quote" target="_blank" rel="noopener">/api/quote</a>, ${esc(String((liveQuotes as any[])[0]?.reply?.at ?? "").slice(0, 16).replace("T", " "))} UTC, HBAR $${(liveQuotes as any[])[0]?.reply?.market?.hbarUsd}: same prompt and code bounds as the lender agent, but the recorded lender above used gpt-5.4. Replies in <a href="${REPO_URL}/blob/main/evidence/quotes-live.json" target="_blank" rel="noopener">evidence/quotes-live.json</a>.</p></div>
     <div><p class="note">Honest reading: ${floor != null ? `the code allows LTV ${R.bounds!.ltv![0]} to ${R.bounds!.ltv![1]} (src/math.ts), and on the run's live market${vol30 != null ? ` (30-day realised volatility ${Math.round(vol30 * 1000) / 10}% annualised, from its terms message)` : ""} the model went to the bottom of that range: ` : ""}${floorQuote ? `its own reasoning on ${esc(ensShort(floorQuote.l))}: “${esc(floorQuote.q.trim().replace(/[.;]$/, ""))}”. ` : ""}So the live terms mostly show the floor, not fine pricing. Where the model did vary its numbers is the measured run below, on a calmer real series.</p>
     ${R.pricing ? `<p class="label" style="margin-top:14px">MEASURED SEPARATELY · ${esc(R.pricing.title.toUpperCase())}</p><p class="note">${esc(R.pricing.note)} From <a href="${REPO_URL}/blob/main/${R.pricing.source}" target="_blank" rel="noopener">${esc(R.pricing.source)}</a>; the stress rows are synthetic series, not market data.</p>
       <div class="scroller"><table class="terms ptable"><tr>${R.pricing.head.filter((_, i) => i !== 1).map((h) => `<th>${esc(h)}</th>`).join("")}</tr>

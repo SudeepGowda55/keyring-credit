@@ -1,0 +1,296 @@
+[
+{"ask": {"usdc":2,"collateralHbar":100,"termDays":3}, "reply": {
+ "quoteOnly": "a quote only: no loan is opened, nothing is signed, nothing is posted to HCS",
+ "decision": "lend",
+ "terms": {
+  "ltv": 0.405,
+  "liqLtv": 0.55,
+  "aprPct": 5,
+  "termDays": 3
+ },
+ "clamped": [],
+ "principalUsdc": 1.998675,
+ "interestUsdc": 0.000822,
+ "meetsRequirements": true,
+ "reasoning": "Loan 2 USDC vs $4.935 collateral → LTV=0.405 (within 0.2‑0.6). 3‑day 2σ drop ≈22% gives collateral $3.85 → LTV≈0.519 < liqLtv 0.55. APR 5% safe for short term. All limits met.",
+ "fixedRulesWouldSay": {
+  "ltv": 0.5,
+  "liqLtv": 0.75,
+  "aprPct": 10,
+  "termDays": 30,
+  "principalUsdc": 2,
+  "interestUsdc": 0.016439
+ },
+ "market": {
+  "hbarUsd": 0.04935,
+  "change7dPct": -5.3,
+  "change30dPct": -27,
+  "realisedVol30dAnnualised": 1.027,
+  "source": "coingecko live, 2026-12-06T11:52Z"
+ },
+ "request": {
+  "usdc": 2,
+  "collateralHbar": 100,
+  "collateralUsd": 4.94,
+  "requires": {
+   "minUsdc": 0.987,
+   "termDays": 3
+  }
+ },
+ "model": "openai/gpt-oss-120b",
+ "bounds": {
+  "ltv": [
+   0.2,
+   0.6
+  ],
+  "liqLtv": [
+   0.3,
+   0.85
+  ],
+  "aprPct": [
+   1,
+   40
+  ],
+  "termDays": [
+   1,
+   60
+  ]
+ },
+ "at": "2026-12-06T11:55:11.910Z"
+}}
+,
+{"ask": {"usdc":5,"collateralHbar":200,"termDays":14,"minLtv":0.3}, "reply": {
+ "quoteOnly": "a quote only: no loan is opened, nothing is signed, nothing is posted to HCS",
+ "decision": "lend",
+ "terms": {
+  "ltv": 0.5066,
+  "liqLtv": 0.65,
+  "aprPct": 12,
+  "termDays": 14
+ },
+ "clamped": [],
+ "principalUsdc": 5,
+ "interestUsdc": 0.023014,
+ "meetsRequirements": true,
+ "reasoning": "LTV=5/9.87=0.5066 (>=minLtv0.3, within 0.2-0.6). Daily vol≈5.4% (annualised1.027); 14‑day 1σ drop≈20% → LTV≈0.633 < liqLtv0.65 (>=ltv+0.10). APR12% within 1‑40, term14d OK.",
+ "fixedRulesWouldSay": {
+  "ltv": 0.5,
+  "liqLtv": 0.75,
+  "aprPct": 10,
+  "termDays": 30,
+  "principalUsdc": 4.935,
+  "interestUsdc": 0.040562
+ },
+ "market": {
+  "hbarUsd": 0.04935,
+  "change7dPct": -5.3,
+  "change30dPct": -27,
+  "realisedVol30dAnnualised": 1.027,
+  "source": "coingecko live, 2026-12-06T11:52Z"
+ },
+ "request": {
+  "usdc": 5,
+  "collateralHbar": 200,
+  "collateralUsd": 9.87,
+  "requires": {
+   "minUsdc": 2.961,
+   "termDays": 14,
+   "minLtv": 0.3
+  }
+ },
+ "model": "openai/gpt-oss-120b",
+ "bounds": {
+  "ltv": [
+   0.2,
+   0.6
+  ],
+  "liqLtv": [
+   0.3,
+   0.85
+  ],
+  "aprPct": [
+   1,
+   40
+  ],
+  "termDays": [
+   1,
+   60
+  ]
+ },
+ "at": "2026-12-06T11:52:50.263Z",
+ "cached": true
+}}
+,
+{"ask": {"usdc":10,"collateralHbar":150,"termDays":45,"minLtv":0.5}, "reply": {
+ "quoteOnly": "a quote only: no loan is opened, nothing is signed, nothing is posted to HCS",
+ "decision": "decline",
+ "reasoning": "Requested loan 10 USDC vs collateral $7.4025 gives LTV≈1.35 (>0.6 max). Even minLTV 0.5 would require only $3.70 loan. Term 45d with annualised vol 102.7% (~6.5% daily) implies ~43% possible move, unsafe. Hence no prudent terms within limits.",
+ "fixedRulesWouldSay": {
+  "ltv": 0.5,
+  "liqLtv": 0.75,
+  "aprPct": 10,
+  "termDays": 30,
+  "principalUsdc": 3.70125,
+  "interestUsdc": 0.030422
+ },
+ "market": {
+  "hbarUsd": 0.04935,
+  "change7dPct": -5.3,
+  "change30dPct": -27,
+  "realisedVol30dAnnualised": 1.027,
+  "source": "coingecko live, 2026-12-06T11:52Z"
+ },
+ "request": {
+  "usdc": 10,
+  "collateralHbar": 150,
+  "collateralUsd": 7.4,
+  "requires": {
+   "minUsdc": 3.70125,
+   "termDays": 45,
+   "minLtv": 0.5
+  }
+ },
+ "model": "openai/gpt-oss-120b",
+ "bounds": {
+  "ltv": [
+   0.2,
+   0.6
+  ],
+  "liqLtv": [
+   0.3,
+   0.85
+  ],
+  "aprPct": [
+   1,
+   40
+  ],
+  "termDays": [
+   1,
+   60
+  ]
+ },
+ "at": "2026-12-06T11:55:39.820Z"
+}}
+,
+{"ask": {"usdc":12,"collateralHbar":150,"termDays":60,"minLtv":0.55}, "reply": {
+ "quoteOnly": "a quote only: no loan is opened, nothing is signed, nothing is posted to HCS",
+ "decision": "lend",
+ "terms": {
+  "ltv": 0.55,
+  "liqLtv": 0.75,
+  "aprPct": 30,
+  "termDays": 60
+ },
+ "clamped": [],
+ "principalUsdc": 4.071375,
+ "interestUsdc": 0.200781,
+ "meetsRequirements": true,
+ "reasoning": "Collateral $7.4025, LTV 0.55 gives $4.0714≥minUsdc. Vol 30d annualised 1.027 → σ≈41.6% for 60d; 36% price drop (to hit 0.75 liqLTV) is ~0.86σ (~20% chance). APR 30% reflects risk. All params within hard limits.",
+ "fixedRulesWouldSay": {
+  "ltv": 0.5,
+  "liqLtv": 0.75,
+  "aprPct": 10,
+  "termDays": 30,
+  "principalUsdc": 3.70125,
+  "interestUsdc": 0.030422
+ },
+ "market": {
+  "hbarUsd": 0.04935,
+  "change7dPct": -5.3,
+  "change30dPct": -27,
+  "realisedVol30dAnnualised": 1.027,
+  "source": "coingecko live, 2026-12-06T11:52Z"
+ },
+ "request": {
+  "usdc": 12,
+  "collateralHbar": 150,
+  "collateralUsd": 7.4,
+  "requires": {
+   "minUsdc": 4.071375,
+   "termDays": 60,
+   "minLtv": 0.55
+  }
+ },
+ "model": "openai/gpt-oss-120b",
+ "bounds": {
+  "ltv": [
+   0.2,
+   0.6
+  ],
+  "liqLtv": [
+   0.3,
+   0.85
+  ],
+  "aprPct": [
+   1,
+   40
+  ],
+  "termDays": [
+   1,
+   60
+  ]
+ },
+ "at": "2026-12-06T11:55:56.091Z"
+}}
+,
+{"ask": {"usdc":20,"collateralHbar":200,"termDays":60,"minLtv":0.6}, "reply": {
+ "quoteOnly": "a quote only: no loan is opened, nothing is signed, nothing is posted to HCS",
+ "decision": "lend",
+ "terms": {
+  "ltv": 0.6,
+  "liqLtv": 0.75,
+  "aprPct": 25,
+  "termDays": 60
+ },
+ "clamped": [],
+ "principalUsdc": 5.922,
+ "interestUsdc": 0.24337,
+ "meetsRequirements": true,
+ "reasoning": "Collateral $9.87, loan $5.922 meets minUsdc 5.922 and minLtv 0.6 (LTV=0.6). LTV within 0.2‑0.6 limit. Set liqLtv 0.75 (>=0.6+0.10, within 0.3‑0.85). APR 25% (within 1‑40) offsets high realised vol 102.7% annualised for 60‑day term.",
+ "fixedRulesWouldSay": {
+  "ltv": 0.5,
+  "liqLtv": 0.75,
+  "aprPct": 10,
+  "termDays": 30,
+  "principalUsdc": 4.935,
+  "interestUsdc": 0.040562
+ },
+ "market": {
+  "hbarUsd": 0.04935,
+  "change7dPct": -5.3,
+  "change30dPct": -27,
+  "realisedVol30dAnnualised": 1.027,
+  "source": "coingecko live, 2026-12-06T11:52Z"
+ },
+ "request": {
+  "usdc": 20,
+  "collateralHbar": 200,
+  "collateralUsd": 9.87,
+  "requires": {
+   "minUsdc": 5.922,
+   "termDays": 60,
+   "minLtv": 0.6
+  }
+ },
+ "model": "openai/gpt-oss-120b",
+ "bounds": {
+  "ltv": [
+   0.2,
+   0.6
+  ],
+  "liqLtv": [
+   0.3,
+   0.85
+  ],
+  "aprPct": [
+   1,
+   40
+  ],
+  "termDays": [
+   1,
+   60
+  ]
+ },
+ "at": "2026-12-06T11:56:12.486Z"
+}}
+]
