@@ -13,7 +13,7 @@
 //     message -> ENS loan-N record written by the lender agent's per-run EVM key (funded and granted by the ENS owner, ENS_PK).
 //     Maturity is the full term (non-demo oracles accept nothing shorter); the exit fires one day later.
 // Env: NETWORK=testnet, TESTNET_OPERATOR_ID + OPERATOR_KEY (the operator), ENS_PK (ENS owner, open only), ENS_PARENT, OPENAI_API_KEY,
-// PRICE_SOURCE=coingecko, RUN_DIR=<run>/live. Sizes: LIVE_COLLATERAL_HBAR (default 5, at most 5), LIVE_BORROWER_SPARE_HBAR (3: what
+// PRICE_SOURCE=coingecko, RUN_DIR=<run>/live (a second loan: <run>/live2). Request: LIVE_ASK_LTV (0.6), LIVE_MIN_LTV (0.25: the least it takes). Sizes: LIVE_COLLATERAL_HBAR (default 5, at most 5), LIVE_BORROWER_SPARE_HBAR (3: what
 // the borrower can top up with), LIVE_TERM_DAYS (2), LIVE_RESERVE_HBAR (10: the operator keeps at least this much).
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { AccountAllowanceApproveTransaction, AccountId, Hbar, PrivateKey, PublicKey, TokenAssociateTransaction, TokenId, TopicId, TransactionId, TransferTransaction } from "@hashgraph/sdk";
@@ -36,11 +36,13 @@ const args = process.argv.slice(2);
 const [run, mode] = args;
 if (!run || !["prepare", "open"].includes(mode) || !existsSync(`${run}/accounts.json`)) throw new Error("usage: RUN_DIR=runs/<time>/live tsx scripts/live-loan.ts runs/<time> prepare|open");
 if (network !== "testnet") throw new Error("live-loan.ts runs on testnet only");
-if (runDir !== `${run}/live`) throw new Error(`set RUN_DIR=${run}/live (it is ${runDir}): the borrower's key and the loan go there, not into a fresh runs/ folder`);
+if (!new RegExp(`^${run}/live\\d*$`).test(runDir)) throw new Error(`set RUN_DIR=${run}/live (or ${run}/live2, ...: one loan per folder; it is ${runDir}): the borrower's key and the loan go there, not into a fresh runs/ folder`);
 const num = (k: string, d: number) => { const v = Number(process.env[k] ?? d); if (!Number.isFinite(v) || v < 0) throw new Error(`${k} must be a non-negative number`); return v; };
 const COLLATERAL = num("LIVE_COLLATERAL_HBAR", 5), SPARE = num("LIVE_BORROWER_SPARE_HBAR", 3), TERM = num("LIVE_TERM_DAYS", 2), RESERVE = num("LIVE_RESERVE_HBAR", 10);
 if (COLLATERAL > 5 || COLLATERAL < 1) throw new Error("LIVE_COLLATERAL_HBAR must be 1..5");
 if (![1, 2].includes(TERM)) throw new Error("LIVE_TERM_DAYS must be 1 or 2");
+const ASK_LTV = num("LIVE_ASK_LTV", 0.6), MIN_LTV = num("LIVE_MIN_LTV", 0.25); // the borrower's ask and the least it takes, as LTVs of its collateral
+if (ASK_LTV > 0.6 || MIN_LTV > ASK_LTV) throw new Error("need LIVE_MIN_LTV <= LIVE_ASK_LTV <= 0.6");
 const LENDER_HBAR = 4, ORACLE_HBAR = 2, KEEPER_HBAR = 0.7, KEEPER_USDC = 1 * U, ALLOWANCE = 1 * U; // targets, topped up only to these
 
 // ---------- the run's agents (keys read here, never printed) and the run ENS names today ----------
@@ -74,6 +76,8 @@ if (mode === "prepare") {
     legs.push([labelOf(c.m.name), c.m.account, await top(c.m.account, ORACLE_HBAR)]);
   }
   const borrowerHbar = COLLATERAL + SPARE + 2; // + association (~1), its topic (~0.4), its replies and top-up transfers
+  // a borrower already recorded in this folder (e.g. the first live loan's, copied here for a second loan) is topped up to the same target
+  if (existing) legs.push(["borrower", existing.id, await top(existing.id, borrowerHbar)]);
   const spend = legs.reduce((s, l) => s + l[2], 0) + (existing ? 0 : Math.round((borrowerHbar + 1.3) * H)) + 1.5 * H; // + create fee, allowance, transfers
   const opH = await hbarOf(operator.id);
   log(`operator ${operator.id}: ${opH / H} HBAR; this step moves up to ~${(spend / H).toFixed(2)} HBAR; reserve ${RESERVE} HBAR`);
@@ -126,25 +130,29 @@ const [month, snap] = await Promise.all([marketInputs(), liveSnapshot()]);
 const market = { ...month, spot: median(Object.values(snap.venues)), source: `${month.source}; spot = live venue median (${snap.source})` };
 const collateral = Math.round(COLLATERAL * H);
 const valueU = Math.floor(COLLATERAL * market.spot * U);
-const ask = Math.floor(valueU * 0.6), minUsdc = Math.floor(valueU * 0.25); // ask the most code allows (LTV 0.6): the model's LTV then sizes the loan
+const ask = Math.floor(valueU * ASK_LTV), minUsdc = Math.floor(valueU * MIN_LTV); // default: ask the most code allows (LTV 0.6), the model's LTV sizes the loan
 const note = `Live loan on testnet, run by the project's operator: ${COLLATERAL} HBAR collateral, ${TERM}-day term.`;
 log(`\n===== live loan: borrower ${borrower.id} offers ${COLLATERAL} HBAR (~$${(valueU / U).toFixed(4)} at ${market.spot}), needs >= ${minUsdc / U} USDC for ${TERM} days (${market.source}) =====`);
 const q = await quoteTerms(market, { usdc: ask, collateralTinybar: collateral, note, requires: { minUsdc, termDays: TERM } });
 const me = lenderAgent;
 if (q.decision === "decline") {
   log(`lender agent (${q.llm}) DECLINED: ${q.reasoning}`);
-  await publish(topic, me, { type: "decline", loan: "live-loan", model, llm: q.llm, collateralHbar: COLLATERAL, spot: market.spot, vol30d: market.vol30d, reasoning: q.reasoning });
+  const dec = await publish(topic, me, { type: "decline", loan: "live-loan", model, llm: q.llm, collateralHbar: COLLATERAL, spot: market.spot, vol30d: market.vol30d, reasoning: q.reasoning,
+    requires: { minUsdc: minUsdc / U, minLtv: MIN_LTV, termDays: TERM }, askUsdc: ask / U });
+  writeFileSync(`${runDir}/decline.json`, JSON.stringify({ topic: lenderTopic, seq: Number(dec.seq), llm: q.llm, reasoning: q.reasoning, spot: market.spot }, null, 1));
   process.exit(0);
 }
 log(`lender agent (${q.llm}) terms: ${JSON.stringify(q.terms)} | fixed rules would say ${JSON.stringify(q.fixed)}\n  reasoning: ${q.reasoning}${q.clamped.length ? `\n  clamped by code: ${q.clamped.join("; ")}` : ""}`);
-if (q.terms.termDays !== TERM) { log(`the model quoted ${q.terms.termDays} days; the borrower requires ${TERM}: not opening (nothing sent)`); process.exit(1); }
 const principal = principalFor(ask, collateral, market.spot, q.terms.ltv);
-if (principal < minUsdc) { log(`principal ${principal / U} USDC is under the borrower's ${minUsdc / U}: not opening (nothing sent)`); process.exit(1); }
 const interest = interestFor(principal, q.terms.aprPct, q.terms.termDays);
 const legs: Leg[] = [{ lender: operator.id, amount: principal }];
 const owed: Leg[] = [{ lender: operator.id, amount: principal + interest }];
 await publish(topic, me, { type: "terms", loan: "live-loan", model, llm: q.llm, terms: q.terms, clamped: q.clamped, fixedRulesWouldSay: q.fixed, principalUsdc: principal / U,
-  interestUsdc: interest / U, spot: market.spot, vol30d: market.vol30d, lender: `operator ${operator.id} (operator-run live loan)`, reasoning: q.reasoning });
+  interestUsdc: interest / U, spot: market.spot, vol30d: market.vol30d, lender: `operator ${operator.id} (operator-run live loan)`, reasoning: q.reasoning,
+  requires: { minUsdc: minUsdc / U, minLtv: MIN_LTV, termDays: TERM }, askUsdc: ask / U });
+// the model's quote is on HCS above either way; the borrower walks away from terms outside its hard requirements
+if (q.terms.termDays !== TERM) { log(`the model quoted ${q.terms.termDays} days; the borrower requires ${TERM}: not opening (nothing sent)`); process.exit(1); }
+if (principal < minUsdc) { log(`principal ${principal / U} USDC is under the borrower's ${minUsdc / U}: not opening (nothing sent)`); process.exit(1); }
 
 const lid = await identityProblems(dir);
 if (lid.problems.length) throw new Error(`lender agent refuses: ${lid.problems.join("; ")}`);
