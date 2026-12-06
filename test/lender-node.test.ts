@@ -3,10 +3,10 @@
 // round may become a liquidation, and the price a seizure is sized at so every signer's own check accepts it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { afterRound, decideLoan, DEFAULTS, foreignSecrets, isSecretEnv, LOAN_KEYS, loanFromRecords, nearLine, openFromMessage, seizePrice, watchTrigger,
+import { afterRound, decideLoan, DEFAULTS, foreignSecrets, isSecretEnv, liquidationLegs, LOAN_KEYS, loanFromRecords, nearLine, openFromMessage, seizePrice, watchTrigger,
   type LoanInput, type WatchMsg } from "../src/agents/lender-policy.ts";
 import { allocate, formatOwed, interestFor, LIVE_SEIZE_SLACK, liquidationPlan, liquidationProblems, PRICE_TOLERANCE } from "../src/math.ts";
-import { bindLoan, openMemo, openMessage } from "../src/checks.ts";
+import { bindLoan, liquidationLegsProblems, openMemo, openMessage, repaymentFrom, unpaid } from "../src/checks.ts";
 
 const TOPIC = "0.0.11750358";
 const recs = {
@@ -69,7 +69,10 @@ test("watch votes do not fire: one member only, a later hold, another loan, a no
     "a round vote is not a watch vote");
 });
 
-const base: LoanInput = { open: true, ltv: 0.3, liqLtv: 0.6, nowSec: now, maturitySec: now + 86_400, debtUsdc: 500_000, repaidUsdc: 0,
+// a 0.5 USDC loan from two lenders; repaid(x, y): x and y micro-USDC paid to them, tagged to this loan
+const OWED = [{ acct: "0.0.1001", amount: 300_000 }, { acct: "0.0.1002", amount: 200_000 }];
+const repaid = (x: number, y: number) => repaymentFrom([{ acct: OWED[0].acct, amount: x }, { acct: OWED[1].acct, amount: y }], OWED);
+const base: LoanInput = { open: true, ltv: 0.3, liqLtv: 0.6, nowSec: now, maturitySec: now + 86_400, debtUsdc: 500_000, repayment: unpaid(OWED),
   watch: { fire: false, liquidate: [] }, lastRoundSec: 0, pendingSchedule: false, exitExpirySec: now + 2 * 86_400, keeperShortBy: 0 };
 
 test("healthy loan: nothing to do, and the reason names the LTV and the line", () => {
@@ -93,16 +96,20 @@ test("watch trigger opens a round even on a healthy-looking LTV (the oracles' ow
   assert.match(d.why, /oracle-a \+ oracle-b/);
 });
 
-test("maturity default (the oracles' own rule, src/checks.ts maturityVote): matured with nothing repaid opens a round; any repayment, or an unreadable ledger, does not", () => {
+test("maturity default (the oracles' own rule, src/checks.ts maturityVote): matured and not paid in full opens a round; paid in full, or an unreadable ledger, does not", () => {
   const past = { ...base, maturitySec: now - 600 };
   assert.deepEqual([decideLoan(past).act, decideLoan(past).trigger], ["round", "maturity"]);
   assert.match(decideLoan(past).why, /DEFAULT: matured/);
-  assert.equal(decideLoan({ ...past, repaidUsdc: 500_000 }).act, "none", "repaid in full (directly to the lenders): wait for the exit");
-  assert.match(decideLoan({ ...past, repaidUsdc: 500_000 }).why, /not a default/);
-  assert.equal(decideLoan({ ...past, repaidUsdc: 1 }).act, "none", "partly repaid: a liquidation would pay the lenders twice; the oracles refuse it");
-  assert.equal(decideLoan({ ...past, repaidUsdc: null }).act, "none");
-  assert.match(decideLoan({ ...past, repaidUsdc: null }).why, /fail closed/);
-  assert.equal(decideLoan({ ...past, repaidUsdc: 0, exitExpirySec: now + 60 }).act, "none", "the exit is about to return the collateral: it wins");
+  assert.equal(decideLoan({ ...past, repayment: repaid(300_000, 200_000) }).act, "none", "repaid in full (directly to the lenders, tagged): wait for the exit");
+  assert.match(decideLoan({ ...past, repayment: repaid(300_000, 200_000) }).why, /not a default/);
+  assert.equal(decideLoan({ ...past, repayment: repaid(400_000, 200_000) }).act, "none", "over-repaid");
+  // dust or partial repayment no longer blocks the default: the round opens, and only the unpaid rest is liquidated
+  assert.deepEqual([decideLoan({ ...past, repayment: repaid(1, 0) }).act, decideLoan({ ...past, repayment: repaid(1, 0) }).trigger], ["round", "maturity"]);
+  assert.match(decideLoan({ ...past, repayment: repaid(300_000, 0) }).why, /repaid only 0\.3 of 0\.5 USDC .* liquidate the unpaid 0\.2 USDC by rule/);
+  assert.equal(decideLoan({ ...past, repayment: repaid(500_000, 0) }).act, "round", "overpaying one lender does not pay the other");
+  assert.equal(decideLoan({ ...past, repayment: null }).act, "none");
+  assert.match(decideLoan({ ...past, repayment: null }).why, /fail closed/);
+  assert.equal(decideLoan({ ...past, exitExpirySec: now + 60 }).act, "none", "the exit is about to return the collateral: it wins");
 });
 
 test("no round when the loan is closed, a schedule is pending, the exit is about due, in cooldown, or the keeper cannot pay", () => {
@@ -121,7 +128,7 @@ test("no round when the loan is closed, a schedule is pending, the exit is about
 test("after a round: liquidate only on the committee's liquidate decision with enough signers AND the code gate", () => {
   // debt 0.5 USDC against 20 HBAR: at $0.04 the LTV is 0.625 (past a 0.6 line), at $0.05 it is 0.5
   const r = { decision: "liquidate", signers: ["oracle-a", "oracle-b"], threshold: 2, debtUsdc: 500_000, escrowTinybar: 20e8, price: 0.04, liqLtv: 0.6,
-    nowSec: now, maturitySec: now + 3600, repaidUsdc: 0 };
+    nowSec: now, maturitySec: now + 3600, repayment: unpaid(OWED) };
   assert.equal(afterRound(r).liquidate, true);
   assert.equal(afterRound({ ...r, decision: "hold" }).liquidate, false);
   assert.equal(afterRound({ ...r, signers: ["oracle-a"] }).liquidate, false);
@@ -129,8 +136,23 @@ test("after a round: liquidate only on the committee's liquidate decision with e
   assert.equal(gate.liquidate, false);
   assert.match(gate.why, /code gate refuses: code gate: LTV 0\.500/);
   assert.equal(afterRound({ ...r, price: 0.05, maturitySec: now - 1 }).liquidate, true, "matured and unpaid passes the gate on a healthy LTV");
-  assert.equal(afterRound({ ...r, price: 0.05, maturitySec: now - 1, repaidUsdc: null }).liquidate, false, "matured, ledger unreadable: no");
-  assert.match(afterRound({ ...r, repaidUsdc: 100 }).why, /pay them twice/);
+  assert.equal(afterRound({ ...r, price: 0.05, maturitySec: now - 1, repayment: null }).liquidate, false, "matured, ledger unreadable: no");
+  assert.equal(afterRound({ ...r, repayment: null }).liquidate, true, "a breach with the ledger unreadable: yes (full owed legs)");
+  assert.match(afterRound({ ...r, repayment: repaid(300_000, 200_000) }).why, /pay them twice/);
+  assert.equal(afterRound({ ...r, repayment: repaid(1, 0) }).liquidate, true, "dust + crash: liquidate");
+  assert.equal(afterRound({ ...r, price: 0.05, maturitySec: now - 1, repayment: repaid(300_000, 0) }).liquidate, true, "partial + matured: liquidate the rest");
+});
+
+test("a liquidation pays each lender its unpaid rest, and the oracles accept those legs", () => {
+  assert.deepEqual(liquidationLegs(OWED, unpaid(OWED)), { legs: OWED, debtUsdc: 500_000 });
+  assert.deepEqual(liquidationLegs(OWED, null), { legs: OWED, debtUsdc: 500_000 }, "ledger unreadable: the full owed legs");
+  assert.deepEqual(liquidationLegs(OWED, repaid(1, 0)), { legs: [{ acct: "0.0.1001", amount: 299_999 }, OWED[1]], debtUsdc: 499_999 });
+  assert.deepEqual(liquidationLegs(OWED, repaid(300_000, 50_000)), { legs: [{ acct: "0.0.1002", amount: 150_000 }], debtUsdc: 150_000 });
+  // the oracle read the ledger a moment later and saw one more payment: the lender agent's (larger) legs are still accepted
+  const lender = liquidationLegs(OWED, repaid(300_000, 50_000)).legs;
+  assert.deepEqual(liquidationLegsProblems(lender, { owed: OWED, remaining: repaid(300_000, 60_000).remaining }), []);
+  // the other way round (the lender agent's legs smaller than the oracle's remainder): refused
+  assert.equal(liquidationLegsProblems(liquidationLegs(OWED, repaid(300_000, 60_000)).legs, { owed: OWED, remaining: repaid(300_000, 50_000).remaining }).length, 1);
 });
 
 // The seizure the lender agent schedules must pass every signer's own liquidationProblems check, priced at that signer's own median.

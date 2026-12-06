@@ -2,13 +2,13 @@
 // Who the lender agent and the committee are (keys, accounts, threshold) comes from the ENS directory, never from code.
 import { AccountCreateTransaction, AccountId, AccountInfoQuery, Hbar, Key, KeyList, PrivateKey, PublicKey, ScheduleCreateTransaction,
   ScheduleInfoQuery, Timestamp, TokenId, TransactionId, TransactionRecordQuery, TransferTransaction } from "@hashgraph/sdk";
-import { client, exec, log, mirror, mirrorBase, mirrorTx, Party } from "./hedera.ts";
+import { bareClient, client, exec, log, mirror, mirrorBase, mirrorTx, Party } from "./hedera.ts";
 import type { Directory } from "./ens.ts";
 import { identityProblems } from "./identity.ts";
 import { exitSignatureProblems } from "./exitcheck.ts";
-import { guardianExitProblems, keyFingerprint, OPEN_MEMO, openMemo, openTxFromMirror, repaidToLenders, scheduleFacts, type OpenTx } from "./checks.ts";
+import { guardianExitProblems, keyFingerprint, OPEN_MEMO, openMemo, openTxFromMirror, repaymentOf, repayMemo, scheduleFacts, type OpenTx, type Repayment } from "./checks.ts";
 import type { Owed } from "./math.ts";
-export { MIN_EXIT_LEAD_SECONDS, openMessage } from "./checks.ts";
+export { MIN_EXIT_LEAD_SECONDS, openMessage, repayMemo } from "./checks.ts";
 
 // The escrow pays the exit's own fee at execution, so the exit cannot be for the full balance (probe: full-balance exit fails).
 export const EXIT_FEE_RESERVE = Number(process.env.EXIT_FEE_RESERVE_TINYBAR ?? 5_000_000); // 0.05 HBAR
@@ -37,7 +37,7 @@ export async function createExit(escrow: AccountId, borrower: AccountId, amount:
   const r = await exec(`schedule safety exit ${amount / 1e8} HBAR at ${new Date(expirySec * 1000).toISOString()}`, new ScheduleCreateTransaction()
     .setScheduledTransaction(inner).setWaitForExpiry(true).setExpirationTime(new Timestamp(expirySec, 0)).setPayerAccountId(escrow)
     .setScheduleMemo("keyring-credit safety exit").setTransactionId(TransactionId.generate(lender.id)),
-    [lender.key, ...committeeSigners.map((o) => o.key)]);
+    [lender.key, ...committeeSigners.map((o) => o.key)], bareClient); // no operator: the exit carries only these signatures
   if (!r.ok) throw new Error(`exit schedule failed: ${r.status}`);
   log(`  exit schedule ${r.receipt!.scheduleId} (scheduled tx ${r.receipt!.scheduledTransactionId})`);
   return { scheduleId: r.receipt!.scheduleId!, scheduledTxId: r.receipt!.scheduledTransactionId! };
@@ -73,8 +73,9 @@ export function openLoan(o: { usdc: TokenId; escrow: AccountId; borrower: Party;
 }
 
 // Repay: ONE atomic transfer. Borrower USDC -> lenders, whole escrow balance -> borrower. Borrower + lender agent = 2 of 3.
+// The memo names the escrow (src/checks.ts repayMemo), so the agents count this payment for this loan only.
 export function repayLoan(o: { usdc: TokenId; escrow: AccountId; escrowBalance: number; borrower: Party; owed: Leg[]; lender: Party }) {
-  const tx = new TransferTransaction().setTransactionId(TransactionId.generate(o.borrower.id)).setTransactionMemo("keyring-credit repay")
+  const tx = new TransferTransaction().setTransactionId(TransactionId.generate(o.borrower.id)).setTransactionMemo(repayMemo(o.escrow.toString()))
     .addHbarTransfer(o.escrow, Hbar.fromTinybars(-o.escrowBalance)).addHbarTransfer(o.borrower.id, Hbar.fromTinybars(o.escrowBalance))
     .addTokenTransfer(o.usdc, o.borrower.id, -o.owed.reduce((s, l) => s + l.amount, 0));
   for (const l of o.owed) tx.addTokenTransfer(o.usdc, l.lender, l.amount);
@@ -98,7 +99,7 @@ export function liquidationBody(o: LiquidationArgs) {
 export async function scheduleLiquidation(o: LiquidationArgs) {
   const r = await exec("schedule LIQUIDATION (escrow HBAR -> keeper, keeper USDC -> lenders, remainder -> borrower), signed by lender agent + keeper",
     new ScheduleCreateTransaction().setScheduledTransaction(liquidationBody(o)).setPayerAccountId(o.lender.id).setScheduleMemo("keyring-credit liquidation")
-      .setTransactionId(TransactionId.generate(o.lender.id)), [o.lender.key, o.keeper.key]);
+      .setTransactionId(TransactionId.generate(o.lender.id)), [o.lender.key, o.keeper.key], bareClient); // no operator: only the lender agent + keeper sign
   if (!r.ok) throw new Error(`liquidation schedule failed: ${r.status}`);
   return { scheduleId: r.receipt!.scheduleId!, scheduledTxId: r.receipt!.scheduledTransactionId! };
 }
@@ -117,12 +118,23 @@ export async function openTxFacts(txId: string): Promise<OpenTx | null> {
     hbar: rec.transfers.map((t) => ({ acct: t.accountId.toString(), amount: t.amount.toTinybars().toNumber() })), tokens };
 }
 
-/** Micro-USDC the borrower has paid its loan's lenders since the open (consensus timestamp "sec.nanos"), from the mirror node's
- *  record of every transaction the borrower took part in. null where there is no mirror node (local) or it cannot be read. */
-export async function borrowerRepaidUsdc(o: { borrower: string; token: string; owed: Owed; sinceConsensus: string }): Promise<number | null> {
+/** What the borrower has paid back on ONE loan since its open (consensus timestamp "sec.nanos"), per lender (src/checks.ts
+ *  repaymentOf: only payments tagged to `escrow` count), from the mirror node's record of every transaction the borrower took
+ *  part in. null where there is no mirror node (local) or it cannot be read. */
+export async function loanRepayment(o: { borrower: string; token: string; owed: Owed; escrow: string; sinceConsensus: string }): Promise<Repayment | null> {
+  const rows = await borrowerRows(o.borrower, o.sinceConsensus);
+  return rows && repaymentOf(rows, o);
+}
+/** Micro-USDC counted toward the loan's owed legs (loanRepayment().paidUsdc). Without `escrow`, every payment from the borrower
+ *  to these lenders since the open counts: right only when the borrower has no other loan with them. */
+export async function borrowerRepaidUsdc(o: { borrower: string; token: string; owed: Owed; sinceConsensus: string; escrow?: string }): Promise<number | null> {
+  const rows = await borrowerRows(o.borrower, o.sinceConsensus);
+  return rows && repaymentOf(rows, { ...o, escrow: o.escrow ?? null }).paidUsdc;
+}
+async function borrowerRows(borrower: string, sinceConsensus: string): Promise<any[] | null> {
   if (!mirrorBase) return null;
   const rows: any[] = [];
-  let path: string | null = `/api/v1/transactions?account.id=${o.borrower}&timestamp=gt:${o.sinceConsensus}&order=asc&limit=100`;
+  let path: string | null = `/api/v1/transactions?account.id=${borrower}&timestamp=gt:${sinceConsensus}&order=asc&limit=100`;
   for (let page = 0; path && page < 20; page++) {
     const r: { status: number; body: any } = await mirror<any>(path);
     if (r.status !== 200 || !r.body) return null;
@@ -130,7 +142,7 @@ export async function borrowerRepaidUsdc(o: { borrower: string; token: string; o
     path = r.body.links?.next ?? null;
   }
   if (path) return null; // more than 2000 transactions: do not guess
-  return repaidToLenders(rows, o);
+  return rows;
 }
 
 /** Who has signed a schedule and when it ran: the mirror node off-local (free, with timestamps), the network locally. */

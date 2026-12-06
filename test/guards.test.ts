@@ -1,13 +1,16 @@
 // The guards an oracle and the borrower apply before anything is signed (src/checks.ts), and the seizure price (src/math.ts):
 //   - a loan's ENS records are believed only where they match the lender agent's first HCS open message and the open transaction
-//   - the code gate: no liquidation without a median breach at the oracle's own price, or a matured loan with lenders unpaid
+//   - the code gate: no liquidation without a breach at the oracle's own price, or a matured loan with lenders not paid in full
+//   - repayment counted per loan (tagged to its escrow) and per lender; a partial repayment liquidates only the unpaid rest
+//   - a live round is answered (quorum, or explicit own-data refusals); an oracle's seat on the committee
 //   - a live seizure is sized so that no signer refuses it, whichever way the prices differ
 //   - the safety exit, as the guardian and as an oracle check it
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { KeyList, PrivateKey } from "@hashgraph/sdk";
-import { bindLoan, earlyMaturityProblem, openMemo, guardianExitProblems, keyContains, keyFingerprint, liquidationGateProblem, maturityVote, MIN_EXIT_LEAD_SECONDS, openMessage,
-  openTxFromMirror, oracleExitProblems, repaidToLenders, scheduleFacts, type OpenTx, type ScheduleFacts } from "../src/checks.ts";
+import { bindLoan, committeeOutcome, earlyMaturityProblem, openMemo, guardianExitProblems, keyContains, keyFingerprint, liquidationGateProblem, liquidationLegsProblems,
+  liveQuorumProblem, maturityVote, MIN_EXIT_LEAD_SECONDS, openMessage, openTxFromMirror, oracleExitProblems, repaidToLenders, repaymentFrom, repaymentOf, repayMemo,
+  scheduleFacts, seatDecision, unpaid, type OpenTx, type ScheduleFacts } from "../src/checks.ts";
 import { allocate, formatOwed, interestFor, LIVE_SEIZE_SLACK, liquidationPlan, liquidationProblems, PRICE_TOLERANCE, seizurePrice } from "../src/math.ts";
 import { admitSnapshot } from "../src/market.ts";
 
@@ -164,51 +167,174 @@ test("item 1: a mirror-node transaction row parses into the facts the binding re
 
 // ---------------------------------------------------------------- item 6 / item 2: the code gate, default, repayment ------------
 const crash = 0.024, spot = 0.046, bal = 40e8;
+const none = unpaid(owed);
+/** `paid`: micro-USDC paid to [L1, L2]. */
+const rep = (p1: number, p2: number) => repaymentFrom([{ acct: L1, amount: p1 }, { acct: L2, amount: p2 }], owed);
+const dust = rep(1, 0), partial = rep(owed[0].amount, 0), full = rep(owed[0].amount, owed[1].amount), over = rep(owed[0].amount + 9, owed[1].amount + 9);
 const gate = (o: Partial<Parameters<typeof liquidationGateProblem>[0]> = {}) => liquidationGateProblem({ debtUsdc: debt, escrowTinybar: bal, price: spot,
-  liqLtv: 0.45, nowSec: openSec + 60, maturitySec: maturity, repaidUsdc: 0, ...o });
+  liqLtv: 0.45, nowSec: openSec + 60, maturitySec: maturity, repayment: none, ...o });
+const mv = (nowSec: number, repayment: ReturnType<typeof rep> | null) => maturityVote({ nowSec, maturitySec: maturity, repayment, debtUsdc: debt });
 
 test("item 6: a healthy loan before maturity is never liquidated, whatever the votes", () => {
   assert.match(gate()!, /code gate: LTV 0\.30\d at my price 0\.046 is under the liquidation line 0\.45/);
-  assert.match(gate({ repaidUsdc: null })!, /code gate/);
+  assert.match(gate({ repayment: null })!, /code gate/);
+  assert.match(gate({ repayment: dust })!, /code gate/);
 });
 
 test("item 6: a median breach at the oracle's own price passes the gate", () => {
   const breach = (debt * 100) / (bal * 0.45); // the price where LTV = liqLtv exactly
   assert.equal(gate({ price: breach }), null);
   assert.equal(gate({ price: crash }), null);
-  assert.equal(gate({ price: crash, repaidUsdc: null }), null); // locally there is no mirror node: the breach alone decides
+  assert.equal(gate({ price: crash, repayment: null }), null); // locally there is no mirror node: the breach alone decides
   assert.match(gate({ price: breach * 1.0001 })!, /under the liquidation line/);
 });
 
-test("item 6 / item 2: past maturity, the gate passes only with the lenders unpaid on the ledger", () => {
+test("repayment: zero, dust + crash, partial, full, over-repayment, null ledger: only a loan paid in full is never liquidated", () => {
+  // zero: matured -> default; crash -> breach
   assert.equal(gate({ nowSec: maturity }), null);
-  assert.match(gate({ nowSec: maturity, repaidUsdc: null })!, /could not read the ledger/);
-  assert.match(gate({ nowSec: maturity, repaidUsdc: 1 })!, /already paid the lenders 0\.000001 USDC since the open: a liquidation would pay them twice/);
-  assert.match(gate({ price: crash, repaidUsdc: debt })!, /would pay them twice/); // repaid directly, then the price crashed: no
+  assert.equal(mv(maturity, none)!.vote, "liquidate");
+  // dust (1 micro-USDC) no longer blocks anything: a crash is liquidated, and so is a matured loan
+  assert.equal(gate({ price: crash, repayment: dust }), null, "dust + crash: liquidate");
+  assert.equal(gate({ nowSec: maturity, repayment: dust }), null, "dust + matured: liquidate");
+  assert.equal(mv(maturity, dust)!.vote, "liquidate");
+  assert.match(mv(maturity, dust)!.reason, /^DEFAULT: matured at .* repaid only 0\.000001 of .* liquidate the unpaid .* by rule$/);
+  assert.deepEqual(dust.remaining, [{ acct: L1, amount: owed[0].amount - 1 }, owed[1]]);
+  // partial: L1 paid in full, L2 nothing: liquidated, and only L2's leg is still owed
+  assert.equal(gate({ nowSec: maturity, repayment: partial }), null);
+  assert.equal(mv(maturity, partial)!.vote, "liquidate");
+  assert.deepEqual(partial.remaining, [owed[1]]);
+  assert.equal(partial.remainingUsdc, owed[1].amount);
+  // the LTV is measured on what is still owed: half the debt repaid, a price that breaches the full debt no longer breaches the rest
+  const breachFull = (debt * 100) / (bal * 0.45) * 0.99;
+  assert.equal(gate({ price: breachFull }), null);
+  assert.match(gate({ price: breachFull, repayment: partial })!, /under the liquidation line/);
+  // full and over-repayment: never liquidated, whatever the price or the clock
+  for (const r of [full, over]) {
+    assert.equal(r.settled, true);
+    assert.deepEqual(r.remaining, []);
+    assert.match(gate({ price: crash, repayment: r })!, /already repaid the lenders in full .* would pay them twice/);
+    assert.match(gate({ nowSec: maturity, repayment: r })!, /would pay them twice/);
+    assert.equal(mv(maturity + 9, r)!.vote, "hold");
+    assert.match(mv(maturity + 9, r)!.reason, /not a default/);
+  }
+  assert.equal(over.paidUsdc, debt, "over-repayment is capped at each lender's owed leg");
+  // overpaying one lender does not pay the other
+  const lopsided = rep(debt, 0);
+  assert.equal(lopsided.settled, false);
+  assert.deepEqual(lopsided.remaining, [owed[1]]);
+  // null ledger: the maturity rule holds (fail closed; the exit returns the collateral), a breach is still liquidated
+  assert.match(gate({ nowSec: maturity, repayment: null })!, /could not read the ledger/);
+  assert.equal(mv(maturity, null)!.vote, "hold");
+  assert.match(mv(maturity, null)!.reason, /fail closed/);
+  assert.equal(gate({ price: crash, repayment: null }), null);
 });
 
 test("item 2: a matured, unpaid loan is a default: the oracle votes liquidate by rule; before maturity the model decides", () => {
-  assert.equal(maturityVote({ nowSec: maturity - 1, maturitySec: maturity, repaidUsdc: 0, debtUsdc: debt }), null);
-  assert.equal(maturityVote({ nowSec: maturity, maturitySec: maturity, repaidUsdc: 0, debtUsdc: debt })!.vote, "liquidate");
-  assert.match(maturityVote({ nowSec: maturity, maturitySec: maturity, repaidUsdc: 0, debtUsdc: debt })!.reason, /^DEFAULT: matured at .* liquidate by rule$/);
-  assert.equal(maturityVote({ nowSec: maturity + 9, maturitySec: maturity, repaidUsdc: 5, debtUsdc: debt })!.vote, "hold");
-  assert.equal(maturityVote({ nowSec: maturity + 9, maturitySec: maturity, repaidUsdc: null, debtUsdc: debt })!.vote, "hold");
+  assert.equal(mv(maturity - 1, none), null);
+  assert.equal(mv(maturity - 1, dust), null);
+  assert.equal(mv(maturity, none)!.vote, "liquidate");
+  assert.match(mv(maturity, none)!.reason, /^DEFAULT: matured at .* liquidate by rule$/);
 });
 
-test("item 2: repayment is what the borrower itself paid the loan's lenders, read from the ledger", () => {
-  const row = (result: string, ...tt: [string, string, number][]) => ({ result, token_transfers: tt.map(([token_id, account, amount]) => ({ token_id, account, amount })) });
-  const opts = { borrower, token: usdc, owed };
+const row = (result: string, memo: string | null, tt: [string, string, number][], hbar: [string, number][] = []) => ({ result,
+  memo_base64: memo === null ? "" : Buffer.from(memo).toString("base64"),
+  transfers: hbar.map(([account, amount]) => ({ account, amount })), token_transfers: tt.map(([token_id, account, amount]) => ({ token_id, account, amount })) });
+const payBoth = (memo: string | null, hbar: [string, number][] = []) => row("SUCCESS", memo, [[usdc, borrower, -debt], [usdc, L1, owed[0].amount], [usdc, L2, owed[1].amount]], hbar);
+
+test("item 2 / auditor-2: repayment is what the borrower itself paid this loan's lenders, tagged to this loan, read from the ledger", () => {
+  const opts = { borrower, token: usdc, owed, escrow };
   assert.equal(repaidToLenders([], opts), 0);
-  // the open itself (borrower receives), a liquidation (the keeper pays), a failed payment, another token, a payment to a stranger
+  // the open itself (borrower receives), a liquidation (the keeper pays), a failed payment, another token, a payment to a stranger,
+  // a payment someone else co-funds: none counts, even with this loan's memo
+  const m = repayMemo(escrow);
   assert.equal(repaidToLenders([
-    row("SUCCESS", [usdc, L1, -330_127], [usdc, borrower, 330_127]),
-    row("SUCCESS", [usdc, keeper, -debt], [usdc, L1, owed[0].amount], [usdc, L2, owed[1].amount]),
-    row("INSUFFICIENT_TOKEN_BALANCE", [usdc, borrower, -debt], [usdc, L1, owed[0].amount], [usdc, L2, owed[1].amount]),
-    row("SUCCESS", ["0.0.3999", borrower, -5], ["0.0.3999", L1, 5]),
-    row("SUCCESS", [usdc, borrower, -7], [usdc, "0.0.6666", 7]),
+    row("SUCCESS", "keyring-credit open terms 0.35/0.45/12/14", [[usdc, L1, -330_127], [usdc, borrower, 330_127]]),
+    row("SUCCESS", "keyring-credit liquidate", [[usdc, keeper, -debt], [usdc, L1, owed[0].amount], [usdc, L2, owed[1].amount]], [[escrow, -bal], [keeper, bal]]),
+    row("INSUFFICIENT_TOKEN_BALANCE", m, [[usdc, borrower, -debt], [usdc, L1, owed[0].amount], [usdc, L2, owed[1].amount]]),
+    row("SUCCESS", m, [["0.0.3999", borrower, -5], ["0.0.3999", L1, 5]]),
+    row("SUCCESS", m, [[usdc, borrower, -7], [usdc, "0.0.6666", 7]]),
+    row("SUCCESS", m, [[usdc, borrower, -50], [usdc, "0.0.7777", -50], [usdc, L1, 100]]),
   ], opts), 0);
-  assert.equal(repaidToLenders([row("SUCCESS", [usdc, borrower, -debt], [usdc, L1, owed[0].amount], [usdc, L2, owed[1].amount])], opts), debt); // loan 3's direct pay
-  assert.equal(repaidToLenders([row("SUCCESS", [usdc, borrower, -100], [usdc, L2, 100])], opts), 100);
+  assert.equal(repaidToLenders([payBoth(m)], opts), debt, "a direct pay tagged with this loan's escrow");
+  assert.equal(repaidToLenders([payBoth("keyring-credit repay", [[escrow, -bal], [borrower, bal]])], opts), debt, "the atomic repay (it empties this escrow)");
+  assert.equal(repaidToLenders([row("SUCCESS", m, [[usdc, borrower, -100], [usdc, L2, 100]])], opts), 100);
+  // untagged, or tagged for another escrow: not this loan's repayment
+  assert.equal(repaidToLenders([payBoth(null)], opts), 0, "an untagged direct pay counts for nothing");
+  assert.equal(repaidToLenders([payBoth("keyring-credit repay")], opts), 0);
+  assert.equal(repaidToLenders([payBoth(repayMemo("0.0.20011"))], opts), 0, "exact memo match: 0.0.20011 is not 0.0.2001");
+  assert.equal(repaidToLenders([payBoth(`${m}1`)], opts), 0);
+  // escrow null (legacy, per borrower): every borrower payment to these lenders counts
+  assert.equal(repaidToLenders([payBoth(null)], { ...opts, escrow: null }), debt);
+});
+
+test("auditor-2: two loans, one borrower, the same lenders: each loan counts only its own repayment", () => {
+  const escrowB = "0.0.2101", owedB = [{ acct: L1, amount: 100_000 }, { acct: L2, amount: 50_000 }];
+  const repayA = payBoth(null, [[escrow, -bal], [borrower, bal]]); // loan A's atomic repay: it empties escrow A
+  const payB = row("SUCCESS", repayMemo(escrowB), [[usdc, borrower, -150_000], [usdc, L1, 100_000], [usdc, L2, 50_000]]);
+  const rows = [repayA, payB];
+  const a = repaymentOf(rows, { borrower, token: usdc, owed, escrow }), b = repaymentOf(rows, { borrower, token: usdc, owed: owedB, escrow: escrowB });
+  assert.equal(a.settled, true);
+  assert.equal(a.paidUsdc, debt);
+  assert.equal(b.settled, true);
+  assert.equal(b.paidUsdc, 150_000);
+  // loan B unpaid: loan A's repay must not make it look paid (the per-borrower count did)
+  const b2 = repaymentOf([repayA], { borrower, token: usdc, owed: owedB, escrow: escrowB });
+  assert.equal(b2.paidUsdc, 0);
+  assert.equal(maturityVote({ nowSec: maturity, maturitySec: maturity, repayment: b2, debtUsdc: 150_000 })!.vote, "liquidate");
+  assert.equal(repaidToLenders([repayA], { borrower, token: usdc, owed: owedB, escrow: null }), 150_000, "per borrower (escrow null) it would have looked paid");
+});
+
+test("a liquidation pays each lender its unpaid rest: from my remainder up to its full owed leg, never more, never a stranger", () => {
+  const chk = (legsIn: { acct: string; amount: number }[], r = partial) => liquidationLegsProblems(legsIn, { owed, remaining: r.remaining });
+  assert.deepEqual(chk([owed[1]]), [], "partial: L2's rest only");
+  assert.deepEqual(chk(owed), [], "the lender read before L1 was paid: L1's full leg is still accepted");
+  assert.deepEqual(chk(owed, none), []);
+  assert.deepEqual(liquidationLegsProblems(owed, { owed, remaining: owed }), [], "unreadable ledger: the full legs");
+  assert.match(chk([]).join(";"), /pays no lender.*L?0\.0\.1002 is still owed/);
+  assert.match(chk([{ acct: L1, amount: owed[0].amount + 1 }, owed[1]]).join(";"), /0\.0\.1001 gets \d+; I read it is still owed 0/);
+  assert.match(chk([{ acct: L2, amount: owed[1].amount - 1 }]).join(";"), /0\.0\.1002 gets/);
+  assert.match(chk([owed[1], { acct: "0.0.6666", amount: 5 }]).join(";"), /0\.0\.6666, not a lender of this loan/);
+  assert.match(chk([owed[1], owed[1]]).join(";"), /appears twice/);
+  assert.match(liquidationLegsProblems([{ acct: L1, amount: owed[0].amount - 1 }], { owed, remaining: dust.remaining }).join(";"), /0\.0\.1002 is still owed/);
+  // the oracle sizes its plan from the accepted legs: the seizure for the rest is smaller than for the full debt
+  const rest = liquidationPlan({ debtUsdc: owed[1].amount, escrowTinybar: bal, price: crash, bufferBps: 300 });
+  const all = liquidationPlan({ debtUsdc: debt, escrowTinybar: bal, price: crash, bufferBps: 300 });
+  assert.ok(rest.seize < all.seize);
+  assert.deepEqual(liquidationProblems({ hbar: [{ acct: escrow, amount: -bal }, { acct: keeper, amount: rest.seize }, { acct: borrower, amount: bal - rest.seize }],
+    tokens: [{ token: usdc, transfers: [{ acct: keeper, amount: -owed[1].amount }, owed[1]], nfts: 0 }], escrow, escrowBal: bal, keeper, borrower,
+    seize: rest.seize, exact: true, usdcToken: usdc, owed: [owed[1]], debtUsdc: owed[1].amount }), []);
+});
+
+test("item 3 / item 18: a live round is answered: threshold real votes, or an explicit own-data refusal from every non-voter", () => {
+  const b = (label: string, vote: string, refused?: string) => ({ label, vote, ...(refused ? { refused } : {}) });
+  assert.equal(liveQuorumProblem([b("a", "hold"), b("b", "hold"), b("c", "abstain")], 2), null);
+  assert.equal(liveQuorumProblem([b("a", "hold"), b("b", "hold", "own-data-unavailable"), b("c", "hold", "own-sources-disagree")], 2), null);
+  assert.equal(liveQuorumProblem([b("a", "hold", "own-data-unavailable"), b("b", "hold", "own-data-unavailable"), b("c", "hold", "own-data-unavailable")], 2), null);
+  // the 5 Dec run: two oracles hit a 429 and published nothing (abstain after the timeout): no quorum, and silent
+  assert.match(liveQuorumProblem([b("oracle-a", "abstain"), b("oracle-b", "abstain"), b("oracle-c", "hold")], 2)!, /only 1 of the 2 .* oracle-a \(abstain\), oracle-b \(abstain\)/);
+  assert.match(liveQuorumProblem([b("a", "hold"), b("b", "hold", "snapshot-mismatch"), b("c", "abstain")], 2)!, /b \(hold\/snapshot-mismatch\), c \(abstain\)/);
+  assert.equal(committeeOutcome("hold", []), "committee decision: hold");
+  assert.equal(committeeOutcome("none", [b("a", "abstain"), b("b", "abstain"), b("c", "hold")]), "no decision: 2 abstained, no two votes matched");
+  assert.equal(committeeOutcome("none", [b("a", "abstain"), b("b", "hold", "own-data-unavailable"), b("c", "liquidate")]), "no decision: 1 abstained, 1 refused, no two votes matched");
+  assert.doesNotMatch(committeeOutcome("none", []), /nones/);
+});
+
+test("item 12: an oracle's seat: retired stops; removed stops once no open escrow holds its key; an unreadable record never stops it", () => {
+  const seat = (o: Partial<Parameters<typeof seatDecision>[0]>) => seatDecision({ label: "oracle-c", members: ["oracle-a", "oracle-b", "oracle-c"], retired: [], wasMember: true, keyedOpenLoans: 1, ...o });
+  assert.equal(seat({}).stop, false);
+  assert.deepEqual(seat({ retired: ["oracle-c"] }), { stop: true, why: "committee.retired lists oracle-c: retired, stopping" });
+  assert.equal(seat({ retired: ["oracle-c"], members: null, keyedOpenLoans: 3 }).stop, true, "retired wins over everything");
+  // pruned (e2e: oracle-c stays up while loan-1's escrow holds its key), then loan-1 closes: it stops
+  const pruned = { members: ["oracle-a", "oracle-b", "oracle-d"] };
+  assert.equal(seat({ ...pruned, keyedOpenLoans: 1 }).stop, false);
+  assert.match(seat({ ...pruned, keyedOpenLoans: 1 }).why, /still answering for 1 open loan/);
+  assert.equal(seat({ ...pruned, keyedOpenLoans: null }).stop, false, "unknown escrow keys: carry on");
+  assert.deepEqual(seat({ ...pruned, keyedOpenLoans: 0 }), { stop: true, why: "removed from committee.members and no open loan's escrow holds my key: retired, stopping" });
+  // unreadable or blanked committee record (the e2e's guardian tamper test blanks it): unknown, never "removed"
+  assert.equal(seat({ members: null, keyedOpenLoans: 0 }).stop, false);
+  assert.equal(seat({ retired: null }).stop, false);
+  // a grown oracle starts before the committee record names it
+  assert.equal(seat({ label: "oracle-d", members: ["oracle-a", "oracle-b", "oracle-c"], wasMember: false, keyedOpenLoans: 0 }).stop, false);
 });
 
 // ---------------------------------------------------------------- item 9: the seizure price ------------------------------------

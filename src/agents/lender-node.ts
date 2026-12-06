@@ -12,7 +12,8 @@
 //     round's own votes can authorise a signature);
 //   - every LENDER_EVAL_MINUTES prices every open loan from its own live market read and opens a live round when the median
 //     LTV is within LENDER_MARGIN of the liquidation line, or when the loan is past maturity and the mirror node shows the
-//     lenders unpaid (the maturity-default round, src/checks.ts maturityVote; a loan is evaluated within one poll of maturing,
+//     lenders not paid in full (the maturity-default round, src/checks.ts maturityVote; only payments tagged to the loan's escrow
+//     count; a partial repayment is no defence: each lender's unpaid rest is liquidated; a loan is evaluated within one poll of maturing,
 //     and no round opens when its exit is due within LENDER_EXIT_LEAD_SECONDS, 600 by default: the exit then returns the collateral);
 //   - if a round votes liquidate and the code gate agrees, schedules the keeper liquidation and asks the voters to co-sign it;
 //   - logs every decision, including "nothing to do", to its own HCS topic (type "decision").
@@ -23,11 +24,11 @@ import { ensParent, ensPublic, resolveDirectory, UNIVERSAL_RESOLVER, type Direct
 import { publish } from "../hcs.ts";
 import { lastSeq, readTopic } from "../bus.ts";
 import { isSecretEnv, OWN_KEY_ENV, type Member } from "../coordinator.ts";
-import { borrowerRepaidUsdc, EXIT_FEE_RESERVE, openTxFacts, scheduleSignatures } from "../protocol.ts";
+import { EXIT_FEE_RESERVE, loanRepayment, openTxFacts, scheduleSignatures } from "../protocol.ts";
 import { bindLoan, earlyMaturityProblem, type BoundLoan } from "../checks.ts";
 import { liveSnapshot, median, type Snapshot } from "../market.ts";
 import { liquidate, runRound } from "../round.ts";
-import { afterRound, consensusSec, decideLoan, DEFAULTS, foreignSecrets, labelOf, LOAN_KEYS, loanFromRecords, ltvAt, openFromMessage, seizePrice,
+import { afterRound, consensusSec, decideLoan, DEFAULTS, foreignSecrets, labelOf, LOAN_KEYS, liquidationLegs, loanFromRecords, ltvAt, openFromMessage, seizePrice,
   watchTrigger, type Decision, type OpenRecord, type WatchMsg } from "./lender-policy.ts";
 
 const envNum = (k: string, d: number) => { const v = Number(process.env[k]); return process.env[k] && Number.isFinite(v) && v >= 0 ? v : d; };
@@ -151,6 +152,9 @@ const triggerFor = (t: Tracked, nowSec: number) => watchTrigger(watchMsgs, { loa
   nowSec, windowSec: cfg.watchWindowMinutes * 60, sinceSec: lastWatchAct.get(t.loan.name) ?? 0 });
 
 // ---------- one loan: gather, decide, act ----------
+/** What the borrower paid back on this loan (only payments tagged to its escrow); null if the mirror node cannot be read. */
+const repaymentOf = (t: Tracked) => loanRepayment({ borrower: t.loan.borrower, token: t.loan.usdcToken, owed: t.loan.owed, escrow: t.loan.escrow,
+  sinceConsensus: t.loan.openConsensus }).catch(() => null);
 let snapCache: { snap: Snapshot; at: number } | null = null;
 async function ownSnap(maxAgeMs: number) {
   if (!snapCache || Date.now() - snapCache.at > maxAgeMs) snapCache = { snap: await liveSnapshot(), at: Date.now() };
@@ -171,13 +175,13 @@ async function evaluate(t: Tracked, why: "timer" | "watch"): Promise<Decision & 
   if (p && (nowSec > p.until || (await scheduleSignatures(p.id).then((s) => !!s.executedAt || s.deleted).catch(() => false)))) pending.delete(t.loan.name);
   const snap = await ownSnap(why === "watch" ? 60_000 : 5 * 60_000).catch((e) => { say(`no live market read: ${e.message}`); return null; });
   const med = snap ? median(Object.values(snap.venues)) : null;
-  const repaid = () => borrowerRepaidUsdc({ borrower: t.loan.borrower, token: t.loan.usdcToken, owed: t.loan.owed, sinceConsensus: t.loan.openConsensus }).catch(() => null);
-  const repaidUsdc = nowSec >= t.loan.maturitySec ? await repaid() : 0; // read only once it matters (a default needs nothing repaid)
+  // read only once it matters: before maturity only the price decides (decideLoan uses the repayment for the default rule alone)
+  const repayment = nowSec >= t.loan.maturitySec ? await repaymentOf(t) : null;
   const watch = triggerFor(t, nowSec);
   if (nowSec >= t.loan.maturitySec) maturityChecked.add(t.loan.name);
   const keeperUsdc = await tokenOf(TokenId.fromString(t.loan.usdcToken), keeper.id).catch(() => 0);
   const d = decideLoan({ open, ltv: med ? ltvAt(t.loan.debtUsdc, bal, med) : null, liqLtv: t.loan.liqLtv, nowSec, maturitySec: t.loan.maturitySec,
-    debtUsdc: t.loan.debtUsdc, repaidUsdc,
+    debtUsdc: t.loan.debtUsdc, repayment,
     watch, lastRoundSec: lastRound.get(t.loan.name) ?? 0, pendingSchedule: pending.has(t.loan.name),
     exitExpirySec: await scheduleExpiry(t.loan.exitSchedule).catch(() => null), keeperShortBy: Math.max(0, t.loan.debtUsdc - keeperUsdc) }, cfg);
   await decide({ loan: t.loan.name, act: d.act, trigger: d.trigger, why: d.why, median: med, escrowHbar: bal / 1e8 });
@@ -195,19 +199,22 @@ async function act(t: Tracked, d: Decision, snap: Snapshot | null) {
   const r = await runRound({ lender: me, topic: myTopic, loan: { ens: t.loan.name, label: t.label, escrow: t.loan.escrow, debt: t.loan.debtUsdc, liqLtv: t.loan.liqLtv,
     maturitySec: t.loan.maturitySec }, members, snap, round, kind: "live" });
   const nowSec = Date.now() / 1000;
+  const repayment = await repaymentOf(t);
   const a = afterRound({ decision: r.t.decision, signers: r.t.signers, threshold: t.open.threshold, debtUsdc: t.loan.debtUsdc, escrowTinybar: r.escrowBal,
-    price: r.med, liqLtv: t.loan.liqLtv, nowSec, maturitySec: t.loan.maturitySec,
-    repaidUsdc: await borrowerRepaidUsdc({ borrower: t.loan.borrower, token: t.loan.usdcToken, owed: t.loan.owed, sinceConsensus: t.loan.openConsensus }).catch(() => null) });
+    price: r.med, liqLtv: t.loan.liqLtv, nowSec, maturitySec: t.loan.maturitySec, repayment });
   if (!a.liquidate) { await decide({ loan: t.loan.name, round, act: "no-liquidation", trigger: d.trigger, why: a.why }); return; }
   const sp = seizePrice(r.med, r.ballots, r.t.signers);
-  await decide({ loan: t.loan.name, round, act: "liquidate", trigger: d.trigger, why: `${a.why}; seizure priced at ${sp.price.toFixed(6)} (${sp.basis})` });
+  // each lender gets its unpaid rest (the full owed legs if the ledger could not be read); the oracles check the legs themselves
+  const due = liquidationLegs(t.loan.owed, repayment);
+  const part = repayment && repayment.paidUsdc > 0 ? `; the borrower repaid ${repayment.paidUsdc / 1e6} USDC, so the lenders get the unpaid ${due.debtUsdc / 1e6}` : "";
+  await decide({ loan: t.loan.name, round, act: "liquidate", trigger: d.trigger, why: `${a.why}; seizure priced at ${sp.price.toFixed(6)} (${sp.basis})${part}` });
   const L = await liquidate({ lender: me, keeper, topic: myTopic, keeperTopic, usdc: TokenId.fromString(t.loan.usdcToken), round, signers: r.t.signers, price: sp.price,
     trigger: d.trigger === "maturity" ? "maturity default" : `lender node: ${d.trigger}`,
     escrowBal: await hbarOf(t.loan.escrow), loan: { ens: t.loan.name, label: t.label, escrow: AccountId.fromString(t.loan.escrow), borrower: AccountId.fromString(t.loan.borrower),
-      debt: t.loan.debtUsdc, owed: t.loan.owed.map((l) => ({ lender: AccountId.fromString(l.acct), amount: l.amount })) } });
+      debt: due.debtUsdc, owed: due.legs.map((l) => ({ lender: AccountId.fromString(l.acct), amount: l.amount })) } });
   if (!L.sig.executedAt) pending.set(t.loan.name, { id: L.sched.scheduleId.toString(), until: Date.now() / 1000 + 1800 }); // an unsigned schedule expires in 30 min
   await decide({ loan: t.loan.name, round, act: L.sig.executedAt ? "liquidated" : "liquidation-unsigned", schedule: L.sched.scheduleId.toString(),
-    why: L.sig.executedAt ? `schedule ${L.sched.scheduleId} ran at ${L.sig.executedAt}: keeper took ${L.plan.seize / 1e8} HBAR, lenders paid ${t.loan.debtUsdc / 1e6} USDC, borrower got ${L.plan.toBorrower / 1e8} HBAR back`
+    why: L.sig.executedAt ? `schedule ${L.sched.scheduleId} ran at ${L.sig.executedAt}: keeper took ${L.plan.seize / 1e8} HBAR, lenders paid ${due.debtUsdc / 1e6} USDC, borrower got ${L.plan.toBorrower / 1e8} HBAR back`
       : `schedule ${L.sched.scheduleId} did not gather the committee's signatures in time; it stays open until it expires, then this loan can be tried again` });
 }
 

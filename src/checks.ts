@@ -4,8 +4,11 @@
 //
 //   bindLoan               a loan's ENS records are only believed where they match the lender agent's first HCS "open" message
 //                          for that escrow, and that message only where it matches the open transaction on the ledger
-//   liquidationGateProblem no liquidation unless the median LTV at MY price is in breach, or the loan matured unpaid
-//   maturityVote           a matured loan whose lenders got nothing back is a default: a rule vote, no market judgment needed
+//   repaymentOf            what the borrower paid back on ONE loan, per lender: only payments tagged to this loan's escrow count
+//   liquidationGateProblem no liquidation unless the LTV at MY price is in breach, or the loan matured with lenders unpaid
+//   maturityVote           a matured loan whose lenders are not paid in full is a default: a rule vote, no market judgment needed
+//   liquidationLegsProblems a liquidation pays each lender only its unpaid rest (never more than its owed leg)
+//   seatDecision           a retired oracle stops; a removed one stops once no open escrow holds its key
 //   guardianExitProblems   the borrower's check of the safety exit before it lets the open happen
 //   oracleExitProblems     an oracle's check of a safety exit before it adds its signature
 import { KeyList, PublicKey, type Key, type ScheduleInfo } from "@hashgraph/sdk";
@@ -216,42 +219,135 @@ export function earlyMaturityProblem(l: { maturitySec: number; openSec: number; 
 
 // ---------------------------------------------------------------- repayment, default, the liquidation gate -----------------------
 
-/** Micro-USDC the borrower has paid to the loan's lenders, from ledger rows after the open (mirror-node transaction rows:
- *  { result, token_transfers: [{ token_id, account, amount }] }). Only transfers the borrower itself pays from count. */
-export function repaidToLenders(rows: any[], o: { borrower: string; token: string; owed: Owed }) {
-  let paid = 0;
+export const REPAY_MEMO = "keyring-credit repay";
+/** The memo every repayment of a loan carries (src/protocol.ts repayLoan, and a borrower's direct payment): it names the loan's
+ *  escrow, so a payment is counted for exactly one loan even when one borrower has several loans with the same lenders. */
+export const repayMemo = (escrow: string) => `${REPAY_MEMO} ${escrow}`;
+
+/** What the borrower has paid back on ONE loan, per lender. `paid`: counted toward each lender's owed leg, capped at it (paying
+ *  one lender twice does not pay another). `remaining`: each lender's unpaid rest, zero legs dropped. `settled`: nothing remains. */
+export type Repayment = { paid: Owed; remaining: Owed; paidUsdc: number; remainingUsdc: number; settled: boolean };
+export function repaymentFrom(paidRaw: Owed, owed: Owed): Repayment {
+  const paid = owed.map((l) => ({ acct: l.acct, amount: Math.min(l.amount, paidRaw.filter((p) => p.acct === l.acct).reduce((s, p) => s + p.amount, 0)) }));
+  const remaining = owed.map((l, i) => ({ acct: l.acct, amount: l.amount - paid[i].amount })).filter((l) => l.amount > 0);
+  const paidUsdc = paid.reduce((s, l) => s + l.amount, 0), remainingUsdc = remaining.reduce((s, l) => s + l.amount, 0);
+  return { paid: paid.filter((l) => l.amount > 0), remaining, paidUsdc, remainingUsdc, settled: remainingUsdc === 0 };
+}
+/** Nothing repaid yet: every lender is owed its full leg. */
+export const unpaid = (owed: Owed): Repayment => repaymentFrom([], owed);
+
+/**
+ * A loan's repayment from ledger rows after its open (mirror-node /api/v1/transactions rows: { result, memo_base64, transfers,
+ * token_transfers }). A row counts only if it is tied to THIS loan: its memo is exactly repayMemo(escrow), or it moves HBAR out
+ * of this escrow (the atomic repay returns the collateral in the same transfer). In it, the borrower must be the only account
+ * paying the loan's token, and only what reaches the loan's lenders counts. The open, a liquidation (the keeper pays), a payment
+ * for another loan of the same borrower, or an untagged direct payment count for nothing.
+ * `escrow: null` drops the tie (every borrower payment to these lenders counts): only for a caller that knows the borrower has
+ * one loan with these lenders; the agents always pass the escrow.
+ */
+export function repaymentOf(rows: any[], o: { borrower: string; token: string; owed: Owed; escrow: string | null }): Repayment {
+  const memo = o.escrow === null ? null : repayMemo(o.escrow);
+  const paid: Owed = [];
   for (const t of rows) {
     if (t?.result !== "SUCCESS") continue;
+    if (o.escrow !== null) {
+      const m = t.memo_base64 ? Buffer.from(String(t.memo_base64), "base64").toString("utf8") : "";
+      const debitsEscrow = (t.transfers ?? []).some((x: any) => String(x.account) === o.escrow && Number(x.amount) < 0);
+      if (m !== memo && !debitsEscrow) continue;
+    }
     const legs = (t.token_transfers ?? []).filter((x: any) => String(x.token_id) === o.token);
-    const out = -legs.filter((x: any) => String(x.account) === o.borrower).reduce((s: number, x: any) => s + Number(x.amount), 0);
-    if (!(out > 0)) continue;
-    const toLenders = legs.filter((x: any) => Number(x.amount) > 0 && o.owed.some((l) => l.acct === String(x.account))).reduce((s: number, x: any) => s + Number(x.amount), 0);
-    paid += Math.min(out, toLenders);
+    const payers = legs.filter((x: any) => Number(x.amount) < 0);
+    if (payers.length !== 1 || String(payers[0].account) !== o.borrower) continue;
+    for (const x of legs) if (Number(x.amount) > 0 && o.owed.some((l) => l.acct === String(x.account))) paid.push({ acct: String(x.account), amount: Number(x.amount) });
   }
-  return paid;
+  return repaymentFrom(paid, o.owed);
 }
+/** Micro-USDC counted toward this loan's owed legs (repaymentOf().paidUsdc). */
+export const repaidToLenders = (rows: any[], o: { borrower: string; token: string; owed: Owed; escrow: string | null }) => repaymentOf(rows, o).paidUsdc;
 
-/** A loan past maturity whose lenders got nothing back from the borrower is in default: liquidating it is a rule, not a market
- *  call. Returns null before maturity (the model judges the market then). `repaidUsdc` null: could not be read (fail closed). */
-export function maturityVote(o: { nowSec: number; maturitySec: number; repaidUsdc: number | null; debtUsdc: number }):
+/** A loan past maturity whose lenders are not paid in full is in default: liquidating what is still owed is a rule, not a market
+ *  call. Returns null before maturity (the model judges the market then). `repayment` null: could not be read (fail closed: hold;
+ *  the safety exit then returns the collateral and the lenders are not repaid). A partial or dust repayment does not block it:
+ *  only each lender's unpaid rest is liquidated. */
+export function maturityVote(o: { nowSec: number; maturitySec: number; repayment: Repayment | null; debtUsdc: number }):
   null | { vote: "liquidate" | "hold"; reason: string } {
   if (o.nowSec < o.maturitySec) return null;
-  const at = new Date(o.maturitySec * 1000).toISOString();
-  if (o.repaidUsdc === null) return { vote: "hold", reason: `matured at ${at}, but I could not read the ledger to see whether the lenders were repaid: hold (fail closed)` };
-  if (o.repaidUsdc > 0) return { vote: "hold", reason: `matured at ${at}; the borrower already paid the lenders ${o.repaidUsdc / 1e6} of ${o.debtUsdc / 1e6} USDC: not a default to liquidate` };
-  return { vote: "liquidate", reason: `DEFAULT: matured at ${at} and the ledger shows no USDC from the borrower to its lenders since the open (${o.debtUsdc / 1e6} USDC owed): liquidate by rule` };
+  const at = new Date(o.maturitySec * 1000).toISOString(), r = o.repayment;
+  if (r === null) return { vote: "hold", reason: `matured at ${at}, but I could not read the ledger to see whether the lenders were repaid: hold (fail closed)` };
+  if (r.settled) return { vote: "hold", reason: `matured at ${at}; the borrower repaid the lenders in full (${r.paidUsdc / 1e6} of ${o.debtUsdc / 1e6} USDC, tagged to this loan): not a default to liquidate` };
+  if (r.paidUsdc > 0) return { vote: "liquidate", reason: `DEFAULT: matured at ${at} and the borrower repaid only ${r.paidUsdc / 1e6} of ${o.debtUsdc / 1e6} USDC to its lenders: ` +
+    `liquidate the unpaid ${r.remainingUsdc / 1e6} USDC by rule` };
+  return { vote: "liquidate", reason: `DEFAULT: matured at ${at} and the ledger shows no USDC from the borrower to its lenders for this loan since the open (${o.debtUsdc / 1e6} USDC owed): liquidate by rule` };
 }
 
-/** The code gate an oracle applies before it signs a liquidation, with its OWN price: the median LTV is at or past the loan's
- *  liquidation LTV, or the loan has matured and the lenders are unpaid. Never when the ledger shows the borrower already paid
- *  lenders (they would be paid twice). An unreadable ledger (null) blocks the maturity rule only: a price breach is still
- *  liquidated (locally there is no mirror node at all). null = may liquidate. */
+/** The code gate an oracle applies before it signs a liquidation, with its OWN price: the LTV of what is still owed is at or past
+ *  the loan's liquidation LTV, or the loan has matured and the lenders are not paid in full. Never once the ledger shows every
+ *  lender paid in full (they would be paid twice); a partial repayment blocks nothing (only the rest is liquidated). An unreadable
+ *  ledger (null) blocks the maturity rule only: a price breach is still liquidated, for the full owed legs (locally there is no
+ *  mirror node at all). null = may liquidate. */
 export function liquidationGateProblem(o: { debtUsdc: number; escrowTinybar: number; price: number; liqLtv: number; nowSec: number;
-  maturitySec: number; repaidUsdc: number | null }): string | null {
-  if (o.repaidUsdc !== null && o.repaidUsdc > 0) return `the borrower already paid the lenders ${o.repaidUsdc / 1e6} USDC since the open: a liquidation would pay them twice`;
+  maturitySec: number; repayment: Repayment | null }): string | null {
+  if (o.repayment?.settled) return `the borrower already repaid the lenders in full (${o.repayment.paidUsdc / 1e6} USDC, tagged to this loan): a liquidation would pay them twice`;
   if (!(o.price > 0) || !(o.escrowTinybar > 0)) return `no price (${o.price}) or no collateral (${o.escrowTinybar}) to measure the loan at`;
-  const ltv = ltvOf(o.debtUsdc, o.escrowTinybar, o.price);
+  const due = o.repayment ? o.repayment.remainingUsdc : o.debtUsdc;
+  const ltv = ltvOf(due, o.escrowTinybar, o.price);
   if (ltv >= o.liqLtv) return null;
-  if (o.nowSec >= o.maturitySec) return o.repaidUsdc === null ? `matured, but I could not read the ledger to see whether the lenders are unpaid` : null;
+  if (o.nowSec >= o.maturitySec) return o.repayment === null ? `matured, but I could not read the ledger to see whether the lenders are unpaid` : null;
   return `code gate: LTV ${ltv.toFixed(3)} at my price ${o.price} is under the liquidation line ${o.liqLtv}, and the loan matures at ${new Date(o.maturitySec * 1000).toISOString()}`;
+}
+
+/** The USDC legs of a liquidation schedule against what this oracle read as still owed. The lender agent read the ledger a little
+ *  earlier, so a payment in between makes its legs larger than mine: each lender's leg may be anything from my remainder up to its
+ *  full owed leg (never more), and every lender I see unpaid must be in it. Empty = the legs are acceptable. */
+export function liquidationLegsProblems(legs: Owed, o: { owed: Owed; remaining: Owed }): string[] {
+  const why: string[] = [];
+  if (!legs.length) why.push("the liquidation pays no lender");
+  if (new Set(legs.map((l) => l.acct)).size !== legs.length) why.push("a lender appears twice in the USDC legs");
+  for (const l of legs) {
+    const full = o.owed.find((x) => x.acct === l.acct)?.amount;
+    const mine = o.remaining.find((x) => x.acct === l.acct)?.amount ?? 0;
+    if (full === undefined) why.push(`USDC goes to ${l.acct}, not a lender of this loan`);
+    else if (!(Number.isInteger(l.amount) && l.amount > 0 && l.amount >= mine && l.amount <= full))
+      why.push(`${l.acct} gets ${l.amount}; I read it is still owed ${mine} of its ${full} (accepted: ${mine}..${full})`);
+  }
+  for (const r of o.remaining) if (!legs.some((l) => l.acct === r.acct)) why.push(`${r.acct} is still owed ${r.amount} but gets nothing`);
+  return why;
+}
+
+// ---------------------------------------------------------------- live rounds: quorum, wording -----------------------------------
+
+type BallotLike = { label: string; vote: string; refused?: string };
+/** An oracle's explicit, published "my own market data could not be used" hold (src/market.ts OwnDataRefused). */
+export const OWN_DATA_REFUSALS = ["own-data-unavailable", "own-sources-disagree"];
+/** A live round must be answered: at least the committee threshold of real (non-abstain, non-refused) votes, or else every oracle
+ *  that did not vote published an explicit hold refused "own-data-unavailable" or "own-sources-disagree" (its own market read
+ *  failed or its two sources disagreed: fail closed, on the record). A silent abstention (no vote on its topic, or a model failure) without quorum is a failed round. null = answered. */
+export function liveQuorumProblem(ballots: BallotLike[], threshold: number): string | null {
+  const voted = ballots.filter((b) => b.vote !== "abstain" && !b.refused);
+  if (voted.length >= threshold) return null;
+  const silent = ballots.filter((b) => !voted.includes(b) && !OWN_DATA_REFUSALS.includes(b.refused ?? ""));
+  if (!silent.length) return null;
+  return `only ${voted.length} of the ${threshold} votes needed, and ${silent.map((b) => `${b.label} (${b.vote}${b.refused ? `/${b.refused}` : ""})`).join(", ")} gave no vote and no own-data refusal`;
+}
+/** "committee decision: hold" or "no decision: 2 abstained, 1 refused" (the tally's "none" never printed as a verb). */
+export function committeeOutcome(decision: string, ballots: BallotLike[]): string {
+  if (decision !== "none") return `committee decision: ${decision}`;
+  const abstained = ballots.filter((b) => b.vote === "abstain").length, refused = ballots.filter((b) => b.refused).length;
+  return `no decision: ${[abstained ? `${abstained} abstained` : "", refused ? `${refused} refused` : "", "no two votes matched"].filter(Boolean).join(", ")}`;
+}
+
+// ---------------------------------------------------------------- the oracle's own seat on the committee ------------------------
+
+/** What an oracle does with itself when its timer re-reads ENS. `members` / `retired`: committee.members and committee.retired
+ *  labels, null when the read failed or was invalid (unknown is never taken for removed). `wasMember`: it has been seated before
+ *  (a grown oracle starts just before the committee record names it). `keyedOpenLoans`: open loans whose escrow key holds its key
+ *  (null: unknown). A retired oracle stops. A removed one keeps answering for escrows its key is still in, and stops once none is open. */
+export function seatDecision(o: { label: string; members: string[] | null; retired: string[] | null; wasMember: boolean; keyedOpenLoans: number | null }):
+  { stop: boolean; why: string } {
+  if (o.retired?.includes(o.label)) return { stop: true, why: `committee.retired lists ${o.label}: retired, stopping` };
+  if (o.members === null) return { stop: false, why: "could not read committee.members: carrying on" };
+  if (o.members.includes(o.label)) return { stop: false, why: "seated on the committee" };
+  if (!o.wasMember) return { stop: false, why: "not seated yet (a grown oracle starts before the committee record names it)" };
+  if (o.keyedOpenLoans === 0) return { stop: true, why: `removed from committee.members and no open loan's escrow holds my key: retired, stopping` };
+  return { stop: false, why: `removed from committee.members; still answering for ${o.keyedOpenLoans ?? "an unknown number of"} open loan(s) whose escrow holds my key` };
 }

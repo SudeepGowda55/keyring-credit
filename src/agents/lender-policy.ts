@@ -4,7 +4,7 @@
 // Shared with the oracles, so the lender agent only opens rounds the oracles can act on: src/checks.ts (maturityVote: what counts
 // as a default; liquidationGateProblem: the code gate an oracle applies before it signs) and src/math.ts (seizurePrice).
 import { ltvOf, parseOwed, PRICE_TOLERANCE, seizurePrice, type Owed } from "../math.ts";
-import { liquidationGateProblem, maturityVote } from "../checks.ts";
+import { liquidationGateProblem, maturityVote, type Repayment } from "../checks.ts";
 
 export const labelOf = (name: string) => name.split(".")[0];
 /** Mirror-node consensus timestamp ("1796497852.132041395") in seconds. */
@@ -88,7 +88,7 @@ export const nearLine = (ltv: number, liqLtv: number, margin: number) => ltv >= 
 
 export type LoanInput = {
   open: boolean; ltv: number | null; liqLtv: number; nowSec: number; maturitySec: number; debtUsdc: number;
-  repaidUsdc: number | null; // micro-USDC the borrower paid its lenders since the open (src/protocol.ts borrowerRepaidUsdc); null: unreadable
+  repayment: Repayment | null; // what the borrower paid back on THIS loan, per lender (src/protocol.ts loanRepayment); null: unreadable or not read
   watch: { fire: boolean; liquidate: string[] };
   lastRoundSec: number; pendingSchedule: boolean; exitExpirySec: number | null; keeperShortBy: number;
 };
@@ -100,8 +100,8 @@ export function decideLoan(x: LoanInput, cfg = DEFAULTS): Decision {
     return { act: "none", why: `the safety exit is due in ${Math.max(0, Math.round(x.exitExpirySec - x.nowSec))} s: the exit returns the collateral, no new round` };
   const cooling = x.nowSec - x.lastRoundSec < cfg.roundCooldownMinutes * 60;
   const ltvTxt = x.ltv === null ? "LTV unknown (no price)" : `LTV ${x.ltv.toFixed(3)} vs line ${x.liqLtv}`;
-  // the oracles' own rule for a default (src/checks.ts maturityVote): matured, and the ledger shows nothing paid to the lenders
-  const mv = maturityVote({ nowSec: x.nowSec, maturitySec: x.maturitySec, repaidUsdc: x.repaidUsdc, debtUsdc: x.debtUsdc });
+  // the oracles' own rule for a default (src/checks.ts maturityVote): matured, and the ledger shows the lenders not paid in full
+  const mv = maturityVote({ nowSec: x.nowSec, maturitySec: x.maturitySec, repayment: x.repayment, debtUsdc: x.debtUsdc });
   let trigger: Decision["trigger"], why = "";
   if (mv?.vote === "liquidate") { trigger = "maturity"; why = mv.reason; }
   else if (x.watch.fire) { trigger = "watch"; why = `watch votes to liquidate from ${x.watch.liquidate.join(" + ")}; ${ltvTxt}`; }
@@ -113,9 +113,10 @@ export function decideLoan(x: LoanInput, cfg = DEFAULTS): Decision {
 }
 
 /** After a round: schedule the liquidation only if the committee voted it with enough signers AND the oracles' own code gate
- *  (src/checks.ts liquidationGateProblem: median breach at this price, or matured with nothing repaid) passes at the round's median. */
+ *  (src/checks.ts liquidationGateProblem: breach at this price, or matured with the lenders not paid in full) passes at the round's
+ *  median. The schedule then pays each lender only its unpaid rest (liquidationLegs). */
 export function afterRound(o: { decision: string; signers: string[]; threshold: number; debtUsdc: number; escrowTinybar: number; price: number;
-  liqLtv: number; nowSec: number; maturitySec: number; repaidUsdc: number | null }) {
+  liqLtv: number; nowSec: number; maturitySec: number; repayment: Repayment | null }) {
   const gate = liquidationGateProblem(o);
   if (o.decision !== "liquidate") return { liquidate: false, gate: gate === null, why: `committee decision ${o.decision}` };
   if (o.signers.length < o.threshold) return { liquidate: false, gate: gate === null, why: `only ${o.signers.length} of ${o.threshold} needed liquidate votes` };
@@ -131,6 +132,13 @@ export function afterRound(o: { decision: string; signers: string[]; threshold: 
 export function seizePrice(lenderMedian: number, ballots: { label: string; vote: string; price?: unknown }[], signers: string[]) {
   const p = seizurePrice(ballots, signers);
   return p !== null ? { price: p, basis: "highest signer price" } : { price: lenderMedian * (1 + PRICE_TOLERANCE / 2), basis: `own median x ${1 + PRICE_TOLERANCE / 2} (signers published no price)` };
+}
+
+/** The USDC legs a liquidation pays: each lender's unpaid rest when the ledger was read, the full owed legs when it could not be
+ *  (a price breach is liquidated then too; the oracles accept the full legs when their own read fails as well). */
+export function liquidationLegs(owed: Owed, repayment: Repayment | null): { legs: Owed; debtUsdc: number } {
+  const legs = repayment ? repayment.remaining : owed;
+  return { legs, debtUsdc: legs.reduce((s, l) => s + l.amount, 0) };
 }
 
 export const ltvAt = (debtUsdc: number, escrowTinybar: number, price: number) => escrowTinybar > 0 && price > 0 ? ltvOf(debtUsdc, escrowTinybar, price) : null;
