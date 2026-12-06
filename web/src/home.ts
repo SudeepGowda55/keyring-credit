@@ -142,7 +142,7 @@ import("./ensLive").then(async (m) => {
   const at = await m.newestAgentPost();
   if (!at || Date.now() - at > 3600000) return; // agents post every ~10 min: over an hour quiet is not "live"
   const chip = $("#live-chip") as HTMLAnchorElement;
-  chip.querySelector("span")!.textContent = `LIVE · loan-25, loan-26 and loan-27 open on Hedera testnet · agents posted ${m.ago(Date.now() - at)}`;
+  chip.querySelector("span")!.textContent = `LIVE · loan-25 to loan-28 open on Hedera testnet · agents posted ${m.ago(Date.now() - at)}`;
   chip.hidden = false;
 }).catch(() => {});
 const worldP = import("./world").then((m) => m.createWorld(canvas, $(".labels")));
