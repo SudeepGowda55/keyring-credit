@@ -16,30 +16,45 @@
 //     count, plus untagged ones when it is the borrower's only open loan with these lenders; a partial repayment is no defence: each lender's unpaid rest is liquidated; a loan is evaluated within one poll of maturing,
 //     and no round opens when its exit is due within LENDER_EXIT_LEAD_SECONDS, 600 by default: the exit then returns the collateral);
 //   - if a round votes liquidate and the code gate agrees, schedules the keeper liquidation and asks the voters to co-sign it;
-//   - logs every decision, including "nothing to do", to its own HCS topic (type "decision").
+//   - logs every decision, including "nothing to do", to its own HCS topic (type "decision");
+//   - collateral top-ups (./topup.ts), no breach needed: at each evaluation it computes live risk (drift of the LTV above the
+//     agreed terms.ltv, the price fall left to the line, realised vol from the snapshot's hourly prices and 30 days of closes). Once
+//     code's threshold is crossed (LENDER_TOPUP_DRIFT, LENDER_TOPUP_SIGMAS) its MODEL decides whether to ask the borrower for more
+//     HBAR, how much (code caps it) and why, and posts a "topup-request" on its topic. The borrower's own agent
+//     (./borrower-node.ts) answers on its own topic and, if it agrees, sends HBAR to the escrow. The node then finds the transfer on
+//     the mirror node and records it ("topup-recorded": tx, amount, LTV before and after), or records a refusal or the expiry.
+//     The new LTV goes to HCS only: the loan's ENS records are final once written (the lender agent's text role is revoked).
+//     Needs the LLM key of this process's provider (scripts/watch.ts passes it); LENDER_TOPUP=0 turns it off.
 // LENDER_ONCE=1: one evaluation, then exit (the smoke test). All decision logic is in ./lender-policy.ts (unit-tested).
 import { AccountId, PrivateKey, PublicKey, TokenId, TopicId } from "@hashgraph/sdk";
-import { hbarOf, log, mirror, network, operator, sleep, tokenOf, type Party } from "../hedera.ts";
+import { hbarOf, log, mirror, mirrorBase, network, operator, sleep, tokenOf, type Party } from "../hedera.ts";
 import { ensParent, ensPublic, resolveDirectory, UNIVERSAL_RESOLVER, type Directory } from "../ens.ts";
 import { publish } from "../hcs.ts";
 import { lastSeq, readTopic } from "../bus.ts";
 import { isSecretEnv, OWN_KEY_ENV, type Member } from "../coordinator.ts";
 import { EXIT_FEE_RESERVE, loanRepayment, openTxFacts, scheduleSignatures } from "../protocol.ts";
 import { bindLoan, earlyMaturityProblem, soleOpenLoan, type BoundLoan } from "../checks.ts";
-import { liveSnapshot, median, type Snapshot } from "../market.ts";
+import { liveSnapshot, marketInputs, median, type Snapshot } from "../market.ts";
 import { liquidate, runRound } from "../round.ts";
 import { afterLiquidation, afterRound, consensusSec, decideLoan, DEFAULTS, foreignSecrets, labelOf, LOAN_KEYS, liquidationLegs, loanFromRecords, ltvAt, openFromMessage, seizePrice,
   watchTrigger, type Decision, type OpenRecord, type WatchMsg } from "./lender-policy.ts";
+import { lenderTopupDecision, riskOf, topupMemo, topupTrigger, TOPUP_DEFAULTS, type Risk } from "./topup.ts";
+import { PROVIDERS, provider } from "../llm.ts";
 
 const envNum = (k: string, d: number) => { const v = Number(process.env[k]); return process.env[k] && Number.isFinite(v) && v >= 0 ? v : d; };
 const cfg = { ...DEFAULTS, evalMinutes: envNum("LENDER_EVAL_MINUTES", DEFAULTS.evalMinutes), margin: envNum("LENDER_MARGIN", DEFAULTS.margin),
   roundCooldownMinutes: envNum("LENDER_COOLDOWN_MINUTES", DEFAULTS.roundCooldownMinutes), watchWindowMinutes: envNum("LENDER_WATCH_WINDOW_MINUTES", DEFAULTS.watchWindowMinutes),
   minHbar: envNum("LENDER_MIN_HBAR", DEFAULTS.minHbar), exitLeadSeconds: envNum("LENDER_EXIT_LEAD_SECONDS", DEFAULTS.exitLeadSeconds) };
 const POLL = envNum("LENDER_POLL_SECONDS", 20) * 1000, ONCE = process.env.LENDER_ONCE === "1";
+const LLM_KEY = PROVIDERS[provider].keyEnv; // the lender agent's model (top-up decisions); its pricing model runs in the e2e / live-loan
+const topCfg = { ...TOPUP_DEFAULTS, drift: envNum("LENDER_TOPUP_DRIFT", TOPUP_DEFAULTS.drift), sigmas: envNum("LENDER_TOPUP_SIGMAS", TOPUP_DEFAULTS.sigmas),
+  askMinutes: envNum("LENDER_TOPUP_ASK_MINUTES", TOPUP_DEFAULTS.askMinutes), maxPerLoan: envNum("LENDER_TOPUP_MAX_PER_LOAN", TOPUP_DEFAULTS.maxPerLoan),
+  maxHbar: envNum("LENDER_TOPUP_MAX_HBAR", TOPUP_DEFAULTS.maxHbar), answerMinutes: envNum("LENDER_TOPUP_ANSWER_MINUTES", TOPUP_DEFAULTS.answerMinutes) };
+const TOPUP_ON = process.env.LENDER_TOPUP !== "0" && !!process.env[LLM_KEY];
 const say = (...a: unknown[]) => log("[lender-node]", ...a);
 
 // ---------- who am I: my own key, the keeper's, and nothing else; ENS must publish both ----------
-const foreign = foreignSecrets(process.env, [OWN_KEY_ENV, "KEEPER_KEY"], isSecretEnv);
+const foreign = foreignSecrets(process.env, [OWN_KEY_ENV, "KEEPER_KEY", LLM_KEY], isSecretEnv);
 if (foreign.length) throw new Error(`this process can see ${foreign.join(", ")}: the lender node holds only the lender agent's and the keeper's keys (start it with scripts/watch.ts)`);
 if (!process.env.KEEPER_ID || !process.env.KEEPER_KEY) throw new Error("KEEPER_ID and KEEPER_KEY are not set (scripts/watch.ts sets them from the run's accounts.json)");
 const me: Party = { id: operator.id, key: operator.key };
@@ -57,7 +72,9 @@ let dir: Directory = await resolveDirectory({ network, pub });
 const myTopic = TopicId.fromString(dir.lender.topic), keeperTopic = TopicId.fromString(dir.liquidator.topic);
 say(`up as ${dir.lender.name} (${me.id}) + keeper ${dir.liquidator.name} (${keeper.id}); ENS (block ${dir.block}) publishes both keys; env holds no other key` +
   `${process.env.NO_DOTENV === "1" ? ", .env not read" : ""}; decisions go to ${myTopic}; evaluate every ${cfg.evalMinutes} min, margin ${cfg.margin * 100}%, ` +
-  `round cooldown ${cfg.roundCooldownMinutes} min, watch window ${cfg.watchWindowMinutes} min${ONCE ? "; ONCE (one evaluation, then exit)" : ""}`);
+  `round cooldown ${cfg.roundCooldownMinutes} min, watch window ${cfg.watchWindowMinutes} min${ONCE ? "; ONCE (one evaluation, then exit)" : ""}; ` +
+  (TOPUP_ON ? `top-ups: model asked once LTV drifts ${topCfg.drift * 100}% above terms.ltv or the line is under ${topCfg.sigmas} daily sigmas away (${provider}:${process.env.LLM_MODEL ?? PROVIDERS[provider].model})`
+    : `top-ups off (${process.env.LENDER_TOPUP === "0" ? "LENDER_TOPUP=0" : `${LLM_KEY} not set`})`));
 
 // Every decision goes to my own topic. A failed publish is logged here and never stops the node.
 async function decide(msg: Record<string, unknown>) {
@@ -67,7 +84,7 @@ async function decide(msg: Record<string, unknown>) {
 }
 
 // ---------- my loans: ENS loan-N records + the HCS open message ----------
-type Tracked = { loan: BoundLoan; open: OpenRecord; members: Member[]; label: string };
+type Tracked = { loan: BoundLoan; open: OpenRecord; members: Member[]; label: string; borrowerTopic: string | null };
 const tracked = new Map<string, Tracked>(); // loan name -> what this node knows about it
 const closed = new Set<string>(); // closed loans never reopen: not read again
 const seenOpen = new Set<string>();
@@ -116,7 +133,11 @@ async function discover() {
       await decide({ loan: name, act: "none", why: `not acting on this loan: ${!o.ok ? o.why : early ?? (b as { problems: string[] }).problems.join("; ")} (the oracles would not believe it either)` });
       continue;
     }
-    tracked.set(name, { loan: b.loan, open: o.open, members: await memberTopics(o.open.committee, o.open.ensBlock), label: o.open.label || labelOf(name) });
+    const bt = await text(name, "loan.borrowerTopic"); // optional: where the borrower's own agent answers top-up requests
+    const tr: Tracked = { loan: b.loan, open: o.open, members: await memberTopics(o.open.committee, o.open.ensBlock), label: o.open.label || labelOf(name),
+      borrowerTopic: bt && /^0\.0\.\d+$/.test(bt) ? bt : null };
+    tracked.set(name, tr);
+    await loadTopups(tr).catch((e) => say(`${name}: could not read earlier top-up requests (${String(e.message).split("\n")[0]}); starting from none`));
   }
 }
 
@@ -187,7 +208,13 @@ async function evaluate(t: Tracked, why: "timer" | "watch"): Promise<Decision & 
     debtUsdc: t.loan.debtUsdc, repayment,
     watch, lastRoundSec: lastRound.get(t.loan.name) ?? 0, pendingSchedule: pending.has(t.loan.name),
     exitExpirySec: await scheduleExpiry(t.loan.exitSchedule).catch(() => null), keeperShortBy: Math.max(0, t.loan.debtUsdc - keeperUsdc) }, cfg);
-  await decide({ loan: t.loan.name, act: d.act, trigger: d.trigger, why: d.why, median: med, escrowHbar: bal / 1e8 });
+  const month = med && TOPUP_ON ? await marketInputs().catch(() => null) : null; // the 30-day closes: cached in this process, shared with liveSnapshot
+  const risk = med && snap ? riskOf({ debtUsdc: t.loan.debtUsdc, escrowTinybar: bal, price: med, termsLtv: t.loan.terms.ltv, liqLtv: t.loan.liqLtv,
+    hourly: snap.hourlyMedian, dailyCloses: month?.dailyCloses, nowSec, maturitySec: t.loan.maturitySec }) : null;
+  await decide({ loan: t.loan.name, act: d.act, trigger: d.trigger, why: d.why, median: med, escrowHbar: bal / 1e8,
+    ...(risk ? { driftPct: risk.driftPct, fallToLinePct: risk.fallToLinePct, sigmasToLine: risk.sigmasToLine } : {}) });
+  if (why === "timer" && d.act === "none" && risk && snap) await topupStep(t, risk, snap.hourlyMedian, nowSec)
+    .catch((e) => decide({ loan: t.loan.name, act: "none", trigger: "topup", why: `top-up check failed: ${String(e.message).split("\n")[0]}` }));
   if (watch.fire) lastWatchAct.set(t.loan.name, nowSec); // these watch votes have been answered (acted on, deferred or outranked): they never fire again
   if (d.act === "round") await act(t, d, why === "watch" ? snap : await ownSnap(60_000).catch(() => snap));
   return { loan: t.loan.name, ...d };
@@ -232,6 +259,94 @@ async function act(t: Tracked, d: Decision, snap: Snapshot | null) {
       : `schedule ${L.sched.scheduleId} did not gather the committee's signatures in time; it stays open until it expires, then this loan can be tried again` });
 }
 
+// ---------- collateral top-ups: the model asks, the borrower's agent answers, the ledger shows whether HBAR arrived ----------
+type TopupReq = { seq: number; atSec: number; hbar: number; ltv: number; until: number; outcome: string | null };
+const topups = new Map<string, { asked: number; reqs: TopupReq[] }>(); // loan name -> its requests (rebuilt from my topic on restart)
+const stateOf = (name: string) => { let s = topups.get(name); if (!s) topups.set(name, s = { asked: 0, reqs: [] }); return s; };
+const openRequest = (t: Tracked) => stateOf(t.loan.name).reqs.find((r) => !r.outcome) ?? null;
+async function readAll(topic: string, after: number) {
+  const out: Awaited<ReturnType<typeof readTopic>> = [];
+  for (let cur = after; ;) { const page = await readTopic(topic, cur); out.push(...page); if (page.length < 100) return out; cur = page.at(-1)!.seq; }
+}
+/** My earlier requests on this loan and their outcomes, from my own topic (so a restart neither forgets nor repeats one). */
+async function loadTopups(t: Tracked) {
+  if (!mirrorBase) return;
+  const s = stateOf(t.loan.name);
+  for (const m of await readAll(myTopic.toString(), t.loan.openSeq)) {
+    const b = m.body;
+    if (b?.loan !== t.loan.name) continue;
+    if (b.type === "topup-request") s.reqs.push({ seq: m.seq, atSec: consensusSec(m.at), hbar: Number(b.hbar), ltv: Number(b.ltv), until: Number(b.until), outcome: null });
+    else if (["topup-recorded", "topup-refused", "topup-expired"].includes(b.type)) { const r = s.reqs.find((x) => x.seq === Number(b.requestSeq)); if (r) r.outcome = b.type; }
+    if (b.type === "topup-request" || (b.type === "decision" && b.act === "topup-hold")) s.asked = Math.max(s.asked, consensusSec(m.at));
+  }
+  if (s.reqs.length) say(`${t.loan.name}: ${s.reqs.length} earlier top-up request(s) on my topic, ${s.reqs.filter((r) => !r.outcome).length} still open`);
+}
+
+async function topupStep(t: Tracked, risk: Risk, hourly: number[], nowSec: number) {
+  if (!TOPUP_ON || openRequest(t)) return;
+  const s = stateOf(t.loan.name);
+  // the cap counts top-ups that arrived; refused or expired requests count only toward a looser bound (twice the cap)
+  const recorded = s.reqs.filter((r) => r.outcome === "topup-recorded").length;
+  if (recorded >= topCfg.maxPerLoan || s.reqs.length >= 2 * topCfg.maxPerLoan || nowSec - s.asked < topCfg.askMinutes * 60) return;
+  const trigger = topupTrigger(risk, topCfg);
+  if (!trigger) return; // healthy by code's threshold: the model is not asked (the decision message above carries the numbers)
+  s.asked = nowSec;
+  const ask = await lenderTopupDecision({ loan: t.loan.name, trigger, risk, hourly,
+    earlier: s.reqs.map((r) => ({ hbar: r.hbar, outcome: r.outcome ?? "open" })) }, topCfg);
+  const nums = { ltv: risk.ltv, termsLtv: risk.termsLtv, liqLtv: risk.liqLtv, driftPct: risk.driftPct, fallToLinePct: risk.fallToLinePct,
+    vol12h: risk.vol12hAnnualised, vol30d: risk.vol30dAnnualised, sigmasToLine: risk.sigmasToLine, price: risk.price, escrowHbar: risk.escrowHbar };
+  if (!ask.request) {
+    await decide({ loan: t.loan.name, act: "topup-hold", trigger: "topup", why: `${trigger}; the model (${ask.model}) does not ask for a top-up: ${ask.reason}`, ...nums });
+    return;
+  }
+  const until = Math.floor(nowSec + topCfg.answerMinutes * 60);
+  const msg = { type: "topup-request", agent: dir.lender.name, loan: t.loan.name, escrow: t.loan.escrow, borrower: t.loan.borrower, borrowerTopic: t.borrowerTopic,
+    hbar: ask.hbar, until, model: ask.model, trigger, thresholds: `drift ${topCfg.drift}, sigmas ${topCfg.sigmas} (operator-set)`, ...nums,
+    restoreHbar: risk.restoreHbar, ...(ask.clamped ? { clamped: ask.clamped } : {}),
+    note: "pay with memo 'keyring-credit topup <escrow> req <topic>#<seq>'; returned on repayment, not by the safety exit",
+    reason: ask.reason };
+  say(`TOP-UP REQUEST ${t.loan.name}: ${ask.hbar} HBAR (${trigger}): ${ask.reason}`);
+  const r = await publish(myTopic, me, msg);
+  stateOf(t.loan.name).reqs.push({ seq: Number(r.seq), atSec: nowSec, hbar: ask.hbar, ltv: risk.ltv, until, outcome: null });
+}
+
+/** One open request: did the borrower's HBAR arrive (mirror node), did its agent refuse (its own topic), or did time run out? */
+async function checkTopup(t: Tracked) {
+  const r = openRequest(t);
+  if (!r || !mirrorBase) return;
+  const memo = topupMemo(t.loan.escrow, myTopic.toString(), r.seq);
+  const txs = (await mirror<any>(`/api/v1/transactions?account.id=${t.loan.escrow}&transactiontype=CRYPTOTRANSFER&result=success&order=asc&limit=50&timestamp=gt:${Math.floor(r.atSec) - 5}`)).body?.transactions ?? [];
+  const paid = txs.find((x: any) => Buffer.from(x.memo_base64 ?? "", "base64").toString("utf8") === memo
+    && (x.transfers ?? []).some((l: any) => l.account === t.loan.borrower && Number(l.amount) < 0)
+    && (x.transfers ?? []).some((l: any) => l.account === t.loan.escrow && Number(l.amount) > 0));
+  const reply = t.borrowerTopic ? (await readTopic(t.borrowerTopic, 0).catch(() => [])).find((m) => m.body?.type === "topup-reply" && Number(m.body.requestSeq) === r.seq) : undefined;
+  if (paid) {
+    const amount = (paid.transfers as any[]).filter((l) => l.account === t.loan.escrow).reduce((a, l) => a + Number(l.amount), 0);
+    const bal = await hbarOf(t.loan.escrow);
+    const snap = await ownSnap(5 * 60_000).catch(() => null);
+    const med = snap ? median(Object.values(snap.venues)) : null;
+    const after = med ? ltvAt(t.loan.debtUsdc, bal, med) : null;
+    r.outcome = "topup-recorded";
+    await publish(myTopic, me, { type: "topup-recorded", agent: dir.lender.name, loan: t.loan.name, requestSeq: r.seq, tx: paid.transaction_id, txAt: paid.consensus_timestamp,
+      from: t.loan.borrower, amountHbar: amount / 1e8, askedHbar: r.hbar, escrowHbar: bal / 1e8, ltvBefore: r.ltv, ltvAfter: after === null ? null : Math.round(after * 1e4) / 1e4,
+      price: med, borrowerReplySeq: reply?.seq ?? null, why: `the borrower's agent sent ${amount / 1e8} HBAR to the escrow; LTV ${r.ltv} -> ${after === null ? "?" : after.toFixed(4)} at the live median` +
+        ` (recorded on HCS only: the loan's ENS records are final)` });
+    say(`TOP-UP RECORDED ${t.loan.name}: +${amount / 1e8} HBAR (${paid.transaction_id}), LTV ${r.ltv} -> ${after?.toFixed(4) ?? "?"}`);
+    return;
+  }
+  if (reply && reply.body.agree === false) {
+    r.outcome = "topup-refused";
+    await publish(myTopic, me, { type: "topup-refused", agent: dir.lender.name, loan: t.loan.name, requestSeq: r.seq, borrowerReplySeq: reply.seq,
+      why: `the borrower's agent refused: ${String(reply.body.reason ?? "").slice(0, 300)}` });
+    return;
+  }
+  if (Date.now() / 1000 > r.until) {
+    r.outcome = "topup-expired";
+    await publish(myTopic, me, { type: "topup-expired", agent: dir.lender.name, loan: t.loan.name, requestSeq: r.seq,
+      why: `no top-up with memo "${memo}" reached the escrow within ${topCfg.answerMinutes} min${reply ? ` (the borrower's agent agreed in its #${reply.seq} but no transfer is on the mirror node yet)` : ""}` });
+  }
+}
+
 // ---------- the loop ----------
 let tick = 0;
 async function evaluateAll() {
@@ -270,6 +385,7 @@ for (;;) {
       // a loan that just matured is evaluated at once, not at the next timer tick: its exit (maturity + grace) must not win by waiting
       for (const t of [...tracked.values()]) if (nowSec >= t.loan.maturitySec && !maturityChecked.has(t.loan.name)) await evaluate(t, "timer");
       for (const t of [...tracked.values()]) if (retrySoon.delete(t.loan.name)) await evaluate(t, "timer");
+      for (const t of [...tracked.values()]) if (openRequest(t)) await checkTopup(t).catch((e) => say(`${t.loan.name}: top-up check failed (${String(e.message).split("\n")[0]})`));
     }
     if (Date.now() >= nextEval) {
       nextEval = Date.now() + cfg.evalMinutes * 60_000;
