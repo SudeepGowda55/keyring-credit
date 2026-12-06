@@ -97,11 +97,13 @@ is in the repo and covered by `npm test`, but has not yet run on Hedera testnet.
   triggered nothing.
 - **Origination pricing has no committee.** The lender agent prices each loan from one CoinGecko series (30 daily closes);
   the committee does not vote on that price. Bounds clamp the terms, but a wrong price at origination is not caught.
-- **No model decision on live data moved money after an open.** The model decisions on live data that changed what
-  happened were the pricing agent's: the terms of each open and the declined quote. Every committee answer from a model
-  on real prices was "hold" (12 of 12 in `evidence/hcs-testnet.jsonl`); the one seizure that ran on model votes was
-  priced at an injected crash (below), and the live default on `loan-23` was voted by the maturity rule, without a model
-  call. Counts per oracle and model: [evidence.md](evidence.md#which-models-voted).
+- **No committee model vote on live data has moved money.** Every committee answer from a model on real prices was
+  "hold" (12 of 12 in `evidence/hcs-testnet.jsonl`, and every watch vote on the live `loan-25` so far); the one seizure
+  that ran on model votes was priced at an injected crash (below), and the live default on `loan-23` was voted by the
+  maturity rule, without a model call. The live model decisions that did move money: the pricing agent's terms at each
+  open (and its declined quote), and the 08:09 UTC `loan-25` top-up, where the lender's model asked for 0.1 HBAR and the
+  borrower's model agreed and paid it into the escrow ([request](https://hashscan.io/testnet/transaction/0.0.11754874@1796544552.649658084), [reply](https://hashscan.io/testnet/transaction/0.0.11757465@1796544630.057645891),
+  [transfer](https://hashscan.io/testnet/transaction/0.0.11757465@1796544627.930352611)). Counts per oracle and model: [evidence.md](evidence.md#which-models-voted).
 - **Injected shocks run in demo mode.** An oracle process accepts an injected scenario only when started with
   `DEMO_SCENARIOS=1` (set by the run script for the full story), and labels its vote as such; without it, it refuses every
   injected snapshot. In the recorded testnet run the oracles accepted the injected crash in demo mode, so its median

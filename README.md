@@ -88,7 +88,10 @@ both top-up policies are operator-written):
   The borrower's agent checked the price itself, agreed with its own model
   ([reply](https://hashscan.io/testnet/transaction/0.0.11757465@1796544630.057645891)) and paid 0.1 HBAR into the escrow
   ([transfer](https://hashscan.io/testnet/transaction/0.0.11757465@1796544627.930352611)). Two models on two keys, live data,
-  real money moved; the 0.5% trigger is a deliberately tight demo setting.
+  real money moved; the 0.5% trigger is a deliberately tight demo setting. The same model had declined two earlier
+  below-minimum gaps (lender topic #57 and #71); the lender prompt now states one rule for that case (ask for the minimum
+  only when the line is under 2 daily sigmas or the drift is over twice the trigger), effective from the next agent restart. Under
+  that rule the 08:09 request (0.85% drift, 2.36 sigmas) would have been a hold.
 - **Not yet:** nobody repays it. The lender node asks its model about a top-up when the LTV drifts 0.5% past the agreed
   one (a deliberately tight, operator-set trigger) or the line is under 2 daily sigmas away (at most every 20 min, 0.1 to 2 HBAR per request); the model decides, and no move is injected. Unrepaid, a default round opens at maturity (8 Dec, 05:46 UTC) if the lender node is still running;
   otherwise the exit returns the collateral on 9 Dec.
@@ -138,7 +141,7 @@ Step by step, with the ENS records, the oracle checks and the AI measurement: [d
 
 | Ask | Status | Where |
 |---|---|---|
-| An AI agent decides on and executes a DeFi action on testnet | **met** | The LLM priced `loan-20` from live data and the open ran as one atomic transfer ([open](https://hashscan.io/testnet/transaction/0.0.11754874@1796522082.042953224), [log line 102](evidence/e2e-testnet.txt#L102)), and it declined a risky quote ([decline on HCS](https://hashscan.io/testnet/transaction/0.0.11754874@1796522051.175328143)); the same agent priced the loan that is [open now](#live-now) (`loan-25`, demo modes off); the committee votes that moved money came on an injected crash in demo mode ([liquidation](https://hashscan.io/testnet/schedule/0.0.11755056)). |
+| An AI agent decides on and executes a DeFi action on testnet | **met** | The LLM priced `loan-20` from live data and the open ran as one atomic transfer ([open](https://hashscan.io/testnet/transaction/0.0.11754874@1796522082.042953224), [log line 102](evidence/e2e-testnet.txt#L102)), and it declined a risky quote ([decline on HCS](https://hashscan.io/testnet/transaction/0.0.11754874@1796522051.175328143)); the same agent priced the loan that is [open now](#live-now) (`loan-25`, demo modes off); on `loan-25`, on live prices, the lender's model asked for a 0.1 HBAR collateral top-up and the borrower's model agreed and paid it into the escrow ([request](https://hashscan.io/testnet/transaction/0.0.11754874@1796544552.649658084), [reply](https://hashscan.io/testnet/transaction/0.0.11757465@1796544630.057645891), [transfer](https://hashscan.io/testnet/transaction/0.0.11757465@1796544627.930352611)); the committee votes that moved money came on an injected crash in demo mode ([liquidation](https://hashscan.io/testnet/schedule/0.0.11755056)). |
 | Public repo, README with setup, architecture, how the agent decides | **met** | [Run it](#run-it), [how it works](docs/how-it-works.md#how-it-works), [where the AI is load-bearing](docs/how-it-works.md#where-the-ai-is-load-bearing). |
 | Demo video ≤ 5 min | **met, dated** | [docs/keyring-credit-demo.mp4](docs/keyring-credit-demo.mp4), 4 min; it shows the 5 Dec runs, before the latest fixes. |
 | Extra: reacts to live data | **met** | Each oracle checks CoinGecko against the SaucerSwap pool read on chain and refuses when they disagree ([log line 132](evidence/e2e-testnet.txt#L132), [log line 371](evidence/e2e-testnet.txt#L371)). |
@@ -172,8 +175,10 @@ One line each; the full text is in [docs/honest-limits.md](docs/honest-limits.md
 - **The ENS parent's owner is trusted to seat an independent committee.** A committee guard refuses a threshold below 2,
   duplicate members and a committee key equal to the lender's, liquidator's or borrower's (**unit-tested; runs in the next
   testnet run**); it cannot tell whether fresh keys belong to independent operators.
-- **No model decision on live data moved money after an open.** Every model vote on real prices was "hold"; the seizure
-  that ran on model votes was priced at an injected crash, and the live default was liquidated by rule.
+- **No committee model vote on live data has moved money.** Every committee vote on real prices was "hold"; the seizure
+  that ran on model votes was priced at an injected crash, and the live default was liquidated by rule. The live model
+  decisions that did move money are the pricing terms at each open and the 08:09 UTC `loan-25` top-up: the lender's model
+  asked, the borrower's model agreed and paid 0.1 HBAR ([request](https://hashscan.io/testnet/transaction/0.0.11754874@1796544552.649658084), [reply](https://hashscan.io/testnet/transaction/0.0.11757465@1796544630.057645891), [transfer](https://hashscan.io/testnet/transaction/0.0.11757465@1796544627.930352611)).
 - **Dust sent to an escrow could block every liquidation** (found in review; **fixed in code, unit-tested; runs in the next
   testnet run**): each oracle now checks the schedule against the escrow's balance when it was created (mirror node), and
   the lender agent reschedules a stale schedule at once instead of waiting 30 minutes.
