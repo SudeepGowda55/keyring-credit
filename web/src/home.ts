@@ -71,8 +71,8 @@ chrome("home", `
       <div class="phase" id="hud-phase"></div><div class="status" id="hud-status"></div>
       <div class="keys"><span data-k="0">borrower</span><span data-k="1">lender agent</span><span data-k="2">committee</span></div>
     </div>
-    <p class="sub">USDC loans against HBAR with no lending contract. AI agents price each loan and vote on liquidations; ENS is the only directory of who those agents are.</p>
-    <p class="sub-m">USDC loans against HBAR, no lending contract. AI agents price and vote; ENS names them.</p>
+    <p class="sub">Test-USDC (tUSDC) loans against HBAR on Hedera testnet, with no lending contract. AI agents price each loan and vote on liquidations; ENS is the only directory of who those agents are.</p>
+    <p class="sub-m">tUSDC loans against HBAR on Hedera testnet, no lending contract. AI agents price and vote; ENS names them.</p>
     <div class="cta"><a class="tag" href="/run.html">See the recorded run</a><a class="tag ghost" href="/run.html#ens-live" title="Resolve the agent directory from Sepolia in your browser and check every key against Hedera">Live ENS check</a><a class="tag ghost" href="${REPO}#demo-video" target="_blank" rel="noopener">Demo video</a><a class="tag ghost cta-how" href="/how.html">How the keys work</a></div>
     ${CH.map((c, i) => `<article class="chap ${c.side}" data-ch="${i}" style="opacity:0">
       <span class="k">${c.who.map(([n, col]) => `<i style="background:${col}"></i><span class="label">${n}</span>`).join("")}</span>
