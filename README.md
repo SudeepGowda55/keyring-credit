@@ -224,12 +224,15 @@ One line each; the full text is in [docs/honest-limits.md](docs/honest-limits.md
   that ran on model votes was priced at an injected crash, and the live default was liquidated by rule. The live model
   decisions that did move money are the pricing terms at each open and the 08:09 UTC `loan-25` top-up: the lender's model
   asked, the borrower's model agreed and paid 0.1 HBAR ([request](https://hashscan.io/testnet/transaction/0.0.11754874@1796544552.649658084), [reply](https://hashscan.io/testnet/transaction/0.0.11757465@1796544630.057645891), [transfer](https://hashscan.io/testnet/transaction/0.0.11757465@1796544627.930352611)).
-- **Dust sent to an escrow could block every liquidation** (found in review; **fixed in code, unit-tested; runs in the next
-  testnet run**): each oracle now checks the schedule against the escrow's balance when it was created (mirror node), and
+- **Dust sent to an escrow could block every liquidation** (found in review; **fixed in code, and ran on testnet on 6 Dec 2026** in
+  [evidence/e2e-testnet-2.txt](evidence/e2e-testnet-2.txt): [1 tinybar](https://hashscan.io/testnet/transaction/0.0.11742468@1796562255.196833422) landed in loan 4's escrow after [schedule 0.0.11762678](https://hashscan.io/testnet/schedule/0.0.11762678) was created, the
+  oracles still signed and it ran): each oracle now checks the schedule against the escrow's balance when it was created (mirror node), and
   the lender agent reschedules a stale schedule at once instead of waiting 30 minutes.
-- **Repayment gaps, fixed in code (unit-tested; runs in the next testnet run).** Each oracle now requires the liquidation
-  to pay each lender exactly its unpaid rest when the schedule was created, so the repaid part is not paid twice, and an
-  untagged payment counts when the borrower has only this one open loan with these lenders. What remains: an oracle that
+- **Repayment gaps, fixed in code.** Each oracle now requires the liquidation to pay each lender exactly its unpaid rest
+  when the schedule was created, so the repaid part is not paid twice (**ran on testnet on 6 Dec 2026**: loan 4 got a 0.01
+  USDC dust repayment and [schedule 0.0.11762678](https://hashscan.io/testnet/schedule/0.0.11762678) paid the lenders only the unpaid 0.14347 USDC,
+  [evidence/e2e-testnet-2.txt](evidence/e2e-testnet-2.txt)), and an untagged payment counts when the borrower has only
+  this one open loan with these lenders (unit-tested; the testnet run sends only tagged payments). What remains: an oracle that
   cannot reach the mirror node at all (HTTP error, timeout) refuses the liquidation (fail closed), and the exit then
   returns the collateral.
 - **The committee holds too often:** 24% to 34% false holds over seven scripted scenarios, written by the prompt's author.
