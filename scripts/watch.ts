@@ -9,7 +9,8 @@
 //     --topup-usdc N  first send N of the run's USDC token from the operator to the keeper's float (the sweep empties it)
 //     --topup-oracles N  first send N HBAR from the operator to each oracle it starts (a watch vote costs ~0.01 HBAR)
 //     --borrower DIR  also start the borrower's own agent (src/agents/borrower-node.ts) from DIR/accounts.json ("borrower live")
-//                     and DIR/borrower.json (its topic), both written by scripts/live-loan.ts: it answers top-up requests
+//                     and DIR/borrower.json (its topic), both written by scripts/live-loan.ts: it answers top-up requests;
+//                     DIR,DIR2 starts one borrower node per folder (each live loan folder has its own borrower)
 // The lender node also gets this process's LLM key (its model decides collateral top-up requests, src/agents/topup.ts).
 // Env: NETWORK, ENS_PARENT, the operator's TESTNET_OPERATOR_ID + OPERATOR_KEY (this launcher's own client: it sends only the
 // top-ups and no other transaction), OPENAI_API_KEY for --oracles, LENDER_* tunables (see src/agents/lender-node.ts).
@@ -85,8 +86,7 @@ const child = await startLenderNode(lender, keeper, { RUN_DIR: `${run}/watch`, D
 if (procs.length) log(`  and ${procs.length} oracle processes`);
 
 // ---------- optional: the borrower's own agent, its own process with only its own key and its LLM key ----------
-const bdir = str("--borrower");
-if (bdir) {
+for (const bdir of (str("--borrower") ?? "").split(",").filter(Boolean)) { // one borrower node per live loan folder
   if (!llmEnv[LLM_KEY]) throw new Error(`--borrower: ${LLM_KEY} is not set (the borrower's agent decides with its own model)`);
   const bl: Kept[] = JSON.parse(readFileSync(`${bdir}/accounts.json`, "utf8"));
   const be = bl.find((e) => e.role === "borrower live" && e.id);

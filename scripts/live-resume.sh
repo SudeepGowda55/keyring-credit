@@ -18,7 +18,8 @@ export MARKET_X402_URL=${MARKET_X402_URL:-https://keyring-credit.vercel.app/api/
 export WATCH_SECONDS=${WATCH_SECONDS:-600} LENDER_EVAL_MINUTES=${LENDER_EVAL_MINUTES:-10} LENDER_TOPUP_DRIFT=${LENDER_TOPUP_DRIFT:-0.005} \
   LENDER_TOPUP_SIGMAS=${LENDER_TOPUP_SIGMAS:-2} LENDER_TOPUP_ASK_MINUTES=${LENDER_TOPUP_ASK_MINUTES:-20}
 unset TEST_PK
-RUN_DIR="$RUN/watch" nohup node --import tsx scripts/watch.ts "$RUN" --oracles --borrower "$LIVE" >> "$OUT/watch.log" 2>&1 &
+BORROWERS="$LIVE"; for d in "$RUN"/live[0-9]*; do [ -f "$d/loan.json" ] && BORROWERS="$BORROWERS,$d"; done  # every later live loan's borrower too
+RUN_DIR="$RUN/watch" nohup node --import tsx scripts/watch.ts "$RUN" --oracles --borrower "$BORROWERS" >> "$OUT/watch.log" 2>&1 &
 WPID=$!
 nohup caffeinate -is -w $WPID >/dev/null 2>&1 &   # keeps the Mac awake while the watcher lives
 { echo "# keyring-credit live agents, resumed $(date -u +%FT%TZ) on $RUN"; echo "kill -TERM $WPID   # scripts/watch.ts: stops the lender node, the oracles and the borrower node"; } > "$OUT/pids.txt"
