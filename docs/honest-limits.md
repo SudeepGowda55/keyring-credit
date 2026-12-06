@@ -161,7 +161,7 @@ is in the repo and covered by `npm test`, but has not yet run on Hedera testnet.
 - **An oracle cannot check an exit's amount when it signs it**, because the escrow is still empty then; the borrower's
   guardian checks the amount before the open. Until the open message exists, "one exit per escrow" is kept in each oracle
   process's memory.
-- **x402 and MCP were verified locally before deploy.** Oracles can buy their CoinGecko snapshot over x402 from a team-run desk (`web/api/x402/market.ts`), paying the team operator from team accounts; four paid reads settled on testnet against a locally served desk, and a failed payment falls back to the free feed. The live oracles read free data until restarted with `MARKET_X402_URL`. The 30-day history is still read free, so a 429 can still hit. The MCP server (`web/api/mcp/[agent].ts`) is read-only like A2A. The A2A endpoint (`web/api/a2a/[agent].ts`)
+- **x402 and MCP are live; the money is the team's.** Oracles can buy their CoinGecko snapshot over x402 from a team-run desk (`web/api/x402/market.ts`), paying the team operator from team accounts; the live oracles have paid the production desk since 06:19 UTC on 6 Dec, and a failed payment falls back to the free feed. The 30-day history is still read free, so a 429 can still hit. The MCP server (`web/api/mcp/[agent].ts`) is read-only like A2A. The A2A endpoint (`web/api/a2a/[agent].ts`)
   is read-only: it answers the latest decision from an agent's HCS topic, and a loan's ENS record with its outcome joined
   from the mirror node; it cannot ask an agent to act, and holds no key and calls no model. The agents act only on HCS. The
   agent cards are built from ENS on request, with the static snapshot as the fallback when ENS cannot be read (live in
