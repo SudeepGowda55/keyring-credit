@@ -3,7 +3,8 @@
 // CoinGecko 30-day chart (as api/x402/market.ts reads it). Returns bounded terms + the model's reasoning, or its decline, and
 // what the fixed rules would say. A quote only: it never opens a loan, holds no Hedera key and posts nothing to HCS.
 // The borrower's hard requirements always go to the model (scripts/live-loan.ts, scripts/e2e.ts): termDays, and the least it
-// takes, minUsdc = minLtv x collateral value when minLtv is given, else the full usdc asked. No free-text note is accepted.
+// takes, minUsdc = minLtv x collateral value when minLtv is given, else the code's LTV floor (usdc is the ask, sized by the model's
+// LTV; requiring the full ask makes the model miss it by rounding dust). No free-text note is accepted.
 // Model: Groq openai/gpt-oss-120b, openai/gpt-oss-20b on a 429. Env: GROQ_API_KEY.
 import { BOUNDS, SYSTEM, fixedRules, interestFor, pricingInput, principalFor, readProposal, realizedVol, type Market } from "./_lib/pricing.mjs";
 
@@ -76,7 +77,7 @@ export async function POST(req: Request): Promise<Response> {
   let m: Market;
   try { m = await market(); } catch (e) { return json({ error: `market data unavailable, try later (${(e as Error).message})` }, 503); }
   const usdcMicro = Math.round(usdc * 1e6), tinybar = Math.round(hbar * 1e8), valueMicro = Math.floor((tinybar * m.spot) / 100);
-  const minUsdc = minLtv !== null ? Math.floor(valueMicro * minLtv) : usdcMicro;
+  const minUsdc = minLtv !== null ? Math.floor(valueMicro * minLtv) : Math.min(usdcMicro, Math.floor(valueMicro * BOUNDS.ltv[0]));
   let q: { json: Record<string, unknown>; model: string };
   try { q = await ask(pricingInput(m, { usdc: usdcMicro, collateralTinybar: tinybar, note: "", requires: { minUsdc, termDays } })); }
   catch (e) {
@@ -113,6 +114,6 @@ export function GET(req: Request): Response {
   return json({ endpoint: `${o}/api/quote`, method: "POST", body: { usdc: "number", collateralHbar: "number", termDays: `whole number ${BOUNDS.termDays.join("-")}`, minLtv: "optional, 0-1" },
     does: "asks the lender's pricing agent (same prompt and code bounds as the live agent) for terms or a decline on live HBAR data",
     doesNot: "open a loan, sign anything, touch Hedera keys or post to HCS",
-    try: `curl -s ${o}/api/quote -H 'content-type: application/json' -d '{"usdc":20,"collateralHbar":200,"termDays":30}'` });
+    try: `curl -s ${o}/api/quote -H 'content-type: application/json' -d '{"usdc":5,"collateralHbar":200,"termDays":14,"minLtv":0.3}'` });
 }
 export function OPTIONS(): Response { return new Response(null, { status: 204, headers: HEADERS }); }
