@@ -70,6 +70,8 @@ borrower to add HBAR collateral to the escrow now, and how much. Think about: th
 can still fall before liqLtv, the realised volatility (12 h of hourly prices and 30 days of daily closes), the time left to maturity,
 and earlier requests on this loan. Asking too often or for too much annoys a healthy borrower; asking too late risks a liquidation.
 restoreHbar is what brings the LTV back to the agreed LTV at today's price. Your amount is capped by code at maxHbar.
+Rule for a small gap: if 0 < restoreHbar < minHbar, request exactly minHbar only when sigmasToLine < sigmasTrigger or
+driftPct > 2 x driftTriggerPct; otherwise do not request. Apply this the same way every time.
 Topped-up HBAR comes back to the borrower on repayment, not through the safety exit scheduled at the open.
 The pool's policy for the loan is in policy.
 Reply with JSON only: {"request": true|false, "topUpHbar": number, "reason": "at most 300 characters, cite the numbers you used"}`;
@@ -98,8 +100,9 @@ const clampAmt = (want: number, lo: number, hi: number) => {
 
 /** The lender agent's model: request a top-up or not. A non-JSON answer throws (the node logs it and asks again later). */
 export async function lenderTopupDecision(input: { loan: string; trigger: string; risk: Risk; earlier: { hbar: number; outcome: string }[]; hourly: number[] },
-  cfg: Pick<TopupCfg, "maxHbar" | "minHbar">): Promise<LenderAsk> {
-  const { json, model } = await askJson(LENDER_SYSTEM, JSON.stringify({ policy: LENDER_POLICY, ...input, maxHbar: cfg.maxHbar, minHbar: cfg.minHbar }), { noCache: true });
+  cfg: Pick<TopupCfg, "maxHbar" | "minHbar" | "drift" | "sigmas">): Promise<LenderAsk> {
+  const { json, model } = await askJson(LENDER_SYSTEM, JSON.stringify({ policy: LENDER_POLICY, ...input, maxHbar: cfg.maxHbar, minHbar: cfg.minHbar,
+    driftTriggerPct: cfg.drift * 100, sigmasTrigger: cfg.sigmas }), { noCache: true });
   const want = json.request === true ? num(json.topUpHbar) : 0;
   const a = clampAmt(want, cfg.minHbar, cfg.maxHbar);
   return { request: json.request === true && a.v > 0, hbar: a.v, reason: String(json.reason ?? "").slice(0, 400) || "(no reason given)", clamped: a.clamped, model };
